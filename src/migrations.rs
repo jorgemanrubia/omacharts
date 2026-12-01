@@ -38,7 +38,7 @@ use rusqlite::{params, Connection};
 
 /// How far the migrations go. A database claiming more than this was written
 /// by a newer Omacharts than the one opening it.
-pub const LATEST: i32 = 12;
+pub const LATEST: i32 = 13;
 
 /// How far the market data file's own migrations go.
 pub const MARKET_LATEST: i32 = 6;
@@ -341,6 +341,18 @@ Migration {
     // the data login changed asked for everything again. Now it is kept
     // under the feed's kind, `rithmic:…`, whichever login fetched it; where
     // two logins kept the same series or day, the more complete stays. A
+    // cache, so nothing to snapshot.
+    risky: false,
+    step: Step::Rust(market_data_kept_once),
+},
+Migration {
+    version: 13,
+    name: "minute ladders kept once too",
+    // Version 12 moved every market data row to the feed's kind, but the
+    // provider's minute ladders and the minutes sealed live went on being
+    // written under the login's feed, where nothing read them: a chart drew
+    // no footprint and asked for them again at every launch. What was
+    // written that way since moves over as version 12 moved the rest. A
     // cache, so nothing to snapshot.
     risky: false,
     step: Step::Rust(market_data_kept_once),
@@ -1184,6 +1196,35 @@ mod tests {
             "a whole day is more complete than a longer one still open"
         );
         assert_eq!(rows("SELECT key || ' ' || last FROM market.quotes"), ["rithmic:ESZ6 2.0"]);
+    }
+
+    /// Ladders written under a login's feed after version 12 move to the
+    /// feed's kind, joining the coverage kept there.
+    #[test]
+    fn ladders_written_under_a_login_after_version_12_move_over() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute("ATTACH ':memory:' AS market", []).unwrap();
+        apply(&conn, MARKET, MARKET_MIGRATIONS, MARKET_LATEST, None).unwrap();
+        apply(&conn, "main", &MIGRATIONS[..12], 12, None).unwrap();
+        conn.execute("INSERT INTO market.ladder_coverage (key, from_ts, to_ts) VALUES ('rithmic:ESZ6', 0, 60)", []).unwrap();
+        conn.execute("INSERT INTO market.ladder_coverage (key, from_ts, to_ts) VALUES ('rithmic@1:ESZ6', 60, 600)", []).unwrap();
+        conn.execute(
+            "INSERT INTO market.ladder_days (key, day, tick_size, minutes, first_ts, last_ts, fetched_at, data, total)
+             VALUES ('rithmic@1:ESZ6', 0, 0.25, 9, 60, 540, 1, x'00', x'00')",
+            [],
+        )
+        .unwrap();
+
+        run(&conn, None).unwrap();
+        let rows = |sql: &str| -> Vec<String> {
+            let mut statement = conn.prepare(sql).unwrap();
+            statement.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+        };
+        assert_eq!(rows("SELECT key || ' ' || day || ' ' || minutes FROM market.ladder_days"), ["rithmic:ESZ6 0 9"]);
+        assert_eq!(
+            rows("SELECT key || ' ' || from_ts || '..' || to_ts FROM market.ladder_coverage ORDER BY from_ts"),
+            ["rithmic:ESZ6 0..60", "rithmic:ESZ6 60..600"]
+        );
     }
 
     /// What was fetched through Rithmic is kept under the feed of the login

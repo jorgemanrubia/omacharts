@@ -94,6 +94,7 @@ impl Store {
         minute: &Minute,
         covered: Option<(i64, i64)>,
     ) -> rusqlite::Result<()> {
+        let key = &*super::market_key(key);
         let tx = self.conn.unchecked_transaction()?;
         let complete = covered.is_some_and(|(from, to)| (from..to).contains(&minute.ts));
         if complete || !is_covered(&tx, key, minute.ts)? {
@@ -121,6 +122,7 @@ impl Store {
         to: i64,
         minutes: &[Minute],
     ) -> rusqlite::Result<()> {
+        let key = &*super::market_key(key);
         let tx = self.conn.unchecked_transaction()?;
         let mut touched: Vec<i64> = {
             let mut statement = tx.prepare_cached(
@@ -547,6 +549,23 @@ mod tests {
         assert_eq!(store.load_ladder_series(KEY, 1, 1).days, series.days[1..2].to_vec());
         assert!(store.load_ladder_series("NQ", 0, 10).days.is_empty());
         assert_eq!(store.ladder_days(KEY), vec![(0, 1440), (1, 1440), (2, 1440)]);
+    }
+
+    /// Market data is kept under the feed's kind, whichever login fetched
+    /// it: the provider's minutes and those sealed live, written through one
+    /// login's feed, are read through another's, and nothing is missing.
+    #[test]
+    fn ladders_written_through_one_login_are_read_through_another() {
+        let store = Store::open_at(&scratch("logins")).unwrap();
+        let days = Days::fixed(0);
+        let history: Vec<Minute> = (0..5).map(|i| minute(i * 60, 30_000, 1, 1)).collect();
+        store.save_ladder_history("rithmic@first:ES", TICK, &days, 0, 300, &history).unwrap();
+        store.append_ladder_minute("rithmic@first:ES", TICK, 0, &minute(300, 30_001, 2, 0), Some((300, 360))).unwrap();
+
+        assert!(store.missing_ladders("rithmic@second:ES", 0, 360).is_empty());
+        assert_eq!(store.ladder_coverage("rithmic:ES"), vec![(0, 360)]);
+        let held = store.load_ladder_series("rithmic@second:ES", 0, 0);
+        assert_eq!(held.days.len(), 1, "the provider's day, read through the other login");
     }
 
     #[test]
