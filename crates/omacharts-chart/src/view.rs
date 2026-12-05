@@ -3006,7 +3006,7 @@ impl State {
             }
         }
         match kept {
-            Some(kept) if kept_here => self.take_viewport(kept),
+            Some(kept) if kept_here => self.take_position(&kept),
             // Another symbol opens at rest, but a range somebody asked for
             // is kept across it, as [`ChartView::show_range`] promises.
             Some(kept) => self.range = kept.range.or(self.range),
@@ -3042,10 +3042,20 @@ impl State {
         })
     }
 
-    /// Look where `kept` was looking. The leftmost bar is found by its
-    /// time rather than its place in the series, which may have grown at
-    /// either end since.
+    /// Look where `kept` was looking, at the prices it showed: going back
+    /// to a view this chart had a moment ago, as zooming back does.
     fn take_viewport(&mut self, kept: Viewport) {
+        self.take_position(&kept);
+        self.price_auto = kept.price_auto;
+        self.price_zoom = kept.price_zoom;
+        self.price_offset = kept.price_offset;
+        self.price_base.set(kept.price_base);
+    }
+
+    /// Look across the bars `kept` was looking across, leaving the price
+    /// scale as it is. The leftmost bar is found by its time rather than
+    /// its place in the series, which may have grown at either end since.
+    fn take_position(&mut self, kept: &Viewport) {
         self.visible = kept.visible;
         self.anchored = kept.anchored;
         if let Some(ts) = kept.first {
@@ -3056,10 +3066,6 @@ impl State {
         self.overhang_by_hand = kept.overhang_by_hand;
         self.overhang_share = kept.overhang_share;
         self.range = kept.range;
-        self.price_auto = kept.price_auto;
-        self.price_zoom = kept.price_zoom;
-        self.price_offset = kept.price_offset;
-        self.price_base.set(kept.price_base);
     }
 
     /// Show `range`, and keep showing it as the series changes.
@@ -3263,8 +3269,10 @@ impl Strip {
 
 /// Where a chart is looking: how many bars across, which of them or the
 /// live edge, and the price scale. Not stored anywhere — it is what a chart
-/// built again, its chartbook opened again, needs to look exactly where it
-/// was left.
+/// built again, its chartbook opened again, needs to look across the bars it
+/// was left on, and what zooming back returns to, prices and all. A chart
+/// built again takes only the bars from it: its price scale was written
+/// down, and is read back from there.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Viewport {
     symbol: String,
@@ -5988,13 +5996,19 @@ impl ChartView {
     /// Look where `viewport` was looking once the same series arrives —
     /// across the bars that arrived since, at the width the chart has now.
     /// Another symbol or timeframe opens at rest, as it would have.
+    ///
+    /// The bars only, not the price scale. A chart built again is handed
+    /// its scale from where it was written down — automatic, held, which
+    /// prices — and that is what a command changed: one that turns
+    /// auto-scale back on has to find it on when the series lands, not the
+    /// held prices the old chart was looking at.
     pub fn keep_viewport(&self, viewport: Viewport) {
         let mut state = self.state.borrow_mut();
         let here = state.instrument.as_ref().is_some_and(|i| i.symbol == viewport.symbol && i.suffix == viewport.suffix)
             && state.timeframe == viewport.timeframe
             && !state.bars.is_empty();
         match here {
-            true => state.take_viewport(viewport),
+            true => state.take_position(&viewport),
             false => state.kept = Some(viewport),
         }
         drop(state);
@@ -12990,10 +13004,14 @@ mod tests {
 
         let mut again = blank();
         again.kept = Some(kept.clone());
+        // The scale comes from where the window wrote it down, as it does.
+        let (low, high) = left.held_window().expect("held");
+        again.hold_window(low, high);
         again.replace_series(named("ES"), again.timeframe, Vec::new());
         assert!(again.kept.is_some(), "an empty series is not the one to place it on");
         again.replace_series(named("ES"), again.timeframe, ramp(402));
-        assert_eq!(again.viewport(), Some(kept.clone()), "looks where it was left");
+        let bars_of = |viewport: Viewport| Viewport { price_zoom: 1.0, price_offset: 0.0, price_base: None, ..viewport };
+        assert_eq!(again.viewport().map(bars_of), Some(bars_of(kept.clone())), "looks where it was left");
         assert_eq!(again.view(), left.view(), "on the same bars");
         assert!(same_scale(drawn_scale(&again, w, h), drawn_scale(&left, w, h)), "at the same prices");
 
@@ -13014,6 +13032,45 @@ mod tests {
         other.replace_series(named("NQ"), other.timeframe, ramp(400));
         assert!(other.anchored && other.visible == 160 && other.price_auto, "another symbol opens at rest");
         assert!(other.kept.is_none());
+    }
+
+    /// The price scale of a chart built again is the one written down, not
+    /// the one the chart before it held: a command that turned auto-scale
+    /// back on, or held other prices, wrote that before the rebuild. The
+    /// bars it looks across are still the ones it was left on.
+    #[test]
+    fn a_chart_built_again_takes_its_price_scale_from_what_was_written_down() {
+        let (w, h) = (1200.0, 600.0);
+        let blank = || {
+            let mut state = charted(0);
+            state.visible = 160;
+            state
+        };
+        let mut left = blank();
+        left.replace_series(named("ES"), left.timeframe, ramp(400));
+        left.zoom_time(0.5, 0.5, w);
+        left.pan_by(-60.0, w);
+        left.scale_price(2.0, w, h);
+        assert!(!left.price_auto, "held");
+        let kept = left.viewport().expect("a view");
+
+        // Written down as fitting itself.
+        let mut again = blank();
+        again.kept = Some(kept.clone());
+        again.free_price();
+        again.replace_series(named("ES"), again.timeframe, ramp(400));
+        assert!(again.price_auto, "the held scale came back over auto-scale");
+        assert_eq!(again.held_window(), None);
+        assert_eq!(again.view(), left.view(), "on the same bars");
+
+        // Written down as held at other prices.
+        let mut again = blank();
+        again.kept = Some(kept);
+        again.hold_window(50.0, 75.0);
+        again.replace_series(named("ES"), again.timeframe, ramp(400));
+        assert!(!again.price_auto);
+        assert_eq!(again.held_window(), Some((50.0, 75.0)), "the old prices came back over the ones written down");
+        assert_eq!(again.view(), left.view(), "on the same bars");
     }
 
     /// Nothing to write down while the scale fits itself, and nothing left

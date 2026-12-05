@@ -1051,6 +1051,7 @@ class Hand:
 
     def __init__(self, studio):
         path = str(ROOT / "bin/virtual-pointer")
+        # SourceFileLoader.load_module is gone from Python 3.14.
         loader = importlib.machinery.SourceFileLoader("virtual_pointer", path)
         self.vp = importlib.util.module_from_spec(importlib.util.spec_from_loader("virtual_pointer", loader))
         loader.exec_module(self.vp)

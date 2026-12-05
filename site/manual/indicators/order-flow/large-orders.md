@@ -14,6 +14,8 @@ A bubble at the price and bar of every trade bigger than a size you choose, in t
 
 The legend gives the RTH threshold, then the ETH one, and one figure when the two are the same: **Large orders > 5**.
 
+The bar still forming gets its bubbles as its trades print. On Sierra Chart that is as soon as Sierra Chart writes them to its data file.
+
 <!-- regenerate:
 theme: midnight, the fallback when the sandboxed HOME has no Omarchy theme
 window: 1400x900 @2, bin/headless-window; built with --features fakes, a sandboxed HOME and XDG_*
