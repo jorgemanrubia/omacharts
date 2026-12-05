@@ -6,14 +6,19 @@
 //! History is the mapped file, a span of it found by binary search and
 //! folded a minute at a time — across threads for a long span — and live is
 //! the file growing, each flush folded into the forming minute.
+//!
+//! Its single trades, for large orders, are the same records as prints:
+//! history is a span of the mapped file, and live is the file growing, each
+//! flush handed on as the prints history would have read from it.
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::ladders::{Forming, Minute, Side};
 use crate::studies::orders::Print;
-use crate::provider::{LadderSink, LadderUpdate, Ladders, ProviderError, Subscription};
+use crate::provider::{LadderSink, LadderUpdate, Ladders, PrintSink, ProviderError, Subscription};
 
 use super::{mapped, not_set_up, opened, read_failed, Resolved, Sierra};
 
@@ -182,6 +187,93 @@ fn watch(symbol: String, tick_size: f64, say: &dyn Fn(LadderUpdate), stop: &Atom
     }
 }
 
+/// How long before a stream of trades opens it starts, in seconds. Large
+/// orders reads history only up to the last minute settled, so the trades
+/// since then come from the stream; any it read already it leaves out.
+const REPLAYED: i64 = 180;
+
+/// How many records before where a stream of trades starts are read for
+/// whether a trade Sierra Chart split is still being read there.
+const SPLIT_LOOKBACK: usize = 1024;
+
+/// How often a stream of trades looks again for the file it follows: the
+/// root rolled, or the folder went over to the other service and writes
+/// another file of the contract.
+const PRINTS_RECHECK: Duration = Duration::from_secs(60);
+
+/// The file `symbol`'s trades are read from now, and what its prices are
+/// multiplied by.
+fn trades_file(symbol: &str) -> Option<(PathBuf, f64)> {
+    let resolved = opened()?.resolve(symbol)?;
+    Some((resolved.scid?, resolved.multiplier))
+}
+
+fn wall_clock() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+
+/// Follow the file `file` names, handing each flush's trades to `say` as
+/// [`sierra::prints::prints_in`] reads them for history: the same price,
+/// side and split trades. It starts [`REPLAYED`] seconds before `clock`
+/// says it is, and follows the file named again once it is replaced,
+/// started over or another, from as far back.
+fn follow_prints(
+    file: &dyn Fn() -> Option<(PathBuf, f64)>,
+    tick_size: f64,
+    clock: fn() -> i64,
+    say: &dyn Fn(&[Print]),
+    stop: &AtomicBool,
+    wake: &Mutex<Option<sierra::StopHandle>>,
+) {
+    let mut batch: Vec<Print> = Vec::new();
+    while !stop.load(Ordering::Acquire) {
+        let Some((path, multiplier)) = file() else { return };
+        let Ok(scid) = mapped(&path) else { return };
+        // Where to start, and whether a split trade is being read there.
+        let (start, mut prints) = {
+            let scid = scid.lock().unwrap_or_else(|e| e.into_inner());
+            let start = scid.len() - scid.from(clock() - REPLAYED).len();
+            let mut prints = sierra::prints::Prints::new();
+            for record in &scid.records()[start.saturating_sub(SPLIT_LOOKBACK)..start] {
+                prints.push(record, f64::from(record.close) * multiplier, tick_size, |_| {});
+            }
+            (start, prints)
+        };
+        let Ok(mut tail) = sierra::Tail::open(&path, start) else { return };
+        *wake.lock().unwrap_or_else(|e| e.into_inner()) = Some(tail.stop_handle());
+        let mut checked = Instant::now();
+        loop {
+            if stop.load(Ordering::Acquire) {
+                return;
+            }
+            match tail.wait(Duration::from_secs(5)) {
+                Ok(sierra::Appended::Records(records)) => {
+                    batch.clear();
+                    for record in records {
+                        prints.push(record, f64::from(record.close) * multiplier, tick_size, |print| batch.push(print));
+                    }
+                    if !batch.is_empty() {
+                        say(&batch);
+                    }
+                }
+                Ok(sierra::Appended::Idle) => {}
+                Ok(sierra::Appended::Stopped) => return,
+                Ok(sierra::Appended::Truncated | sierra::Appended::Replaced | sierra::Appended::Removed) => break,
+                Err(_) => {
+                    std::thread::sleep(Duration::from_secs(5));
+                    break;
+                }
+            }
+            if checked.elapsed() >= PRINTS_RECHECK {
+                checked = Instant::now();
+                if file().is_some_and(|(now, _)| now != path) {
+                    break;
+                }
+            }
+        }
+    }
+}
+
 /// The files `symbol` is read from, as every reader here finds them.
 fn resolved(symbol: &str) -> Result<Resolved, ProviderError> {
     opened().ok_or_else(not_set_up)?.resolve(symbol).ok_or(ProviderError::NotFound)
@@ -228,6 +320,26 @@ impl Ladders for Sierra {
         Ok(sierra::prints::prints_in(scid.between(from, to), resolved.multiplier, tick_size))
     }
 
+    /// Each flush Sierra Chart makes to the file, as it lands.
+    fn watch_prints(&self, symbol: &str, tick_size: f64, sink: PrintSink) -> Result<Option<Box<dyn Subscription>>, ProviderError> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let wake = Arc::new(Mutex::new(None));
+        let (stopping, waking) = (stop.clone(), wake.clone());
+        let symbol = symbol.to_string();
+        std::thread::Builder::new()
+            .name("omacharts sierra trades".into())
+            .spawn(move || {
+                let say = |prints: &[Print]| {
+                    if !stopping.load(Ordering::Acquire) {
+                        sink(prints);
+                    }
+                };
+                follow_prints(&|| trades_file(&symbol), tick_size, wall_clock, &say, &stopping, &waking);
+            })
+            .map_err(|error| read_failed(std::io::Error::other(error)))?;
+        Ok(Some(Box::new(Watching { stop, wake })))
+    }
+
     fn watch(&self, symbol: &str, tick_size: f64, sink: LadderSink) -> Result<Box<dyn Subscription>, ProviderError> {
         let stop = Arc::new(AtomicBool::new(false));
         let wake = Arc::new(Mutex::new(None));
@@ -252,6 +364,7 @@ impl Ladders for Sierra {
 mod tests {
     use super::*;
     use crate::ladders::to_tick;
+    use crate::studies::orders::Aggressor;
 
     fn trade(seconds: i64, price: f32, size: u32, at_ask: bool) -> sierra::Record {
         let micros = seconds * 1_000_000;
@@ -289,12 +402,14 @@ mod tests {
         let records: Vec<sierra::Record> = (0..30 * 24 * 120)
             .map(|i| trade(start + i * 30, 764_700.0 + ((i * 7) % 41) as f32 * 25.0, 1 + (i % 4) as u32, i % 3 == 0))
             .collect();
-        let mut bytes = vec![0u8; sierra::scid::HEADER_SIZE];
-        bytes[0..4].copy_from_slice(b"SCID");
-        bytes[4..8].copy_from_slice(&(sierra::scid::HEADER_SIZE as u32).to_le_bytes());
-        bytes[8..12].copy_from_slice(&(sierra::scid::RECORD_SIZE as u32).to_le_bytes());
-        bytes[12..14].copy_from_slice(&1u16.to_le_bytes());
-        for r in &records {
+        write_scid(path, &records);
+        records
+    }
+
+    /// `records` as a file's bytes hold them.
+    fn bytes_of(records: &[sierra::Record]) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(records.len() * sierra::scid::RECORD_SIZE);
+        for r in records {
             bytes.extend_from_slice(&r.datetime.to_le_bytes());
             for price in [r.open, r.high, r.low, r.close] {
                 bytes.extend_from_slice(&price.to_le_bytes());
@@ -303,8 +418,117 @@ mod tests {
                 bytes.extend_from_slice(&count.to_le_bytes());
             }
         }
+        bytes
+    }
+
+    /// A file of `records`, as Sierra Chart writes one: a header and
+    /// fixed-size records, oldest first.
+    fn write_scid(path: &std::path::Path, records: &[sierra::Record]) {
+        let mut bytes = vec![0u8; sierra::scid::HEADER_SIZE];
+        bytes[0..4].copy_from_slice(b"SCID");
+        bytes[4..8].copy_from_slice(&(sierra::scid::HEADER_SIZE as u32).to_le_bytes());
+        bytes[8..12].copy_from_slice(&(sierra::scid::RECORD_SIZE as u32).to_le_bytes());
+        bytes[12..14].copy_from_slice(&1u16.to_le_bytes());
+        bytes.extend_from_slice(&bytes_of(records));
         std::fs::write(path, bytes).unwrap();
-        records
+    }
+
+    /// Sierra Chart flushing `records` to the end of the file.
+    fn flush(path: &std::path::Path, records: &[sierra::Record]) {
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+        file.write_all(&bytes_of(records)).unwrap();
+    }
+
+    /// 2026-09-21 14:00 UTC, when the streams below open.
+    const OPENS: i64 = 1_789_999_200;
+
+    fn opens() -> i64 {
+        OPENS
+    }
+
+    /// A stream of `path`'s trades on a thread of its own, into a channel:
+    /// stopped as a subscription is dropped.
+    struct Streamed {
+        prints: std::sync::mpsc::Receiver<Vec<Print>>,
+        watching: Option<Watching>,
+        thread: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl Streamed {
+        fn of(path: &std::path::Path, multiplier: f64, tick_size: f64) -> Streamed {
+            let (send, prints) = std::sync::mpsc::channel();
+            let stop = Arc::new(AtomicBool::new(false));
+            let wake = Arc::new(Mutex::new(None));
+            let (stopping, waking, path) = (stop.clone(), wake.clone(), path.to_path_buf());
+            let thread = std::thread::spawn(move || {
+                let file = || Some((path.clone(), multiplier));
+                let say = |prints: &[Print]| send.send(prints.to_vec()).unwrap();
+                follow_prints(&file, tick_size, opens, &say, &stopping, &waking);
+            });
+            Streamed { prints, watching: Some(Watching { stop, wake }), thread: Some(thread) }
+        }
+
+        /// What arrives until `count` prints have, or a few seconds pass.
+        fn take(&self, count: usize) -> Vec<Print> {
+            let mut taken = Vec::new();
+            let until = Instant::now() + Duration::from_secs(10);
+            while taken.len() < count {
+                let left = until.saturating_duration_since(Instant::now());
+                match self.prints.recv_timeout(left) {
+                    Ok(batch) => taken.extend(batch),
+                    Err(_) => break,
+                }
+            }
+            taken
+        }
+
+        /// Stopped, and its thread ended.
+        fn stop(mut self) {
+            drop(self.watching.take());
+            self.thread.take().unwrap().join().unwrap();
+        }
+    }
+
+    /// Trades appended to the file arrive as they land, each the print the
+    /// history reads of it, at the same price, on the same side, a split
+    /// trade continued across where the stream started; the last minutes
+    /// before it opened come first, and nothing older.
+    #[test]
+    fn a_live_file_s_trades_arrive_as_history_reads_them() {
+        let dir = std::env::temp_dir().join(format!("omacharts-sierra-live-prints-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("ESZ26_FUT_CME.scid");
+        let mut split = trade(OPENS - REPLAYED - 5, 764_700.0, 3, true);
+        split.open = sierra::FIRST_SUB_TRADE_OF_UNBUNDLED_TRADE;
+        let mut rest = trade(OPENS - REPLAYED + 5, 764_725.0, 4, true);
+        rest.open = sierra::LAST_SUB_TRADE_OF_UNBUNDLED_TRADE;
+        let mut both = trade(OPENS - 30, 764_750.0, 9, true);
+        (both.bid_volume, both.ask_volume) = (2, 5);
+        let before = [trade(OPENS - 3_600, 764_600.0, 1, false), split, rest, both];
+        write_scid(&path, &before);
+
+        let stream = Streamed::of(&path, 0.01, 0.25);
+        let replayed = stream.take(4);
+        let flushed = [trade(OPENS + 1, 764_700.0, 120, false), trade(OPENS + 2, 764_725.0, 1, true)];
+        flush(&path, &flushed);
+        let live = stream.take(2);
+        stream.stop();
+
+        let all: Vec<sierra::Record> = before.iter().chain(&flushed).copied().collect();
+        let history = sierra::prints::prints_in(&all, 0.01, 0.25);
+        let from = (OPENS - REPLAYED) * 1_000_000_000;
+        let expected: Vec<Print> = history.iter().filter(|print| print.ts_nanos >= from).copied().collect();
+        assert_eq!(replayed.iter().chain(&live).copied().collect::<Vec<_>>(), expected);
+        assert!(replayed[0].continues(), "the split trade goes on from before the stream");
+        assert_eq!(
+            live.iter().map(|print| (print.ts_nanos, print.tick, print.size(), print.side())).collect::<Vec<_>>(),
+            [
+                ((OPENS + 1) * 1_000_000_000, to_tick(7647.0, 0.25), 120, Aggressor::Sell),
+                ((OPENS + 2) * 1_000_000_000, to_tick(7647.25, 0.25), 1, Aggressor::Buy),
+            ]
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A day weeks back in a file is found by its time, not read through to,

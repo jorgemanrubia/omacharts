@@ -23,7 +23,8 @@
 //! its own thread, and drained here; a trade from before what the history
 //! read is known to is left out, so none is counted twice. A feed without
 //! one is asked for the minute just closed, each time one closes: what it
-//! has then is whole.
+//! has then is whole. Either is asked each minute where it reads the trades
+//! from, and read again from there when that has changed.
 //!
 //! **Books.** One per contract and settings (thresholds, and whether
 //! same-time prints are combined), built on the thread from every trade
@@ -81,9 +82,10 @@ enum Job {
     Load { key: String, stored: String, symbol: String, instrument: Instrument, tick_size: f64, from: i64, now: i64, settings: Vec<Settings> },
     /// Build a book of other settings from what is held.
     Build { key: String, settings: Settings },
-    /// A minute closed, on a feed without a stream of trades: ask for what
-    /// is new.
-    Refresh { key: String, now: i64 },
+    /// A minute closed: read everything again if the feed reads `key`'s
+    /// trades from elsewhere now, and, on a feed without a stream of them,
+    /// ask for what is new.
+    Refresh { key: String, now: i64, streamed: bool },
     /// Trades arrived in `key`'s mailbox.
     Live { key: String },
     /// No chart shows `key` any more.
@@ -349,18 +351,19 @@ impl LargeOrders {
         }
     }
 
-    /// The live data moved on: once a minute, settled, every contract of a
-    /// feed without a stream of trades is asked for what is new.
+    /// The live data moved on: once a minute, settled, every contract is
+    /// looked at again, and one of a feed without a stream of trades is
+    /// asked for what is new.
     pub fn tick(&self) {
         let now = (self.clock.get())();
         let minute = (now - SETTLED).div_euclid(60);
         if self.refreshed.replace(minute) == minute {
             return;
         }
-        let keys: Vec<String> =
-            self.entries.borrow().iter().filter(|(_, entry)| entry.asked && entry.live.is_none()).map(|(key, _)| key.clone()).collect();
-        for key in keys {
-            self.send(Job::Refresh { key, now });
+        let keys: Vec<(String, bool)> =
+            self.entries.borrow().iter().filter(|(_, entry)| entry.asked).map(|(key, entry)| (key.clone(), entry.live.is_some())).collect();
+        for (key, streamed) in keys {
+            self.send(Job::Refresh { key, now, streamed });
         }
     }
 
@@ -658,7 +661,7 @@ fn work(
                 publish(&key, contract, settings, &builder);
                 contract.builders.insert(settings, builder);
             }
-            Job::Refresh { key, now } => {
+            Job::Refresh { key, now, streamed } => {
                 let Some(contract) = held.get_mut(&key) else { continue };
                 // The feed reads the contract from elsewhere now — Sierra
                 // Chart went over to another service, and writes another
@@ -677,6 +680,10 @@ fn work(
                     append(contract, fresh);
                     rebuild(&key, contract, &settings);
                     contract.save(&store, true);
+                    continue;
+                }
+                // What is new comes from the stream.
+                if streamed {
                     continue;
                 }
                 // Only whole minutes, settled: what the feed has of them is
@@ -1316,6 +1323,44 @@ pub(crate) mod tests {
         let spans = asked.lock().unwrap().spans.clone();
         let (from, to) = spans.last().copied().unwrap();
         assert!(to - from <= 60, "asked for {} seconds again: {spans:?}", to - from);
+    }
+
+    static SWITCH_CLOCK: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(NOW);
+
+    fn switch_clock() -> i64 {
+        SWITCH_CLOCK.load(Ordering::SeqCst)
+    }
+
+    /// A feed with a stream of trades is asked nothing as minutes close,
+    /// but is still read again whole once it reads the contract from
+    /// another file: Sierra Chart gone over to the other service.
+    #[test]
+    fn a_streamed_feed_reading_another_file_now_is_read_again_from_it() {
+        let stale = Asked { stops: Some(NOW - DAY), source: Some("ESZ6.CME".into()), ..Asked::default() };
+        let asked = Arc::new(Mutex::new(stale));
+        let large = LargeOrders::new(Arc::new(Fake(asked.clone())), Some(scratch("switch"))).unwrap();
+        large.set_clock(switch_clock);
+        large.want(1, KEY, KEY, "ES", &es(), NOW - 3 * DAY, SETTINGS, false);
+        settle(&large);
+        let had = sizes(&large).len();
+        let spans = asked.lock().unwrap().spans.len();
+
+        SWITCH_CLOCK.store(NOW + 60, Ordering::SeqCst);
+        large.tick();
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(asked.lock().unwrap().spans.len(), spans, "the stream brings what is new");
+
+        {
+            let mut asked = asked.lock().unwrap();
+            asked.stops = None;
+            asked.source = Some("ESZ26_FUT_CME".into());
+        }
+        SWITCH_CLOCK.store(NOW + 120, Ordering::SeqCst);
+        large.tick();
+        settle(&large);
+        let whole: usize = hourly(NOW - 3 * DAY, NOW + 120 - SETTLED).iter().filter(|print| print.size() == 100).count();
+        assert!(had < whole, "the stale file had all of it");
+        assert!(sizes(&large).len() + 2 >= whole, "{} of {whole} orders", sizes(&large).len());
     }
 
     #[test]
