@@ -2978,6 +2978,53 @@ mod outside_change_tests {
         });
     }
 
+    /// A price scale held — by a zoom, a drag on the axis, a command — goes
+    /// back to fitting itself when a command turns auto-scale on, though the
+    /// chart built again still looks across the bars it was left on; and
+    /// prices written down for a held one are the ones it holds.
+    #[test]
+    fn auto_scale_from_a_command_lets_go_of_a_held_scale() {
+        crate::ui::on_gtk(|| {
+            let store = Rc::new(Store::memory().expect("a store"));
+            let window = bare_window(&store);
+            let charted = |window: &Rc<Window>| {
+                let context = glib::MainContext::default();
+                for _ in 0..400 {
+                    if at(window, 0).view.with_bars(|bars| !bars.is_empty()) {
+                        return true;
+                    }
+                    context.iteration(false);
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                false
+            };
+            assert!(charted(&window), "the bars never came");
+            at(&window, 0).view.hold_price_window(100.0, 120.0);
+            assert!(!at(&window, 0).view.price_auto());
+
+            command(&window, &["chart", "set", "--auto-scale", "on"]);
+            assert!(charted(&window), "the bars never came back");
+            let pane = at(&window, 0);
+            assert!(pane.view.price_auto(), "still held after auto-scale on");
+            assert_eq!(pane.view.held_price_window(), None);
+            window.save_workspace();
+            let written: serde_json::Value =
+                serde_json::from_str(&store.setting(SETTING_WORKSPACE).expect("written")).expect("a workspace");
+            assert_eq!(written["books"][0]["panes"][0]["auto_scale"], true, "written back held");
+
+            // Held again, and other prices written down for it.
+            pane.view.hold_price_window(100.0, 120.0);
+            window.save_workspace();
+            let mut workspace: serde_json::Value =
+                serde_json::from_str(&store.setting(SETTING_WORKSPACE).expect("written")).expect("a workspace");
+            workspace["books"][0]["panes"][0]["price_window"] = serde_json::json!([80.0, 90.0]);
+            store.set_setting(SETTING_WORKSPACE, &workspace.to_string());
+            window.reload_workspace();
+            assert!(charted(&window), "the bars never came back");
+            assert_eq!(at(&window, 0).view.held_price_window(), Some((80.0, 90.0)), "the old prices came back");
+        });
+    }
+
     /// The rows of a menu, as (label, action), and whether each opens a
     /// section rather than being a row.
     fn menu_rows(model: &gio::MenuModel) -> Vec<(String, String, bool)> {
