@@ -61,20 +61,58 @@ def footprint_moment(recording, start, end):
     return start + (i + 1) / FPS
 
 
+def bubble_hits(shot):
+    """When a new bubble appeared on the forming bar during `shot`, on the
+    take's clock: from large.jsonl, each time the newest bar's large orders
+    grew while it was still the newest."""
+    hits, last = [], (None, 0)
+    for line in (OUT / "large.jsonl").read_text().splitlines():
+        d = json.loads(line)
+        if not shot["in"] <= d["t"] <= shot["out"]:
+            continue
+        count = len(d["orders"])
+        if d["ev"] == "update" and d["bar"] == last[0] and count > last[1]:
+            hits.append(d["t"])
+        last = (d["bar"], count)
+    return hits
+
+
+def theme_switches(recording, offset, shot):
+    """Seconds on the take's clock from which each look of the themes shot
+    is settled: the first frame of the shot, then each new theme a quarter
+    second after the picture changes at once (the chart held still, so
+    nothing else moves it)."""
+    w, h = 160, 90
+    start = offset + shot["in"]
+    data = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{start:.3f}", "-i", str(recording), "-t", f"{shot['out'] - shot['in']:.3f}",
+                           "-vf", f"scale={w}:{h}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, check=True).stdout
+    frames = np.frombuffer(data, np.uint8).reshape(-1, h, w, 3).astype(np.int16)
+    change = np.abs(np.diff(frames, axis=0)).mean(axis=(1, 2, 3))
+    looks, quiet = [shot["in"] + 0.1], 0
+    for i, c in enumerate(change):
+        if c > 4 and quiet >= 30:
+            looks.append(shot["in"] + (i + 1) / FPS + 0.25)
+            quiet = 0
+        quiet = quiet + 1 if c <= 4 else 0
+    bv.say(f"themes: {len(looks)} looks, at " + " ".join(f"{t - shot['in']:.2f}" for t in looks))
+    return looks
+
+
 def plan(recording):
     take = json.loads((OUT / "marks.json").read_text())
     grid = json.loads((OUT / "music/grid.json").read_text())
     shots = {s["shot"]: s for s in take["shots"]}
+    offset = 0.0  # recording.mp4 starts at the take's zero
     b = lambda n: n * BAR  # bar n's first frame
     clips, cards, captions = [], [], []
 
-    def clip(shot, start, end, skip=0.0, crop=None):
-        """Frames [start, end) from `shot`, `skip` seconds into it."""
+    def clip(shot, start, end, skip=0.0, crop=None, rate=1.0):
+        """Frames [start, end) from `shot`, `skip` seconds into it, at `rate`."""
         s = shots[shot]
         at = s["in"] + skip
-        if at + (end - start) / FPS > s["out"] + 0.05:
+        if at + (end - start) * rate / FPS > s["out"] + 0.05:
             bv.die(f"{shot}: {(end - start) / FPS:.2f}s from {skip:.2f}s runs past its out ({s['out'] - s['in']:.2f}s long)")
-        c = {"start": start, "end": end, "at": round(at, 4), "rate": 1}
+        c = {"start": start, "end": end, "at": round(at, 4), "rate": round(rate, 5)}
         if crop:
             c["crop"] = crop
         clips.append(c)
@@ -100,8 +138,41 @@ def plan(recording):
     # Bars 16-23: large orders, as they hit.
     # The bubbles are small on the whole chart: after three bars of it, a
     # punch-in on the newest bars, where they land.
-    clip("large", b(16), b(21), 0.5)
-    clip("large", b(21), b(24), 0.5 + b(5) / FPS, {"x": 0.5, "y": 0.45, "w": 0.5})
+    # From bar 18 every new bubble on the forming bar lands on a beat: the
+    # footage between two of them is played a little faster or slower so the
+    # gap is a whole number of beats.
+    hits = bubble_hits(shots["large"])
+    if len(hits) < 4:
+        bv.die(f"only {len(hits)} bubbles on the forming bar in the large shot")
+    beat = grid["frames_per_beat"]
+    lead = b(18) / FPS - b(16) / FPS
+    hits = [h for h in hits if h - lead >= shots["large"]["in"] + 0.2]
+    first = hits[0]
+    timed = [(b(16), b(18), first - lead, 1.0)]
+    frame, at = b(18), first
+    for hit in hits[1:]:
+        if frame >= b(24):
+            break
+        n = round((hit - at) * FPS / beat)
+        if n == 0:
+            continue
+        if frame + n * beat > b(24):
+            break
+        rate = (hit - at) * FPS / (n * beat)
+        timed.append((frame, frame + n * beat, at, rate))
+        frame, at = frame + n * beat, hit
+    if frame < b(24):
+        timed.append((frame, b(24), at, 1.0))
+    bv.say(f"large orders: {len(timed) - 1} bubbles on the beat, rates " + " ".join(f"{t[3]:.2f}" for t in timed[1:]))
+    # The bubbles are small on the whole chart: after three bars of it, a
+    # punch-in on the newest bars, where they land.
+    crop = {"x": 0.5, "y": 0.45, "w": 0.5}
+    for start, end, at, rate in timed:
+        if start < b(21) < end:
+            clip("large", start, b(21), at - shots["large"]["in"], rate=rate)
+            clip("large", b(21), end, at - shots["large"]["in"] + (b(21) - start) * rate / FPS, crop, rate=rate)
+        else:
+            clip("large", start, end, at - shots["large"]["in"], crop if start >= b(21) else None, rate=rate)
     cards.append({"kind": "text", "start": b(16), "echo": b(16) + 52, "end": b(18), "headline": "Large orders",
                   "second": "The big trades, the moment they hit."})
     captions.append({"start": b(18), "end": b(21), "text": "A bubble for every order over 30 contracts."})
@@ -116,9 +187,16 @@ def plan(recording):
     cards.append({"kind": "text", "start": b(28), "echo": b(28) + 52, "end": b(30), "headline": "Volume delta",
                   "second": "The same, bar by bar."})
     # Bars 32-35: everything together, cut on the bars.
-    clip("all", b(32), b(34), 0.3)
-    clip("wide", b(34), b(35), 0.3)
-    clip("all", b(35), b(36), 4.0)
+    # Bars 32-35: the same chart, held still, in one theme after another on
+    # the beats: two beats each for two bars, then one each.
+    themes = theme_switches(recording, offset, shots["themes"])
+    beats = [2, 2, 2, 2] + [1] * 8
+    if len(themes) < len(beats):
+        bv.die(f"the themes shot has {len(themes)} looks, the finale wants {len(beats)}")
+    frame = b(32)
+    for at, n in zip(themes, beats):
+        clip("themes", frame, frame + n * grid["frames_per_beat"], at - shots["themes"]["in"])
+        frame += n * grid["frames_per_beat"]
     # Bar 36 on: the end card, to the last frame.
     frames = grid["frames"]
     cards.append({"kind": "end", "start": b(36), "echo": b(36) + 52, "end": frames, "headline": "Order flow",
@@ -157,7 +235,7 @@ def main():
     picture = OUT / "picture.mp4"
     bv.say(f"rendering {props['frames']} frames (Remotion)")
     bv.run(["npx", "remotion", "render", "src/index.ts", "OrderFlow", str(picture), f"--props={OUT / 'edit.json'}",
-            f"--public-dir={public}", "--codec=h264", "--crf=14", f"--concurrency={max(2, (os.cpu_count() or 8) // 3)}",
+            f"--public-dir={public}", "--codec=h264", "--crf=14", f"--concurrency={os.environ.get('OF_CONCURRENCY', 4)}",
             "--log=error"], cwd=compose)
     final, preview = OUT / f"{SLUG}.mp4", OUT / f"{SLUG}-1080p.mp4"
     bv.run(["ffmpeg", "-v", "error", "-y", "-i", str(picture), "-i", str(OUT / "music/music.wav"), "-map", "0:v", "-map", "1:a",

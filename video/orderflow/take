@@ -19,6 +19,7 @@ to anything.
 import importlib.machinery
 import importlib.util
 import json
+import shutil
 import os
 import signal
 import subprocess
@@ -172,6 +173,7 @@ client.focused #ff00ff #ff00ff #ffffff #ff00ff #ff00ff
                 bv.say(f"omacharts {' '.join(args)}: {(r.stdout or r.stderr).strip()}")
             bv.run([str(ROOT / "video/sim/sierra-replay"), "make", str(REPLAY), "--source", str(SOURCE), "--stem", STEM,
                     "--anchor", ANCHOR, "--days", "3"])
+            (REPLAY / "paused").unlink(missing_ok=True)
             epoch = time.time()
             self.pids.append(super().spawn([str(ROOT / "video/sim/sierra-replay"), "serve", str(REPLAY), "--source", str(SOURCE),
                                             "--stem", STEM, "--anchor", ANCHOR, "--epoch", f"{epoch:.6f}",
@@ -241,6 +243,26 @@ def perform(studio, text, events, now=0.0, label=None):
     if verb == "view":
         view(studio, int(rest))
         return
+    if verb == "theme":
+        # The desktop's theme swapped, as Omarchy does it: the current theme
+        # becomes a link to another. The app notices within its poll.
+        current = studio.work / "home/.local/state/omarchy/current"
+        theme = current / "theme"
+        if theme.is_dir() and not theme.is_symlink():
+            shutil.rmtree(theme)
+        link = current / "theme.next"
+        link.unlink(missing_ok=True)
+        link.symlink_to(studio.work / "home/.local/share/omarchy/themes" / rest)
+        os.replace(link, theme)
+        (current / "theme.name").write_text(rest + "\n")
+        events.append({"t": now, "verb": verb, "args": [rest], "label": label})
+        return
+    if verb in ("pause", "resume"):
+        # The replay holds still, or goes on: see sierra-replay.
+        paused = REPLAY / "paused"
+        paused.touch() if verb == "pause" else paused.unlink(missing_ok=True)
+        events.append({"t": now, "verb": verb, "args": [], "label": label})
+        return
     if verb == "zoombox":
         # The Zoom tool's box round the newest bars, worked out from the bars
         # themselves on a `view -300` chart (about 52 bars across, the newest
@@ -307,6 +329,10 @@ def view(studio, pixels):
 
 # Each shot: what is done off camera first, then what is filmed. Times are
 # the take's; the edit cuts each shot to the music.
+THEMES = ["catppuccin-latte", "gruvbox", "rose-pine", "kanagawa", "flexoki-light", "retro-82", "white",
+          "everforest", "lupine", "nord", "hackerman"]
+
+
 def shots(studio):
     cli = studio.cli
     return [
@@ -321,7 +347,7 @@ def shots(studio):
          ["sleep 0.8", "click 1.15% 9.8%", "sleep 0.35", "zoombox 12", "move 99.9% 99.9%", "sleep 4"]),
         ("large", lambda: (cli("chart drawing-tools off"), cli("chart indicator add large_orders --rth-threshold 30"),
                            view(studio, -450), act(studio, "sleep 1.5")),
-         ["sleep 18"]),
+         ["sleep 24"]),
         ("cvd", lambda: (cli("chart indicator remove large_orders"), cli("chart indicator add cvd"),
                          view(studio, -450), act(studio, "sleep 1.5")),
          ["sleep 8"]),
@@ -333,6 +359,10 @@ def shots(studio):
          ["sleep 9"]),
         ("wide", lambda: (view(studio, -330), act(studio, "sleep 1.5")),
          ["sleep 6"]),
+        # The finale: the same chart, still, in one theme after another. Last,
+        # since the market stops for it.
+        ("themes", lambda: (view(studio, -600), act(studio, "sleep 1.5", "pause", "sleep 1.0")),
+         ["sleep 2.6"] + [line for theme in THEMES for line in (f"theme {theme}", "sleep 2.8")]),
     ]
 
 
@@ -351,6 +381,49 @@ def find_marker(raw):
         if r > 170 and b > 170 and g < 100:
             return i / bv.FPS
     bv.die(f"no sync marker in {raw}")
+
+
+def log_large_orders(studio, zero):
+    """Every change to the newest bar's large orders, on the take's clock,
+    into large.jsonl: the edit puts each new bubble on a beat. The stream is
+    started again whenever it ends, as a window rebuilt by a command ends
+    it. Answers what stops it."""
+    import threading
+    done = threading.Event()
+    out = (OUT / "large.jsonl").open("w")
+    running = []
+
+    def run():
+        while not done.is_set():
+            proc = subprocess.Popen([str(studio.binary), "chart", "stream", "--indicator", "large_orders", "--every", "0"],
+                                    env=studio.env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+            running[:] = [proc]
+            for line in proc.stdout:
+                t = time.monotonic() - zero
+                try:
+                    d = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                orders = [o for i in d.get("indicators", []) if i.get("kind") == "large_orders" for o in (i.get("orders") or [])]
+                out.write(json.dumps({"t": round(t, 4), "ev": d.get("ev"), "bar": (d.get("bar") or [None])[0],
+                                      "orders": orders}) + "\n")
+                out.flush()
+                if done.is_set():
+                    break
+            proc.kill()
+            proc.wait()
+            time.sleep(0.2)
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+
+    def stop():
+        done.set()
+        for proc in running:
+            proc.kill()
+        thread.join(timeout=3)
+        out.close()
+    return stop
 
 
 def shoot():
@@ -375,15 +448,22 @@ def shoot():
             if only and name not in only:
                 continue
             prep()
+            # Only now: a stream follows the chart it started on, and the
+            # prep's new view is a chart built again.
+            stop = log_large_orders(studio, zero) if name == "large" else (lambda: None)
             t_in = time.monotonic() - zero
             events = []
             for line in roll:
                 perform(studio, line, events, now=time.monotonic() - zero, label=name)
             t_out = time.monotonic() - zero
+            stop()
             marks.append({"shot": name, "in": round(t_in, 3), "out": round(t_out, 3), "events": events,
                           "market": round(market_now(studio), 1)})
             bv.say(f"shot {name}: {t_out - t_in:.1f}s")
-        time.sleep(0.5)
+        # The market moving again, so the screen changes: wf-recorder only
+        # finishes on a frame after its signal, and a still screen sends none.
+        perform(studio, "resume", [])
+        time.sleep(1.0)
         recorder.send_signal(signal.SIGINT)
         recorder.wait(timeout=60)
         bv.shutil.copy(studio.work / "app.log", OUT / "app.log")

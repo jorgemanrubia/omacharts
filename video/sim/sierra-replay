@@ -81,8 +81,14 @@ def serve(args):
     recs = records(args.source, args.stem)
     at = np.searchsorted(recs["dt"], sc_time(anchor), side="right")
     end = len(recs)
+    # While a file called `paused` sits beside the replay, no trade is
+    # added: the market holds still, for a shot where only the look changes.
+    paused = Path(args.out) / "paused"
     with open(target, "ab", buffering=0) as f:
         while at < end:
+            if paused.exists():
+                time.sleep(0.02)
+                continue
             now = anchor + (time.time() - args.epoch) * args.speed
             upto = np.searchsorted(recs["dt"], sc_time(now), side="right")
             if upto > at:
