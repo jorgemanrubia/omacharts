@@ -30,6 +30,7 @@ in that order are in .claude/skills/video/.
 import contextlib
 import hashlib
 import importlib.machinery
+import importlib.util
 import json
 import math
 import os
@@ -754,7 +755,10 @@ class Hand:
 
     def __init__(self, studio):
         path = str(ROOT / "bin/virtual-pointer")
-        self.vp = importlib.machinery.SourceFileLoader("virtual_pointer", path).load_module()
+        # SourceFileLoader.load_module is gone from Python 3.14.
+        loader = importlib.machinery.SourceFileLoader("virtual_pointer", path)
+        self.vp = importlib.util.module_from_spec(importlib.util.spec_from_loader("virtual_pointer", loader))
+        loader.exec_module(self.vp)
         self.env = {k: studio.env[k] for k in ("XDG_RUNTIME_DIR", "WAYLAND_DISPLAY")}
         self.x, self.y = LAYOUT[0] * 0.62, LAYOUT[1] * 0.55
         where = re.match(r"(-?\d+), (-?\d+)", studio.hyprctl("cursorpos") if hasattr(studio, "signature") else "")
