@@ -1,0 +1,184 @@
+#!/usr/bin/env -S uv run --quiet --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["pillow", "numpy"]
+# ///
+"""Cut the Order flow take to its music and render it.
+
+    video/orderflow/edit            the whole edit: cover, cut, Remotion, mux
+    video/orderflow/edit --plan     only work out the plan (edit.json) and print it
+
+Reads video/out/order-flow/marks.json (the take: each shot's in and out, in
+the take's seconds) and music/grid.json (every bar's frame), and lays the
+shots on the bars. The one moment synced to the picture rather than to a mark
+is the footprint appearing in the opening zoom, which lands on the drop: it is
+found in the footage as the biggest jump between frames while the zoom runs.
+"""
+
+import importlib.machinery
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+loader = importlib.machinery.SourceFileLoader("bv", str(ROOT / "bin/video"))
+spec = importlib.util.spec_from_loader("bv", loader)
+bv = importlib.util.module_from_spec(spec)
+loader.exec_module(bv)
+
+SLUG = "order-flow"
+OUT = ROOT / "video/out" / SLUG
+FPS = 60
+BAR = 104
+
+
+class Script:
+    meta = {"cover_title": "Order flow", "title": "Order flow"}
+    slug = SLUG
+    out = OUT
+
+
+def footprint_moment(recording, start, end):
+    """Seconds into the recording where the footprint switches on: the
+    biggest jump from one frame to the next in the plot's fine detail (the
+    footprint's numbers and boxes), which a zoom alone changes only
+    gradually."""
+    w, h = 960, 540
+    data = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{start:.3f}", "-i", str(recording), "-t", f"{end - start:.3f}",
+                           "-vf", f"scale={w}:{h},format=gray", "-f", "rawvideo", "-"], capture_output=True, check=True).stdout
+    frames = np.frombuffer(data, np.uint8).reshape(-1, h, w).astype(np.int16)[:, 40:500, 20:900]
+    edges = np.abs(np.diff(frames, axis=2)).mean(axis=(1, 2))
+    jumps = np.diff(edges)
+    i = int(np.argmax(jumps))
+    bv.say(f"footprint appears {i + 1} frames after {start:.2f}s (detail {edges[i]:.2f} -> {edges[i + 1]:.2f})")
+    return start + (i + 1) / FPS
+
+
+def plan(recording):
+    take = json.loads((OUT / "marks.json").read_text())
+    grid = json.loads((OUT / "music/grid.json").read_text())
+    shots = {s["shot"]: s for s in take["shots"]}
+    b = lambda n: n * BAR  # bar n's first frame
+    clips, cards, captions = [], [], []
+
+    def clip(shot, start, end, skip=0.0, crop=None):
+        """Frames [start, end) from `shot`, `skip` seconds into it."""
+        s = shots[shot]
+        at = s["in"] + skip
+        if at + (end - start) / FPS > s["out"] + 0.05:
+            bv.die(f"{shot}: {(end - start) / FPS:.2f}s from {skip:.2f}s runs past its out ({s['out'] - s['in']:.2f}s long)")
+        c = {"start": start, "end": end, "at": round(at, 4), "rate": 1}
+        if crop:
+            c["crop"] = crop
+        clips.append(c)
+
+    # Bars 0-5: the zoom, with the footprint switching on exactly on the drop (bar 4).
+    intro = shots["intro"]
+    appear = footprint_moment(recording, intro["in"] + 3.0, intro["out"] - 3.0)
+    skip = appear - intro["in"] - b(4) / FPS
+    if skip < 0:
+        bv.die(f"the footprint appears {appear - intro['in']:.2f}s into the zoom, before bar 4 can be reached")
+    clip("intro", 0, b(6), skip)
+    # Bars 6-7: the cover.
+    cards.append({"kind": "cover", "start": b(6), "echo": b(6), "end": b(8), "headline": "Order flow", "second": ""})
+    # Bars 8-15: the footprint.
+    clip("close", b(8), b(12), 0.05)
+    cards.append({"kind": "text", "start": b(8), "echo": b(8) + 52, "end": b(10), "headline": "Footprint",
+                  "second": "Every trade inside the bar, price by price."})
+    captions.append({"start": b(10), "end": b(12), "text": "Bought at the ask, less sold at the bid, at every price."})
+    clip("zoomtool", b(12), b(14), 2.3)
+    captions.append({"start": b(12) + 26, "end": b(14), "text": "Box a few bars with Zoom, and there it is."})
+    clip("profile", b(14), b(16), 0.4)
+    captions.append({"start": b(14), "end": b(16), "text": "Each bar's own volume profile beside it."})
+    # Bars 16-23: large orders, as they hit.
+    # The bubbles are small on the whole chart: after three bars of it, a
+    # punch-in on the newest bars, where they land.
+    clip("large", b(16), b(21), 0.5)
+    clip("large", b(21), b(24), 0.5 + b(5) / FPS, {"x": 0.5, "y": 0.45, "w": 0.5})
+    cards.append({"kind": "text", "start": b(16), "echo": b(16) + 52, "end": b(18), "headline": "Large orders",
+                  "second": "The big trades, the moment they hit."})
+    captions.append({"start": b(18), "end": b(21), "text": "A bubble for every order over 30 contracts."})
+    # Bars 24-31: the deltas.
+    # Under the card the whole chart; then the pane, too thin at full frame,
+    # punched in with the newest bars above it.
+    clip("cvd", b(24), b(26), 0.4)
+    clip("cvd", b(26), b(28), 0.4 + b(2) / FPS, {"x": 0.5, "y": 0.5, "w": 0.5})
+    cards.append({"kind": "text", "start": b(24), "echo": b(24) + 52, "end": b(26), "headline": "Cumulative delta",
+                  "second": "Buying less selling, added up all session."})
+    clip("vd", b(28), b(32), 0.4)
+    cards.append({"kind": "text", "start": b(28), "echo": b(28) + 52, "end": b(30), "headline": "Volume delta",
+                  "second": "The same, bar by bar."})
+    # Bars 32-35: everything together, cut on the bars.
+    clip("all", b(32), b(34), 0.3)
+    clip("wide", b(34), b(35), 0.3)
+    clip("all", b(35), b(36), 4.0)
+    # Bar 36 on: the end card, to the last frame.
+    frames = grid["frames"]
+    cards.append({"kind": "end", "start": b(36), "echo": b(36) + 52, "end": frames, "headline": "Order flow",
+                  "second": "omacharts.org"})
+    accents = [b(n) for n in (4, 6, 8, 16, 24, 28, 32, 36)]
+    return {"width": bv.SIZE[0], "height": bv.SIZE[1], "fps": FPS, "frames": frames, "src": "recording.mp4",
+            "clips": clips, "cards": cards, "captions": captions, "accents": accents,
+            "tag": f"ES · 5 NOV 2026 · REAL TRADES REPLAYED {take['speed']:g}× FASTER", "tagFrom": b(8),
+            "cover": "cover.png", "ribbon": "bg-ribbon.jpg", "mark": "icon.svg"}
+
+
+def main():
+    take = json.loads((OUT / "marks.json").read_text())
+    public = OUT / "compose-public"
+    recording = public / "recording.mp4"
+    last = max(s["out"] for s in take["shots"]) + 1.0
+    if not recording.exists() or recording.stat().st_mtime < (OUT / "raw.mkv").stat().st_mtime:
+        shutil.rmtree(public, ignore_errors=True)
+        public.mkdir()
+        bv.say("cutting the take to H.264 for the edit")
+        bv.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{max(0, take['offset']):.3f}", "-i", str(OUT / "raw.mkv"), "-t", f"{last:.3f}",
+                "-c:v", "libx264", "-preset", "fast", "-crf", "12", "-pix_fmt", "yuv420p", "-r", str(FPS), "-an", str(recording)])
+    props = plan(recording)
+    (OUT / "edit.json").write_text(json.dumps(props, indent=1))
+    if "--plan" in sys.argv:
+        print(json.dumps(props, indent=1))
+        return
+    if not (OUT / "cover.png").exists():
+        bv.cover(Script())
+    shutil.copy(OUT / "cover.png", public / "cover.png")
+    shutil.copy(ROOT / "site/assets/home/bg-ribbon.jpg", public)
+    shutil.copy(ROOT / "site/icon.svg", public)
+    shutil.copy(ROOT / "site/assets/fonts/cascadia-mono-latin-700-normal.woff2", public / "cascadia-mono-700.woff2")
+    shutil.copy(bv.archivo(), public / "archivo-800.woff2")
+    compose = ROOT / "video/compose"
+    picture = OUT / "picture.mp4"
+    bv.say(f"rendering {props['frames']} frames (Remotion)")
+    bv.run(["npx", "remotion", "render", "src/index.ts", "OrderFlow", str(picture), f"--props={OUT / 'edit.json'}",
+            f"--public-dir={public}", "--codec=h264", "--crf=14", f"--concurrency={max(2, (os.cpu_count() or 8) // 3)}",
+            "--log=error"], cwd=compose)
+    final, preview = OUT / f"{SLUG}.mp4", OUT / f"{SLUG}-1080p.mp4"
+    bv.run(["ffmpeg", "-v", "error", "-y", "-i", str(picture), "-i", str(OUT / "music/music.wav"), "-map", "0:v", "-map", "1:a",
+            "-c:v", "copy", "-af", "volume=-0.7dB", "-c:a", "aac", "-b:a", "320k", "-shortest", "-movflags", "+faststart", str(final)])
+    bv.run(["ffmpeg", "-v", "error", "-y", "-i", str(final), "-vf", "scale=1920:1080:flags=lanczos", "-c:v", "libx264",
+            "-preset", "medium", "-crf", "18", "-c:a", "copy", "-movflags", "+faststart", str(preview)])
+    review = OUT / "review"
+    shutil.rmtree(review, ignore_errors=True)
+    review.mkdir()
+    for n in range(0, 38):
+        for label, off in (("a", 30), ("b", 80)):
+            t = (n * BAR + off) / FPS
+            if t * FPS < props["frames"]:
+                bv.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{t:.4f}", "-i", str(preview), "-frames:v", "1",
+                        str(review / f"bar{n:02d}{label}.jpg")])
+    renders = ROOT / "video/renders"
+    renders.mkdir(exist_ok=True)
+    for made in (final, preview):
+        shutil.copy(made, renders / made.name)
+    bv.say(f"video/renders/{final.name}, {preview.name}; review/ has two frames of every bar")
+
+
+if __name__ == "__main__":
+    main()

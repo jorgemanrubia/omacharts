@@ -1,0 +1,396 @@
+#!/usr/bin/env -S uv run --quiet --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["pillow", "numpy"]
+# ///
+"""The Order flow video's studio: bin/video's, with a real session replayed.
+
+    video/orderflow/take up          bring it up, set up, and hold it (for `bin/video act`)
+    video/orderflow/take shoot       bring it up, set up, and record every shot
+
+The studio is bin/video's: a Hyprland nobody sees, its own bus, HOME and data.
+What this adds: an empty data directory, the Sierra Chart feed pointed at a
+folder video/sim/sierra-replay makes from the author's own Sierra Chart files,
+and that folder's intraday file growing trade by trade as the session really
+traded, on the same clock the app is run on with faketime. Nothing connects
+to anything.
+"""
+
+import importlib.machinery
+import importlib.util
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+import types
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+loader = importlib.machinery.SourceFileLoader("bv", str(ROOT / "bin/video"))
+spec = importlib.util.spec_from_loader("bv", loader)
+bv = importlib.util.module_from_spec(spec)
+loader.exec_module(bv)
+
+SLUG = "order-flow"
+OUT = ROOT / "video/out" / SLUG
+SOURCE = Path.home() / "Downloads/SierraChart/Data"
+STEM = "ESZ26_FUT_CME"
+ANCHOR = os.environ.get("OF_ANCHOR", "2026-11-05T14:44:00Z")
+SPEED = float(os.environ.get("OF_SPEED", "4"))
+REPLAY = OUT / "replay"
+
+
+class Script:
+    meta = {"theme": "tokyo-night", "build": "here"}
+    slug = SLUG
+    out = OUT
+
+
+class Studio(bv.Studio):
+    """bin/video's studio on sway's headless backend instead of a nested
+    Hyprland: Hyprland only nests inside a compositor on the desktop, and this
+    one has no output anybody can see, ever."""
+
+    OUTPUT = "HEADLESS-1"
+
+    def start(self):
+        self.binary = bv.omacharts_build(self.build, "")
+        bv.shutil.rmtree(self.work, ignore_errors=True)
+        self.home, self.data = self.work / "home", self.work / "data"
+        self._make_home()
+        self._seed_data()
+        self.runtime.mkdir(mode=0o700, parents=True, exist_ok=True)
+        (self.work / "sway.conf").write_text(f"""output {self.OUTPUT} resolution {bv.SIZE[0]}x{bv.SIZE[1]} scale 2 bg {self.colors.get('background', '#1a1b26')} solid_color
+default_border none
+default_floating_border none
+focus_follows_mouse no
+seat * hide_cursor 0
+client.focused #ff00ff #ff00ff #ffffff #ff00ff #ff00ff
+""")
+        env = {"HOME": str(Path.home()), "PATH": os.environ["PATH"], "USER": os.environ.get("USER", ""),
+               "XDG_RUNTIME_DIR": str(self.runtime), "WLR_BACKENDS": "headless", "WLR_HEADLESS_OUTPUTS": "1",
+               "WLR_RENDERER": "gles2"}
+        log = open(self.work / "sway.log", "w")
+        sway = subprocess.Popen(["sway", "-c", str(self.work / "sway.conf")], env=env, stdout=log, stderr=log,
+                                stdin=subprocess.DEVNULL, start_new_session=True)
+        self.pids.append(sway.pid)
+        self.sway = sway
+        self.sock = self._wait(lambda: next(self.runtime.glob("sway-ipc.*.sock"), None), "sway's socket")
+        self._wait(lambda: '"HEADLESS-1"' in self.swaymsg("-t", "get_outputs"), "the headless output")
+        self.env = {**os.environ, "XDG_RUNTIME_DIR": str(self.runtime), "WAYLAND_DISPLAY": "wayland-1",
+                    "SWAYSOCK": str(self.sock), "HOME": str(self.home), "XDG_DATA_HOME": str(self.data),
+                    "XDG_CONFIG_HOME": str(self.home / ".config"), "GDK_BACKEND": "wayland", "GTK_A11Y": "none",
+                    "GIO_USE_VFS": "local", "GDK_DEBUG": "no-portals"}
+        for name in ("DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE"):
+            self.env.pop(name, None)
+        bus = subprocess.run(["dbus-daemon", "--session", "--print-address=1", "--print-pid=1", "--fork"],
+                             env=self.env, capture_output=True, text=True, check=True).stdout.split()
+        self.env["DBUS_SESSION_BUS_ADDRESS"], self.bus_pid = bus[0], int(bus[1])
+        self.pids.append(self.spawn(["bash", "-c", "while :; do wtype -s 2000000 || exit 0; done"]).pid)
+        self.pids.append(self.spawn([str(ROOT / "bin/virtual-pointer"), "hold"]).pid)
+        time.sleep(0.3)
+        self.hand = bv.Hand(self)
+        app = self.spawn([str(self.binary)], log="app.log")
+        self.pids.append(app.pid)
+        self._wait(lambda: self.window(), "the omacharts window", timeout=30)
+        time.sleep(2.5)
+        self.key("Escape")
+        time.sleep(0.3)
+        self.key("Escape")
+        SESSION.write_text(json.dumps({"env": {k: self.env[k] for k in ("XDG_RUNTIME_DIR", "WAYLAND_DISPLAY", "SWAYSOCK",
+                                      "DBUS_SESSION_BUS_ADDRESS", "HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME")},
+                                      "binary": str(self.binary), "runtime": str(self.runtime), "colors": self.colors,
+                                      "epoch": getattr(self, "epoch", 0), "work": str(self.work)}))
+
+    def _wait(self, probe, what, timeout=15):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if getattr(self, "sway", None) and self.sway.poll() is not None:
+                bv.die(f"sway exited; see {self.work / 'sway.log'}")
+            found = probe()
+            if found:
+                return found
+            time.sleep(0.1)
+        bv.die(f"timed out waiting for {what}")
+
+    @classmethod
+    def attach(cls):
+        session = json.loads(SESSION.read_text())
+        studio = cls.__new__(cls)
+        studio.env = {**os.environ, **session["env"], "GDK_BACKEND": "wayland"}
+        for name in ("DISPLAY", "HYPRLAND_INSTANCE_SIGNATURE"):
+            studio.env.pop(name, None)
+        studio.binary, studio.runtime, studio.colors = Path(session["binary"]), Path(session["runtime"]), session["colors"]
+        studio.sock, studio.work, studio.epoch = session["env"]["SWAYSOCK"], Path(session["work"]), session["epoch"]
+        studio.type_ms, studio.hits = 95.0, {}
+        studio.hand = bv.Hand(studio)
+        return studio
+
+    def swaymsg(self, *args):
+        return subprocess.run(["swaymsg", "-s", str(self.sock), *args], capture_output=True, text=True).stdout
+
+    def hyprctl(self, *args):
+        return ""
+
+    def window(self):
+        try:
+            tree = json.loads(self.swaymsg("-t", "get_tree") or "{}")
+        except json.JSONDecodeError:
+            return None
+        found = []
+
+        def walk(node):
+            if node.get("app_id") == "com.jorgemanrubia.Omacharts":
+                found.append(node)
+            for child in node.get("nodes", []) + node.get("floating_nodes", []):
+                walk(child)
+        walk(tree)
+        if not found:
+            return None
+        node = max(found, key=lambda n: n["rect"]["width"] * n["rect"]["height"])
+        r = node["rect"]
+        return {"at": [r["x"], r["y"]], "size": [r["width"], r["height"]]}
+
+    def border(self, colour):
+        self.swaymsg("[app_id=com.jorgemanrubia.Omacharts]", "border", "pixel 6" if colour else "none")
+
+    def shot(self, path):
+        subprocess.run(["grim", "-o", self.OUTPUT, str(path)], env=self.env, check=True)
+
+    def _seed_data(self):
+        (self.data / "omacharts").mkdir(parents=True)
+
+    def spawn(self, argv, log=None, extra=None):
+        if argv and argv[0] == str(self.binary) and log == "app.log":
+            # Off camera, before the window: the feed, and nothing else.
+            for args in (["features", "enable", "sierra"],
+                         ["provider", "setup", "sierra", f"folder={REPLAY / 'SierraChart'}"]):
+                r = subprocess.run([str(self.binary), *args], env=self.env, capture_output=True, text=True)
+                bv.say(f"omacharts {' '.join(args)}: {(r.stdout or r.stderr).strip()}")
+            bv.run([str(ROOT / "video/sim/sierra-replay"), "make", str(REPLAY), "--source", str(SOURCE), "--stem", STEM,
+                    "--anchor", ANCHOR, "--days", "3"])
+            epoch = time.time()
+            self.pids.append(super().spawn([str(ROOT / "video/sim/sierra-replay"), "serve", str(REPLAY), "--source", str(SOURCE),
+                                            "--stem", STEM, "--anchor", ANCHOR, "--epoch", f"{epoch:.6f}",
+                                            "--speed", str(SPEED)], log="replay.log").pid)
+            stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(bv_anchor()))
+            extra = {**(extra or {}), "FAKETIME": f"@{stamp} x{SPEED:g}", "FAKETIME_DONT_FAKE_MONOTONIC": "1",
+                     "LD_PRELOAD": "/usr/lib/faketime/libfaketime.so.1"}
+            self.epoch = epoch
+        return super().spawn(argv, log=log, extra=extra)
+
+
+SESSION = OUT / "session.json"
+
+
+def bv_anchor():
+    import datetime as dt
+    return dt.datetime.fromisoformat(ANCHOR.replace("Z", "+00:00")).timestamp()
+
+
+SETUP = [
+    "chartbook create Flow --symbol ES --switch",
+    "chartbook delete 'Chartbook 1'",
+    "chartbook sidebar off",
+    "chart drawing-tools off",
+    "template default none",
+    "chart set --resolution 1m --feed sierra --grid off --template none",
+]
+
+
+def setup(studio):
+    for line in SETUP:
+        try:
+            bv.say(f"omacharts {line}: {studio.cli(line)}")
+        except SystemExit:
+            bv.say(f"(failed) omacharts {line}")
+        time.sleep(0.4)
+
+
+def up():
+    with Studio(Script()) as studio:
+        setup(studio)
+        bv.say("studio up; act on it with bin/video act …; Ctrl+C to take it down")
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+        try:
+            while True:
+                time.sleep(1)
+        except KeyboardInterrupt:
+            pass
+
+
+def perform(studio, text, events, now=0.0, label=None):
+    """bin/video's actions, and `smooth X% Y% PIXELS SECONDS [EASE]`: a touchpad
+    scroll, which zooms the chart continuously rather than a notch at a time."""
+    verb, _, rest = text.strip().partition(" ")
+    if verb == "smooth":
+        x, y, pixels, seconds, *more = rest.split()
+        stay = "stay" in more
+        ease = next((m for m in more if m != "stay"), "inout")
+        px, py = studio.at(x, y)
+        if not stay:
+            with studio.hand.device() as pointer:
+                studio.hand._glide(pointer, px, py)
+        subprocess.run([str(ROOT / "bin/virtual-pointer"), "smooth", str(int(px)), str(int(py)), pixels, seconds,
+                        "--ease", ease, *(["--stay"] if stay else [])], env=studio.env, check=True)
+        events.append({"t": now, "verb": verb, "args": rest.split(), "label": label})
+        return
+    if verb == "view":
+        view(studio, int(rest))
+        return
+    if verb == "zoombox":
+        # The Zoom tool's box round the newest bars, worked out from the bars
+        # themselves on a `view -300` chart (about 52 bars across, the newest
+        # at 89% of the width, each 1.67% apart; the fitted prices span from
+        # 7.5% to 92.5% of the height).
+        n = int(rest or 12)
+        bars = json.loads(studio.cli("chart bars --last 52 --json"))["bars"]
+        hi, lo = max(b[2] for b in bars), min(b[3] for b in bars)
+        y = lambda price: 7.5 + (hi - price) / (hi - lo) * 85
+        recent = bars[-n:]
+        box = (89.1 - (n - 0.4) * 1.67, max(5, y(max(b[2] for b in recent)) - 2.5),
+               90.3, min(96, y(min(b[3] for b in recent)) + 2.5))
+        studio.perform(bv.parse_action("drag {:.1f}% {:.1f}% {:.1f}% {:.1f}%".format(*box)), [])
+        return
+    if verb == "fit":
+        # The price scale fitted to the bars on screen, and the pointer parked
+        # in the corner, where no crosshair or label shows.
+        time.sleep(0.4)
+        for line in ("click 98.5% 50%", "click 98.5% 50%", "move 99.9% 99.9%"):
+            studio.perform(bv.parse_action(line), [])
+        return
+    if verb == "sleep":
+        time.sleep(float(rest))
+        return
+    studio.perform(bv.parse_action(text), events, now=now, cue=label)
+
+
+def do():
+    """Act on the held studio: bin/video's actions, then a screenshot."""
+    studio = Studio.attach()
+    args = sys.argv[2:]
+    shot = None
+    if "--shot" in args:
+        i = args.index("--shot")
+        shot = args[i + 1]
+        del args[i : i + 2]
+    events = []
+    for text in args:
+        perform(studio, text, events)
+    if shot:
+        time.sleep(0.4)
+        studio.shot(shot)
+        bv.say(f"shot {shot}")
+
+
+def market_now(studio):
+    """The app's clock: the anchor, run SPEED times faster since the epoch."""
+    return bv_anchor() + (time.time() - studio.epoch) * SPEED
+
+
+def view(studio, pixels):
+    """A fresh view of the latest bars, fitted to its prices, then zoomed by
+    `pixels` of scroll over the time axis (negative zooms in; about 0.0035
+    of a doubling's log a pixel, from about 180 bars). A view set with
+    `chart zoom` pins the price scale, so it is never used here."""
+    studio.cli("chart set --resolution 5m")
+    time.sleep(0.3)
+    studio.cli("chart set --resolution 1m --auto-scale on")
+    time.sleep(0.8)
+    if pixels:
+        act(studio, "move 60% 98.6%", f"smooth 60% 98.6% {pixels} 0.8 inout stay")
+    act(studio, "move 99.9% 99.9%", "sleep 0.4")
+
+
+# Each shot: what is done off camera first, then what is filmed. Times are
+# the take's; the edit cuts each shot to the music.
+def shots(studio):
+    cli = studio.cli
+    return [
+        ("intro", lambda: (view(studio, 250), act(studio, "move 85% 98.6%", "sleep 2.0")),
+         ["smooth 85% 98.6% -830 10 inout stay", "move 99.9% 99.9%", "sleep 4.5"]),
+        ("close", lambda: act(studio, "sleep 0.5"),
+         ["sleep 7"]),
+        ("profile", lambda: (cli("chart indicator set footprint --profile on"), act(studio, "sleep 1.0")),
+         ["sleep 6"]),
+        ("zoomtool", lambda: (cli("chart indicator set footprint --profile off"), view(studio, -300),
+                              cli("chart drawing-tools on"), act(studio, "move 45% 45%", "sleep 1.0")),
+         ["sleep 0.8", "click 1.15% 9.8%", "sleep 0.35", "zoombox 12", "move 99.9% 99.9%", "sleep 4"]),
+        ("large", lambda: (cli("chart drawing-tools off"), cli("chart indicator add large_orders --rth-threshold 30"),
+                           view(studio, -450), act(studio, "sleep 1.5")),
+         ["sleep 18"]),
+        ("cvd", lambda: (cli("chart indicator remove large_orders"), cli("chart indicator add cvd"),
+                         view(studio, -450), act(studio, "sleep 1.5")),
+         ["sleep 8"]),
+        ("vd", lambda: (cli("chart indicator remove cvd"), cli("chart indicator add volume_delta"),
+                        view(studio, -450), act(studio, "sleep 1.5")),
+         ["sleep 8"]),
+        ("all", lambda: (cli("chart indicator add large_orders --rth-threshold 30"), cli("chart indicator add cvd"),
+                         view(studio, -600), act(studio, "sleep 2.0")),
+         ["sleep 9"]),
+        ("wide", lambda: (view(studio, -330), act(studio, "sleep 1.5")),
+         ["sleep 6"]),
+    ]
+
+
+def act(studio, *lines):
+    for line in lines:
+        perform(studio, line, [])
+
+
+def find_marker(raw):
+    """The time of the first frame whose left edge is magenta: the border
+    the pre-roll puts round the window for a moment."""
+    frames = subprocess.run(["ffmpeg", "-v", "error", "-t", "10", "-i", str(raw), "-vf", f"crop=2:2:3:{bv.SIZE[1] // 2}",
+                             "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], capture_output=True, check=True).stdout
+    for i in range(len(frames) // 12):
+        r, g, b = frames[i * 12 : i * 12 + 3]
+        if r > 170 and b > 170 and g < 100:
+            return i / bv.FPS
+    bv.die(f"no sync marker in {raw}")
+
+
+def shoot():
+    only = sys.argv[2:]
+    raw = OUT / "raw.mkv"
+    marks = []
+    with Studio(Script()) as studio:
+        setup(studio)
+        studio.cli("chart indicator add footprint")
+        studio.swaymsg("seat", "*", "hide_cursor", "1200")
+        time.sleep(3)
+        recorder = studio.spawn([bv.shutil.which("wf-recorder") or str(bv.DATA / "bin/wf-recorder"), "-y", "-o", studio.OUTPUT, "-r", str(bv.FPS), "-c", "hevc_vaapi",
+                                 "-d", "/dev/dri/renderD128", "-p", "qp=16", "-f", str(raw)], log="wf-recorder.log")
+        time.sleep(1.5)
+        studio.border("magenta")
+        marked = time.monotonic()
+        time.sleep(0.4)
+        studio.border(None)
+        time.sleep(0.8)
+        zero = time.monotonic()
+        for name, prep, roll in shots(studio):
+            if only and name not in only:
+                continue
+            prep()
+            t_in = time.monotonic() - zero
+            events = []
+            for line in roll:
+                perform(studio, line, events, now=time.monotonic() - zero, label=name)
+            t_out = time.monotonic() - zero
+            marks.append({"shot": name, "in": round(t_in, 3), "out": round(t_out, 3), "events": events,
+                          "market": round(market_now(studio), 1)})
+            bv.say(f"shot {name}: {t_out - t_in:.1f}s")
+        time.sleep(0.5)
+        recorder.send_signal(signal.SIGINT)
+        recorder.wait(timeout=60)
+        bv.shutil.copy(studio.work / "app.log", OUT / "app.log")
+    offset = find_marker(raw) + (zero - marked)
+    (OUT / "marks.json").write_text(json.dumps({"offset": offset, "speed": SPEED, "anchor": ANCHOR, "shots": marks}, indent=1))
+    bv.say(f"take: {raw}, offset {offset:.3f}s, {len(marks)} shots")
+
+
+if __name__ == "__main__":
+    {"up": up, "do": do, "shoot": shoot}[sys.argv[1]]()

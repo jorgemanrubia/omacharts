@@ -54,6 +54,8 @@ AXIS_DISCRETE = 7
 BUTTONS = {"left": 0x110, "right": 0x111, "middle": 0x112}
 AXIS_VERTICAL = 0
 AXIS_SOURCE_WHEEL = 0
+AXIS_SOURCE_FINGER = 1
+AXIS_STOP = 6
 
 # One wheel notch, in the units a pointer reports it with.
 WHEEL_STEP = 15.0
@@ -212,6 +214,17 @@ class Pointer:
         )
         self._frame()
 
+    def glide(self, dy):
+        """A touchpad's scroll: a continuous amount in surface pixels, no notch."""
+        self.conn.request(self.pointer, AXIS_SOURCE, struct.pack("=I", AXIS_SOURCE_FINGER))
+        self.conn.request(self.pointer, AXIS, struct.pack("=IIi", self._now(), AXIS_VERTICAL, fixed(dy)))
+        self._frame()
+
+    def glide_stop(self):
+        self.conn.request(self.pointer, AXIS_SOURCE, struct.pack("=I", AXIS_SOURCE_FINGER))
+        self.conn.request(self.pointer, AXIS_STOP, struct.pack("=II", self._now(), AXIS_VERTICAL))
+        self._frame()
+
 
 def extent(text):
     try:
@@ -248,6 +261,13 @@ def main():
     scroll.add_argument("x", type=int)
     scroll.add_argument("y", type=int)
     scroll.add_argument("steps", type=int)
+    smooth = sub.add_parser("smooth", help="a touchpad scroll of PIXELS over SECONDS, eased; negative scrolls up")
+    smooth.add_argument("x", type=int)
+    smooth.add_argument("y", type=int)
+    smooth.add_argument("pixels", type=float)
+    smooth.add_argument("seconds", type=float)
+    smooth.add_argument("--ease", default="inout", choices=["inout", "in", "out", "linear"])
+    smooth.add_argument("--stay", action="store_true", help="scroll where the pointer is: no motion, so a hidden cursor stays hidden")
     args = parser.parse_args()
 
     conn, pointer = create_pointer()
@@ -287,6 +307,22 @@ def main():
         for _ in range(abs(args.steps)):
             hand.wheel(1 if args.steps > 0 else -1)
             time.sleep(args.pause)
+    elif args.verb == "smooth":
+        import math
+        if not args.stay:
+            hand.move(args.x, args.y)
+            time.sleep(args.pause)
+        curve = {"inout": lambda f: 0.5 - 0.5 * math.cos(math.pi * f), "in": lambda f: f * f,
+                 "out": lambda f: 1 - (1 - f) ** 2, "linear": lambda f: f}[args.ease]
+        start, done, sent = time.monotonic(), 0.0, 0.0
+        while done < 1.0:
+            time.sleep(1 / 120)
+            done = min(1.0, (time.monotonic() - start) / args.seconds)
+            want = args.pixels * curve(done)
+            if abs(want - sent) >= 0.01:
+                hand.glide(want - sent)
+                sent = want
+        hand.glide_stop()
 
     # The gesture is only real once the compositor has it: this process is
     # about to take the pointer down with it.

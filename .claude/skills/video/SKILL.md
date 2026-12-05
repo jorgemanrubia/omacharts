@@ -221,6 +221,11 @@ principles of a good screencast, which the scriptwriter also follows.
   thumbnail. The payoff comes right after it, so the opening scene still
   starts on something happening. (`cover: 0` in a script turns it off;
   `cover_title:` overrides the title.)
+- **Text stays up long enough to read twice.** A card, a title or a
+  caption holds at least about three seconds (two bars at trailer tempo),
+  even in a fast cut to the beat; the footage can cut fast, the words
+  cannot. In the Trading trailer the cards went by in about a second and
+  the author found them gone before they could be read (2026-12-05).
 - **Music: a theme composed for each video,** not a library track reused.
   The starting point is ambient electronic — gentle analog synth pads, a
   soft plucked arpeggio, a subtle pulse, calm and optimistic, spacious —

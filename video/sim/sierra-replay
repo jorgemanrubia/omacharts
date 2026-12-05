@@ -1,0 +1,109 @@
+#!/usr/bin/env -S uv run --quiet --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["numpy"]
+# ///
+"""Replay a recorded session from Sierra Chart's own files, as if it were live.
+
+    sierra-replay make OUT --source DATA --stem ESZ26_FUT_CME --anchor 2026-11-05T14:29:30Z --days 3
+    sierra-replay serve OUT --source DATA --stem ESZ26_FUT_CME --anchor ... --epoch UNIX --speed S
+
+`make` writes OUT/SierraChart: a folder the app's Sierra Chart feed takes for
+an install (an empty Sierra4.config as its marker, SymbolSettings copied for
+the contract's price scale), its Data folder holding the contract's intraday
+file cut at the anchor, with DAYS days of trades before it, and its daily file
+cut at the anchor's day. Nothing else of the install is copied.
+
+`serve` then appends to that intraday file every recorded trade whose time
+has come, on a clock that starts at the anchor at EPOCH and runs SPEED times
+faster: the clock the app is given with faketime. So the app reads, trade by
+trade, a session that really happened, as it happened.
+"""
+
+import argparse
+import datetime as dt
+import os
+import shutil
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+
+RECORD = np.dtype([("dt", "<i8"), ("o", "<f4"), ("h", "<f4"), ("l", "<f4"), ("c", "<f4"),
+                   ("n", "<u4"), ("v", "<u4"), ("bv", "<u4"), ("av", "<u4")])
+HEADER = 56
+SC_EPOCH = int(dt.datetime(1899, 12, 30, tzinfo=dt.timezone.utc).timestamp())
+
+
+def sc_time(unix):
+    return int((unix - SC_EPOCH) * 1_000_000)
+
+
+def records(source, stem):
+    return np.memmap(Path(source) / f"{stem}.scid", dtype=RECORD, mode="r", offset=HEADER)
+
+
+def anchor_of(text):
+    return dt.datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+
+
+def make(args):
+    out = Path(args.out) / "SierraChart"
+    shutil.rmtree(out, ignore_errors=True)
+    data = out / "Data"
+    data.mkdir(parents=True)
+    (out / "Sierra4.config").write_text("")
+    install = Path(args.source).parent
+    shutil.copytree(install / "SymbolSettings", out / "SymbolSettings",
+                    ignore=shutil.ignore_patterns("*.bak", "*.old"))
+    anchor = anchor_of(args.anchor)
+    recs = records(args.source, args.stem)
+    lo = np.searchsorted(recs["dt"], sc_time(anchor - args.days * 86400))
+    hi = np.searchsorted(recs["dt"], sc_time(anchor), side="right")
+    header = open(Path(args.source) / f"{args.stem}.scid", "rb").read(HEADER)
+    with open(data / f"{args.stem}.scid", "wb") as f:
+        f.write(header)
+        f.write(np.asarray(recs[lo:hi]).tobytes())
+    day = dt.datetime.fromtimestamp(anchor, dt.timezone.utc).strftime("%Y/%m/%d")
+    dly = Path(args.source) / f"{args.stem}.dly"
+    if dly.exists():
+        lines = dly.read_text().splitlines()
+        kept = [lines[0]] + [l for l in lines[1:] if l[:10] < day]
+        (data / f"{args.stem}.dly").write_text("\n".join(kept) + "\n")
+    print(f"sierra-replay: {hi - lo} trades before {args.anchor}, into {data}", flush=True)
+
+
+def serve(args):
+    data = Path(args.out) / "SierraChart" / "Data"
+    target = data / f"{args.stem}.scid"
+    anchor = anchor_of(args.anchor)
+    recs = records(args.source, args.stem)
+    at = np.searchsorted(recs["dt"], sc_time(anchor), side="right")
+    end = len(recs)
+    with open(target, "ab", buffering=0) as f:
+        while at < end:
+            now = anchor + (time.time() - args.epoch) * args.speed
+            upto = np.searchsorted(recs["dt"], sc_time(now), side="right")
+            if upto > at:
+                f.write(np.asarray(recs[at:upto]).tobytes())
+                at = upto
+            time.sleep(0.02)
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("mode", choices=["make", "serve"])
+    p.add_argument("out")
+    p.add_argument("--source", required=True, help="Sierra Chart's Data folder")
+    p.add_argument("--stem", required=True)
+    p.add_argument("--anchor", required=True)
+    p.add_argument("--days", type=float, default=3)
+    p.add_argument("--epoch", type=float, default=0)
+    p.add_argument("--speed", type=float, default=1)
+    args = p.parse_args()
+    (make if args.mode == "make" else serve)(args)
+
+
+if __name__ == "__main__":
+    main()
