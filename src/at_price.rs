@@ -27,8 +27,12 @@
 //! which minutes from the chart's first bar to now it knows nothing about —
 //! [`Store::missing_ladders`] — and only those spans go to the provider, one
 //! request each, which is what spares a provider with a data quota. A span
-//! the store knows complete is never asked for again. While the provider
-//! is asked, what the store kept is already drawn: the load answers twice,
+//! the store knows complete is never asked for again, and an answer makes
+//! one known only as far as it can be believed: up to its newest minute,
+//! and on while the market was shut, so that a provider with nothing to
+//! give of hours that traded leaves them a hole to ask for again (`fill`).
+//! While the provider is asked, what the store kept is already drawn: the
+//! load answers twice,
 //! from the store first and again once the holes are filled, so a chart
 //! opened after a restart never waits on the provider for what it had. The
 //! provider is asked
@@ -81,6 +85,10 @@ pub const PIECE_BYTES: usize = 64 << 20;
 
 /// How long after a minute closes the provider is taken to have it whole.
 pub const SETTLED: i64 = 30;
+
+/// How long a stretch the provider had nothing of, with the market open,
+/// has to be for the log to say so.
+const QUIET_WORTH_SAYING: i64 = 3_600;
 
 /// How long a piece or a day's flow the store did not have waits before it
 /// is asked for again, the `tries`th time: a minute, doubling, at most an
@@ -855,7 +863,18 @@ fn holes(store: &Store, key: &str, symbol: &str, from: i64, now: i64) -> Vec<(i6
 }
 
 /// Ask the provider for the minutes of each of `holes`, one request a hole,
-/// and keep them. The spans it got.
+/// oldest first, and keep them. The spans it got.
+///
+/// An answer is the truth as far as its newest minute, and past it for as
+/// long as the market was shut: a weekend, the daily break. From where the
+/// market opened again an answer with nothing in it proves nothing. A plant
+/// that has not yet got the last hours, or serves none over a weekend,
+/// answers as a market does that did not trade, and recorded as known that
+/// stretch would never be asked for again. So it is left a hole, for the
+/// next load or the feed coming back to ask, until an answer has a minute
+/// later than it: the provider has that far, so what it left out before
+/// traded nothing. That is what records a holiday, which the exchange's
+/// hours here do not know, and the days before a plant's history begins.
 fn fill(
     store: &Store,
     ladders: &dyn omacharts_engine::Ladders,
@@ -866,11 +885,22 @@ fn fill(
     holes: Vec<(i64, i64)>,
 ) -> Vec<(i64, i64)> {
     let mut asked = Vec::new();
+    let mut doubted: Vec<(i64, i64)> = Vec::new();
     for (a, b) in holes {
         match ladders.minutes(symbol, tick_size, a, b) {
             Ok(minutes) => {
-                if store.save_ladder_history(key, tick_size, days, a, b, &minutes).is_ok() {
-                    asked.push((a, b));
+                let newest = minutes.iter().map(|minute| minute.ts).filter(|ts| (a..b).contains(ts)).max();
+                if newest.is_some() {
+                    for (from, to) in doubted.drain(..) {
+                        let _ = store.cover_ladders(key, from, to);
+                    }
+                }
+                let known = days.opens(newest.map_or(a, |ts| ts + 60), b);
+                if known > a && store.save_ladder_history(key, tick_size, days, a, known, &minutes).is_ok() {
+                    asked.push((a, known));
+                }
+                if known < b {
+                    doubted.push((known, b));
                 }
             }
             // Not recorded as known: asked again the next time.
@@ -878,6 +908,14 @@ fn fill(
                 eprintln!("omacharts: ladders of {key} for {a}..{b}: {error}");
                 crate::log_words::say(crate::log_words::ladders_failed(key, &error));
             }
+        }
+    }
+    for (a, b) in doubted {
+        eprintln!("omacharts: ladders of {key}: the provider had nothing for {a}..{b}, with the market open; asked again next time");
+        // A minute or two is the plant not having the newest minute yet,
+        // which the next ask has: not news.
+        if b - a >= QUIET_WORTH_SAYING {
+            crate::log_words::say(crate::log_words::ladders_short(key, (b - a) / 60));
         }
     }
     asked
@@ -910,6 +948,9 @@ fn work(path: &std::path::Path, provider: &dyn Provider, inbox: &mpsc::Receiver<
                 if let Some(since) = ladders.history_since(&symbol, now) {
                     let _ = store.forget_ladders_read_late(&stored, since);
                 }
+                // What an earlier build took as known on an empty answer,
+                // past the newest minute held, is asked for again.
+                let _ = store.forget_coverage_past_the_newest(&stored, &days);
                 // The provider is asked no further back than its history
                 // goes; what the store kept from before that, on earlier
                 // runs, is read all the same.
@@ -1013,6 +1054,8 @@ mod tests {
         /// Where its front month took over, for a feed that reads a root
         /// as that month alone.
         since: Option<i64>,
+        /// Spans it answers with nothing of.
+        quiet: Vec<(i64, i64)>,
     }
 
     struct Fake(Arc<Mutex<Asked>>);
@@ -1040,8 +1083,10 @@ mod tests {
             self.0.lock().unwrap().since
         }
         fn minutes(&self, _: &str, _: f64, from: i64, to: i64) -> Result<Vec<Minute>, ProviderError> {
-            self.0.lock().unwrap().spans.push((from, to));
-            Ok((from..to).step_by(60).map(minute).collect())
+            let mut asked = self.0.lock().unwrap();
+            asked.spans.push((from, to));
+            let quiet = |ts: &i64| asked.quiet.iter().any(|(a, b)| (*a..*b).contains(ts));
+            Ok((from..to).step_by(60).filter(|ts| !quiet(ts)).map(minute).collect())
         }
         fn watch(&self, _: &str, _: f64, sink: LadderSink) -> Result<Box<dyn Subscription>, ProviderError> {
             self.0.lock().unwrap().sinks.push(sink);
@@ -1219,8 +1264,10 @@ mod tests {
             let store = Store::open_at(&path).unwrap();
             let minutes: Vec<Minute> = (old..old + HOUR).step_by(60).map(minute).collect();
             store.save_ladder_history(KEY, 0.25, &days, old, old + HOUR, &minutes).unwrap();
-            // The provider's whole month known, so nothing is asked.
-            store.save_ladder_history(KEY, 0.25, &days, NOW - 30 * DAY, NOW, &[]).unwrap();
+            // The provider's whole month known, up to a minute held, so
+            // nothing is asked.
+            let newest: Vec<Minute> = (NOW - HOUR..NOW).step_by(60).map(minute).collect();
+            store.save_ladder_history(KEY, 0.25, &days, NOW - 30 * DAY, NOW, &newest).unwrap();
         }
         let asked = Arc::new(Mutex::new(Asked::default()));
         let at_price = AtPrice::new(Arc::new(Fake(asked.clone())), Some(path.clone())).unwrap();
@@ -1560,6 +1607,135 @@ mod tests {
     }
 
     static RETRY_CLOCK: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(NOW);
+
+    /// 2026-11-06 15:03 UTC, a Friday morning in Chicago with ES trading;
+    /// it shuts for the weekend at 22:00 UTC and opens on Sunday at 23:00.
+    const FRIDAY: i64 = NOW + 3 * 86_400 + 5 * HOUR + 3 * 60;
+    const CLOSE: i64 = FRIDAY - 3 * 60 + 7 * HOUR;
+
+    fn saturday() -> i64 {
+        CLOSE + 12 * HOUR
+    }
+
+    fn sunday() -> i64 {
+        CLOSE + 36 * HOUR
+    }
+
+    /// One start of the app at `clock`, with a chart of ES from two hours
+    /// before [`FRIDAY`]: what the provider was asked for.
+    fn started(path: &std::path::Path, asked: &Arc<Mutex<Asked>>, clock: fn() -> i64) -> Vec<(i64, i64)> {
+        asked.lock().unwrap().spans.clear();
+        let at_price = AtPrice::new(Arc::new(Fake(asked.clone())), Some(path.to_path_buf())).unwrap();
+        at_price.set_clock(clock);
+        at_price.want(1, KEY, "ES", &es(), FRIDAY - 2 * HOUR);
+        settle(&at_price);
+        at_price.shutdown();
+        asked.lock().unwrap().spans.clone()
+    }
+
+    /// The store has ES up to Friday morning. On Saturday the provider has
+    /// nothing to give of the seven hours it went on trading: they are not
+    /// taken as known, and Sunday's start asks for them again. Then they
+    /// come, and with them the weekend is known, shut as it was.
+    #[test]
+    fn an_empty_answer_for_hours_the_market_traded_in_is_asked_for_again() {
+        let path = scratch("open-and-empty");
+        let days = Days::new(&es());
+        let known = (FRIDAY - 2 * HOUR, FRIDAY);
+        {
+            let minutes: Vec<Minute> = (known.0..known.1).step_by(60).map(minute).collect();
+            Store::open_at(&path).unwrap().save_ladder_history(KEY, 0.25, &days, known.0, known.1, &minutes).unwrap();
+        }
+        let asked = Arc::new(Mutex::new(Asked { quiet: vec![(FRIDAY, i64::MAX)], ..Asked::default() }));
+        assert_eq!(started(&path, &asked, saturday), vec![(FRIDAY, saturday())]);
+        assert_eq!(Store::open_at(&path).unwrap().ladder_coverage(KEY), vec![known], "nothing more is known");
+
+        // Still nothing: asked once a start, and no more known for it.
+        assert_eq!(started(&path, &asked, sunday), vec![(FRIDAY, sunday())]);
+        assert_eq!(Store::open_at(&path).unwrap().ladder_coverage(KEY), vec![known]);
+
+        // The plant has Friday afternoon now, and nothing of the weekend.
+        asked.lock().unwrap().quiet = vec![(CLOSE, i64::MAX)];
+        assert_eq!(started(&path, &asked, sunday), vec![(FRIDAY, sunday())]);
+        let store = Store::open_at(&path).unwrap();
+        assert_eq!(store.ladder_coverage(KEY), vec![(known.0, sunday())], "the weekend with it");
+        let friday = store.load_ladder_day(KEY, days.of(FRIDAY)).unwrap();
+        assert_eq!(friday.last_ts(), Some(CLOSE - 60), "up to the close");
+        drop(store);
+        assert_eq!(started(&path, &asked, sunday), vec![], "and nothing is asked for twice");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// The store has ES up to Friday's close. Nothing trades over the
+    /// weekend, so nothing is what the provider has of it, and that is
+    /// known: Sunday asks only for the hours since Saturday.
+    #[test]
+    fn an_empty_answer_for_a_market_that_was_shut_is_known() {
+        let path = scratch("shut-and-empty");
+        let days = Days::new(&es());
+        {
+            let minutes: Vec<Minute> = (FRIDAY - 2 * HOUR..CLOSE).step_by(60).map(minute).collect();
+            Store::open_at(&path).unwrap().save_ladder_history(KEY, 0.25, &days, FRIDAY - 2 * HOUR, CLOSE, &minutes).unwrap();
+        }
+        let asked = Arc::new(Mutex::new(Asked { quiet: vec![(CLOSE, i64::MAX)], ..Asked::default() }));
+        assert_eq!(started(&path, &asked, saturday), vec![(CLOSE, saturday())]);
+        assert_eq!(Store::open_at(&path).unwrap().ladder_coverage(KEY), vec![(FRIDAY - 2 * HOUR, saturday())]);
+        assert_eq!(started(&path, &asked, sunday), vec![(saturday(), sunday())]);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// An answer that stops short of the span, with the market open, is the
+    /// truth up to its newest minute and no further. And a stretch left in
+    /// doubt is known once the provider answers with a minute later than
+    /// it: it has that far, so what it left out traded nothing.
+    #[test]
+    fn a_short_answer_is_known_up_to_its_newest_minute_until_a_later_one_comes() {
+        let path = scratch("short");
+        let days = Days::new(&es());
+        let from = FRIDAY - 2 * HOUR;
+        // What a feed watched live: an hour of it, with a hole either side.
+        {
+            let live = (FRIDAY - HOUR, FRIDAY - 30 * 60);
+            let minutes: Vec<Minute> = (live.0..live.1).step_by(60).map(minute).collect();
+            Store::open_at(&path).unwrap().save_ladder_history(KEY, 0.25, &days, live.0, live.1, &minutes).unwrap();
+        }
+        // The provider has the first twenty minutes of the older hole, and
+        // nothing of the last ten of the newer.
+        let quiet = vec![(from + 20 * 60, FRIDAY - HOUR), (FRIDAY - 10 * 60, i64::MAX)];
+        let asked = Arc::new(Mutex::new(Asked { quiet, ..Asked::default() }));
+        fn friday() -> i64 {
+            FRIDAY
+        }
+        assert_eq!(started(&path, &asked, friday), vec![(from, FRIDAY - HOUR), (FRIDAY - 30 * 60, FRIDAY)]);
+        let store = Store::open_at(&path).unwrap();
+        // The older hole's quiet forty minutes are known for the minutes
+        // that came after them; the last ten are still to ask for.
+        assert_eq!(store.ladder_coverage(KEY), vec![(from, FRIDAY - 10 * 60)]);
+        assert_eq!(store.missing_ladders(KEY, from, FRIDAY), vec![(FRIDAY - 10 * 60, FRIDAY)]);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// A store an earlier build left knowing the whole of an empty answer:
+    /// everything from Friday morning to Sunday, with nothing held past
+    /// Friday morning. What it knows past the newest minute it holds is
+    /// taken back from where the market was open, and asked for.
+    #[test]
+    fn what_an_earlier_build_took_as_known_past_the_newest_minute_is_asked_for() {
+        let path = scratch("repair");
+        let days = Days::new(&es());
+        {
+            let store = Store::open_at(&path).unwrap();
+            let minutes: Vec<Minute> = (FRIDAY - 2 * HOUR..FRIDAY).step_by(60).map(minute).collect();
+            store.save_ladder_history(KEY, 0.25, &days, FRIDAY - 2 * HOUR, FRIDAY, &minutes).unwrap();
+            store.cover_ladders(KEY, FRIDAY, saturday()).unwrap();
+        }
+        let asked = Arc::new(Mutex::new(Asked { quiet: vec![(CLOSE, i64::MAX)], ..Asked::default() }));
+        assert_eq!(started(&path, &asked, sunday), vec![(FRIDAY, sunday())]);
+        let store = Store::open_at(&path).unwrap();
+        assert_eq!(store.load_ladder_day(KEY, days.of(FRIDAY)).unwrap().last_ts(), Some(CLOSE - 60));
+        assert_eq!(store.ladder_coverage(KEY), vec![(FRIDAY - 2 * HOUR, sunday())]);
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
 
     fn retry_clock() -> i64 {
         RETRY_CLOCK.load(Ordering::SeqCst)

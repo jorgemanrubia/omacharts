@@ -216,6 +216,18 @@ pub fn ladders_failed(key: &str, error: impl std::fmt::Display) -> Entry {
     Entry::warning(feed, format!("{symbol} · Volume at price not loaded")).detail(error.to_string())
 }
 
+/// Volume at price the feed answered with nothing of, for `minutes` the
+/// market was open in; it is asked for again next time.
+pub fn ladders_short(key: &str, minutes: i64) -> Entry {
+    let (feed, symbol) = feed_and_symbol(key);
+    let stretch = match minutes {
+        ..120 => format!("{minutes} min"),
+        _ => format!("{} h", minutes / 60),
+    };
+    Entry::warning(feed, format!("{symbol} · Volume at price missing for {stretch} of trading"))
+        .detail("The feed answered with nothing for a stretch the market was open in. It is asked for again the next time the chart loads.")
+}
+
 /// A cache key's feed, by name when it is one this build knows, and symbol.
 fn feed_and_symbol(key: &str) -> (String, &str) {
     let (id, symbol) = key.split_once(':').unwrap_or(("", key));

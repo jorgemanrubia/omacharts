@@ -90,6 +90,30 @@ impl Days {
             }
         }
     }
+
+    /// The first moment from `from` on, before `to`, that the market is
+    /// open at by its exchange's hours; `to` when it is shut all the way
+    /// there, over a weekend or the daily break. The hours have no holidays
+    /// in them, so a holiday reads as open. An instrument with no hours
+    /// here, a currency pair or a coin, is taken to trade round the clock.
+    pub fn opens(&self, from: i64, to: i64) -> i64 {
+        if from >= to {
+            return to;
+        }
+        let Some(schedule) = self.schedule else { return from };
+        if schedule.is_open(from) {
+            return from;
+        }
+        let (Some(first), Some(last)) = (schedule.trading_date(from), schedule.trading_date(to)) else { return from };
+        first
+            .iter_days()
+            .take_while(|date| *date <= last)
+            .filter_map(|date| schedule.day(date))
+            .flat_map(|day| day.segments)
+            .map(|(_, start, _)| start)
+            .find(|start| *start > from)
+            .map_or(to, |start| start.min(to))
+    }
 }
 
 
@@ -227,6 +251,22 @@ mod tests {
         assert_eq!(days.start(day_number(2024, 3, 13)), at(2024, 3, 12, 22, 0));
         // And in winter, an hour later in UTC.
         assert_eq!(days.start(day_number(2024, 1, 10)), at(2024, 1, 9, 23, 0));
+    }
+
+    /// ES trades from 17:00 Chicago to 16:00 the next afternoon, Sunday
+    /// evening to Friday: the hour between and the weekend are shut, and a
+    /// stretch that starts in either opens where trading does again.
+    #[test]
+    fn a_stretch_opens_where_the_market_next_trades() {
+        let days = Days::new(&es());
+        let (friday, sunday) = (at(2026, 12, 4, 15, 3), at(2026, 12, 6, 12, 0));
+        assert_eq!(days.opens(friday, sunday), friday, "a Friday morning in Chicago");
+        let close = at(2026, 12, 4, 22, 0);
+        assert_eq!(days.opens(close, sunday), sunday, "shut from Friday's close through Sunday noon");
+        assert_eq!(days.opens(close, at(2026, 12, 7, 9, 0)), at(2026, 12, 6, 23, 0), "Sunday, 17:00 Chicago");
+        assert_eq!(days.opens(at(2026, 12, 3, 22, 0), sunday), at(2026, 12, 3, 23, 0), "the daily break");
+        assert_eq!(days.opens(sunday, sunday), sunday);
+        assert_eq!(Days::fixed(0).opens(close, sunday), close, "no hours known: round the clock");
     }
 
     #[test]
