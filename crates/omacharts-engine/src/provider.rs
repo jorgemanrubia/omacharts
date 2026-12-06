@@ -469,7 +469,11 @@ pub trait Ladders: Send + Sync {
     /// first, priced in whole ticks of `tick_size`. One request, made now,
     /// on the caller's thread, which is never the one drawing the window.
     /// What it returns is the whole truth about the span: a minute it leaves
-    /// out traded nothing.
+    /// out traded nothing. A feed that cannot say that of a span just now
+    /// answers with an error, not with less. The caller still takes a span
+    /// as known only up to the newest minute it got and on while the market
+    /// was shut, since a plant with nothing to give of the last hours
+    /// answers the same as a market that did not trade.
     fn minutes(&self, symbol: &str, tick_size: f64, from: i64, to: i64) -> Result<Vec<Minute>, ProviderError>;
 
     /// Start delivering `symbol`'s live ladders, in whole ticks of

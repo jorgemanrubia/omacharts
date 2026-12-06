@@ -112,7 +112,9 @@ impl Store {
     /// The provider's minutes for `from..to`, which replace everything
     /// stored there: a minute built live is overwritten by the provider's,
     /// and one the provider does not have is dropped, since the provider saw
-    /// every print and the feed may not have. The span is known afterwards.
+    /// every print and the feed may not have. The span is known afterwards,
+    /// so it is the caller's to end where the answer stops being the truth:
+    /// see `fill` in `at_price`.
     pub fn save_ladder_history(
         &self,
         key: &str,
@@ -183,6 +185,35 @@ impl Store {
         let tx = self.conn.unchecked_transaction()?;
         add_span(&tx, key, from, to)?;
         tx.commit()
+    }
+
+    /// Take back what is recorded as known of `key` past the newest minute
+    /// held, from where the market next opened: an earlier build recorded
+    /// the whole of a span the provider answered with nothing for, so a
+    /// feed that had nothing to give just then left a stretch that traded
+    /// known, empty, and never asked for again. The stretch a live feed
+    /// watched in silence goes with it, and is asked for with the minutes
+    /// since. Whether anything went.
+    pub fn forget_coverage_past_the_newest(&self, key: &str, days: &Days) -> rusqlite::Result<bool> {
+        let key = &*super::market_key(key);
+        let tx = self.conn.unchecked_transaction()?;
+        let newest: Option<i64> = tx.query_row(
+            "SELECT MAX(ts) FROM (SELECT MAX(last_ts) AS ts FROM ladder_days WHERE key = ?1
+                                  UNION ALL SELECT MAX(ts) FROM ladder_tail WHERE key = ?1)",
+            params![key],
+            |r| r.get(0),
+        )?;
+        let after = newest.map_or(i64::MIN, |ts| ts + 60);
+        let mut gone = false;
+        for (a, b) in spans(&tx, key, after, i64::MAX)? {
+            let open = days.opens(a.max(after), b);
+            if open < b {
+                sub_span(&tx, key, open, b)?;
+                gone = true;
+            }
+        }
+        tx.commit()?;
+        Ok(gone)
     }
 
     /// The spans of `key` known complete, oldest first.
@@ -549,6 +580,27 @@ mod tests {
         assert_eq!(store.load_ladder_series(KEY, 1, 1).days, series.days[1..2].to_vec());
         assert!(store.load_ladder_series("NQ", 0, 10).days.is_empty());
         assert_eq!(store.ladder_days(KEY), vec![(0, 1440), (1, 1440), (2, 1440)]);
+    }
+
+    /// What is recorded as known past the newest minute held goes, from
+    /// where the market is open: with no hours to go by, all of it. What
+    /// is known up to that minute, and the minutes, stay.
+    #[test]
+    fn coverage_past_the_newest_minute_held_is_taken_back() {
+        let store = Store::open_at(&scratch("past-newest")).unwrap();
+        let days = Days::fixed(0);
+        let minutes: Vec<Minute> = (0..10).map(|i| minute(i * 60, 30_000, 1, 1)).collect();
+        store.save_ladder_history(KEY, TICK, &days, 0, 600, &minutes).unwrap();
+        assert!(!store.forget_coverage_past_the_newest(KEY, &days).unwrap(), "nothing known past it");
+        store.cover_ladders(KEY, 600, 6_000).unwrap();
+        store.cover_ladders(KEY, 9_000, 12_000).unwrap();
+        assert!(store.forget_coverage_past_the_newest(KEY, &days).unwrap());
+        assert_eq!(store.ladder_coverage(KEY), vec![(0, 600)]);
+        assert_eq!(store.ladder_days(KEY), vec![(0, 10)]);
+        // A contract with nothing held knows nothing.
+        store.cover_ladders("NQ", 0, 6_000).unwrap();
+        assert!(store.forget_coverage_past_the_newest("NQ", &days).unwrap());
+        assert!(store.ladder_coverage("NQ").is_empty());
     }
 
     /// Market data is kept under the feed's kind, whichever login fetched
