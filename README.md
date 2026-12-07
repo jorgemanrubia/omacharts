@@ -60,26 +60,6 @@ makepkg -si
 To run it from a working tree instead — it rebuilds on every launch — use
 `./bin/install`.
 
-## Uninstalling
-
-Open the Omarchy menu with <kbd>Super</kbd> + <kbd>Space</kbd>, choose
-**Remove → Package**, and pick **omacharts**.
-
-Or from a terminal:
-
-```sh
-omarchy pkg drop omacharts
-```
-
-Removing the package hides the bar widget. To uninstall the widget too, run
-this before removing the package:
-
-```sh
-omacharts plugin uninstall
-```
-
-Your data stays in `~/.local/share/omacharts`; delete it for a clean slate. Everything you set up — settings, chartbooks, watchlists, drawings, themes — is in `omacharts.db` there, the file to copy to take it to another machine. Downloaded prices are in `market.db` beside it. Copies of `omacharts.db` are kept in `backups/` there — taken automatically, one every two hours for the last day and one a day for the week before, twenty at most — and any of them can be put back from Preferences › Data or with `omacharts backup restore`.
-
 ## Contributing
 
 Pull requests are welcome.
