@@ -43,7 +43,7 @@ Under the chart's header, which names the chart's own symbol, the legend lists e
 
 ## Markets with different hours
 
-Each market is read at the chart's own resolution and laid on the chart's own bars. A bar of the chart takes each market's last close at or before it, so a market that was shut, such as a stock over a weekend on a bitcoin chart, is drawn flat until it trades again. Daily and longer bars are matched by their day.
+Each market is read at the chart's own resolution and laid on the chart's own bars. A bar of the chart takes each market's last close at or before it, so a market that was shut, such as a stock over a weekend on a bitcoin chart, is drawn flat until it trades again. Daily and longer bars are matched by their day. On a chart of [volume or range bars](/manual/resolutions/#volume-and-range-bars-on-a-chart) each market is read from its one-minute closes instead.
 
 ## Lines only
 

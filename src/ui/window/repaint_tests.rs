@@ -798,6 +798,125 @@ fn thresholds_changed_in_the_settings_draw_their_bubbles_once_built() {
     });
 }
 
+/// A chart at a volume resolution draws bars built from its feed's single
+/// trades: the ones the feed's history has, then each live trade as the
+/// forming bar moved or the next opened, with its indicators worked out
+/// over the bars it holds. On a feed with no single trades it says so, and
+/// a resolution of time brings its bars back.
+#[test]
+fn a_chart_at_a_volume_resolution_draws_bars_built_from_trades() {
+    use crate::large_orders::tests::{es, scratch, Asked, Fake};
+    use omacharts_engine::studies::orders::{Aggressor, Print};
+    use omacharts_engine::Timeframe;
+    crate::ui::on_gtk(|| {
+        let store = Rc::new(Store::memory().expect("a store"));
+        let window = window(&store);
+        let pane = window.focused_pane();
+        assert!(settle(|| pane.view.with_bars(|bars| bars.len() > 50)), "bars on the chart");
+
+        // The feed the window opens on has no single trades.
+        let by_volume = Timeframe::volume(110);
+        window.set_timeframe(by_volume);
+        assert_eq!(pane.view.timeframe(), by_volume);
+        assert!(pane.view.with_bars(|bars| bars.is_empty()), "no bars of time left under the name");
+        assert!(!pane.view.loading(), "nothing is on its way");
+        let said = pane.view.trouble_said().expect("says why");
+        assert!(said.contains("single trades"), "{said}");
+        window.set_timeframe(Timeframe::days(1));
+        assert!(settle(|| pane.view.with_bars(|bars| bars.len() > 50)), "bars of time back");
+        assert_eq!(pane.view.trouble_said(), None);
+
+        // A feed that has them.
+        let path = scratch("window-volume-bars");
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Asked::default()));
+        let provider: std::sync::Arc<dyn omacharts_engine::Provider> = std::sync::Arc::new(Fake(asked.clone()));
+        let at_price = Rc::new(crate::at_price::AtPrice::new(provider.clone(), Some(path.clone())).unwrap());
+        at_price.set_clock(frozen);
+        let large = Rc::new(crate::large_orders::LargeOrders::new(provider, Some(path)).unwrap());
+        large.set_clock(frozen);
+        window.wire_at_price(at_price.clone());
+        window.wire_large_orders(large.clone());
+        *pane.instrument.borrow_mut() = Some(es());
+        *pane.ladders.borrow_mut() = Some(crate::ui::pane::LadderSource {
+            at_price: at_price.clone(),
+            large_orders: Some(large.clone()),
+            key: "fake:ES".into(),
+            symbol: "ES".into(),
+        });
+        let mut large_orders = Indicator::new(4, IndicatorKind::LargeOrders);
+        if let Params::LargeOrders { regular, extended, .. } = &mut large_orders.params {
+            (*regular, *extended) = (50, 50);
+        }
+        window.set_indicators(vec![
+            Indicator::new(1, IndicatorKind::VolumeProfile),
+            Indicator::new(2, IndicatorKind::Sma),
+            Indicator::new(3, IndicatorKind::Footprint),
+            large_orders,
+        ]);
+        pane.timeframe.set(by_volume);
+        assert!(window.show_built(&pane, &es()), "asked of the feed's trades");
+        assert!(settle(|| pane.view.with_bars(|bars| bars.len() > 20)), "bars built from the trades");
+        drain();
+        let spec = crate::large_orders::BarSpec { rule: omacharts_engine::trade_bars::Rule::Volume(110), regular: false };
+        let held = pane.view.with_bars(|bars| bars.to_vec());
+        assert_eq!(Some(&held), large.bars("fake:ES", spec).as_deref(), "the chart holds the bars built");
+        assert!(held.iter().all(|bar| bar.volume <= 110.0));
+        assert_eq!(pane.view.timeframe(), by_volume);
+        let profile_ends = |pane: &ChartPane| match drawn(pane, 1).map(|(output, ..)| output) {
+            Some(Output::Profiles(profiles)) => profiles.last().map(|p| p.last_bar + 1),
+            _ => None,
+        };
+        assert_eq!(profile_ends(&pane), Some(held.len()), "its indicators over its own bars");
+
+        // What reads volume at price reads each bar's own, built with it:
+        // a footprint of every bar that is exactly what the bar traded,
+        // a profile that is exact, and the large orders among the trades.
+        assert!(matches!(drawn(&pane, 3).map(|(output, ..)| output), Some(Output::Footprint)), "a footprint, not a refusal");
+        let read = pane.view.read_footprint(omacharts_chart::BarPick::Last(held.len()), Some(1)).expect("a footprint read out");
+        assert_eq!(read.bars.len(), held.len(), "every bar has its rows");
+        for (bar, footprint) in held.iter().zip(&read.bars) {
+            assert_eq!(footprint.bar.ts, bar.ts);
+            let traded = footprint.totals.at_bid + footprint.totals.at_ask + footprint.totals.unknown;
+            assert_eq!(traded as f64, bar.volume, "the rows of a bar are what it traded");
+            let (low, high) = (footprint.rows.first().unwrap().low_tick, footprint.rows.last().unwrap().low_tick);
+            assert_eq!((f64::from(low) * 0.25, f64::from(high) * 0.25), (bar.low, bar.high), "at its own prices");
+        }
+        match drawn(&pane, 1).map(|(output, ..)| output) {
+            Some(Output::Profiles(profiles)) => {
+                let last = profiles.last().expect("a profile");
+                // Every trade in the fake feed's history is at one price:
+                // read from the ladders that is one row, a tick tall, where
+                // an estimate from the bars spreads rows of its own choosing.
+                let traded: Vec<_> = last.rows.iter().filter(|row| row.volume > 0.0).collect();
+                assert_eq!(traded.len(), 1, "read at the price it traded: {:?}", last.rows);
+                assert!((traded[0].high - traded[0].low - 0.25).abs() < 1e-9, "a tick tall");
+            }
+            other => panic!("a volume profile: {other:?}"),
+        }
+        let orders = all_bubbles(&pane, 4);
+        assert!(orders.iter().all(|(_, size)| *size >= 50), "{orders:?}");
+
+        // A live trade big enough to fill the forming bar and open more.
+        let sink = asked.lock().unwrap().sinks.pop().expect("a stream of trades");
+        sink(&[Print::new((frozen() + 30) * 1_000_000_000, 30_008, 400, Aggressor::Buy, false)]);
+        assert!(settle(|| pane.view.with_bars(|bars| bars.len() >= held.len() + 3)), "the trade ran on into new bars");
+        drain();
+        let now = pane.view.with_bars(|bars| bars.to_vec());
+        assert_eq!(now[..held.len() - 1], held[..held.len() - 1], "every bar before the forming one as it was");
+        assert_eq!(now[held.len() - 1].volume, 110.0, "the forming bar filled");
+        assert_eq!(now.last().map(|bar| bar.close), Some(7_502.0));
+        assert_eq!(Some(&now), large.bars("fake:ES", spec).as_deref());
+        assert_eq!(profile_ends(&pane), Some(now.len()), "and its indicators with them");
+        let read = pane.view.read_footprint(omacharts_chart::BarPick::Last(4), Some(1)).expect("a footprint read out");
+        for (bar, footprint) in now[now.len() - 4..].iter().zip(&read.bars) {
+            assert_eq!((footprint.bar.ts, footprint.totals.at_ask + footprint.totals.at_bid) , (bar.ts, bar.volume as u64), "the live bars' rows too");
+        }
+        assert!(settle(|| bubbles(&pane, 4).is_some_and(|orders| orders.iter().any(|(_, size)| *size == 400))), "the live trade a bubble");
+        at_price.shutdown();
+        large.shutdown();
+    });
+}
+
 /// The author's report: after a restart a session volume profile and the
 /// large orders beside it drew nothing for a long while, though the
 /// ladders were kept from the run before, and a market profile, drawn from

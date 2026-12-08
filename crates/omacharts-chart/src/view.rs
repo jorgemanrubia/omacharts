@@ -365,6 +365,11 @@ struct State {
     /// one before: a print on the forming bar works one candle out again
     /// ([`State::refresh_heikin`]), and drawing reads them as they are.
     heikin: omacharts_engine::heikin_ashi::Candles,
+    /// The second each bar really opened in, where that is not its stamp:
+    /// bars built from trades, whose stamps run ahead of the clock while
+    /// they open faster than one a second. One for one with `bars`, or
+    /// empty; see [`State::opened_at`].
+    opened: Vec<i64>,
     /// How many pixels wide an OHLC bar's line and ticks are drawn.
     ohlc_thickness: u8,
     bars_hidden: bool,
@@ -1644,6 +1649,7 @@ impl State {
             axis_start_taken: 0.0,
             bar_style: BarStyle::default(),
             heikin: omacharts_engine::heikin_ashi::Candles::new(),
+            opened: Vec::new(),
             ohlc_thickness: DEFAULT_OHLC_THICKNESS,
             bars_hidden: false,
             show_grid: false,
@@ -3011,6 +3017,7 @@ impl State {
             self.first = left.max(0) as usize;
         }
         self.bars = bars;
+        self.opened.clear();
         self.refresh_heikin(0);
         self.instrument = Some(instrument);
         self.timeframe = timeframe;
@@ -3262,6 +3269,25 @@ impl State {
             from = from.min(omacharts_engine::stream::upsert(&mut self.bars, *bar));
         }
         self.refresh_heikin(from);
+    }
+
+    /// When bar `at` opened, in seconds: what a trade's time is held
+    /// against to find its bar. Its stamp, unless the chart was told
+    /// otherwise of every bar it holds.
+    fn opened_at(&self, at: usize) -> Option<i64> {
+        match self.opened.len() == self.bars.len() {
+            true => self.opened.get(at).copied(),
+            false => self.bars.get(at).map(|bar| bar.ts),
+        }
+    }
+
+    /// How many bars had opened by `seconds`: one more than the index of
+    /// the bar a trade then is part of.
+    fn opened_by(&self, seconds: i64) -> usize {
+        match self.opened.len() == self.bars.len() {
+            true => self.opened.partition_point(|opened| *opened <= seconds),
+            false => self.bars.partition_point(|bar| bar.ts <= seconds),
+        }
     }
 
     /// Bring the Heikin Ashi candles up to the bars, of which those from
@@ -5338,6 +5364,18 @@ impl ChartView {
     ///
     /// A bar arriving is also proof the feed is alive, so whatever the
     /// corner was saying about the last fetch stops being true.
+    /// When the bars from index `from` on really opened, in seconds, for a
+    /// chart whose bars are stamped ahead of the clock: its large orders
+    /// and its fills are put on the bar that was open when they printed.
+    /// Forgotten when the series is replaced.
+    pub fn set_opened(&self, from: usize, opened: &[i64]) {
+        let mut state = self.state.borrow_mut();
+        state.opened.truncate(from);
+        state.opened.extend_from_slice(opened);
+        drop(state);
+        self.redraw();
+    }
+
     pub fn apply_tail(&self, tail: &[Bar]) {
         {
             let mut state = self.state.borrow_mut();

@@ -216,7 +216,7 @@ fn run(
 /// whole.
 fn read(bar: &Bar, delta: &mut DeltaBar, timeframe: Timeframe, source: &Source) -> bool {
     if timeframe.is_intraday() {
-        return source.held.minute_deltas(bar.ts, bar.ts + timeframe.seconds(), |_, minute| delta.add(minute as f64));
+        return source.held.minute_deltas(bar.ts, bar.ts + timeframe.ladder_span(), |_, minute| delta.add(minute as f64));
     }
     let end = timeframe.shift(bar.ts, 1);
     match source.held.days_delta(bar.ts.div_euclid(86_400), end.div_euclid(86_400), source.days) {

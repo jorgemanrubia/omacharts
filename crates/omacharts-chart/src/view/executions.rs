@@ -104,10 +104,11 @@ fn emphasised(emphasis: Option<(i64, i64)>, ts: i64) -> bool {
 /// chart shows, or before the first. One past the last bar is the last:
 /// a fill heard before the bar it is part of.
 fn bar_of(state: &State, ts: i64) -> Option<usize> {
-    let after = state.bars.partition_point(|bar| bar.ts <= ts);
+    let after = state.opened_by(ts);
     let at = after.checked_sub(1)?;
     let last = after == state.bars.len();
-    (last || ts < state.timeframe.shift(state.bars[at].ts, 1)).then_some(at)
+    // A bar built from trades lasts until the next opens: no gap to fall in.
+    (last || state.timeframe.is_built() || ts < state.timeframe.shift(state.bars[at].ts, 1)).then_some(at)
 }
 
 /// Where a trip's end goes across the plot: the middle of its fill's bar,
@@ -135,6 +136,7 @@ pub(super) fn draw(cr: &cairo::Context, state: &State, plan: &Layout, scale: &Pr
     let from = first_bar.ts;
     let to = match first + visible >= state.bars.len() {
         true => i64::MAX,
+        false if state.timeframe.is_built() => state.bars.get(first + visible).map_or(i64::MAX, |next| next.ts),
         false => state.timeframe.shift(last_bar.ts, 1),
     };
     let bar_w = plan.plot_w / state.columns().max(1) as f64;

@@ -358,6 +358,9 @@ pub trait Live {
     /// Zoom every chart at the sensitivity the settings now name. Nothing to
     /// do without a window.
     fn adopt_zoom(&self) {}
+    /// Put the preset resolutions the settings now list on every chart's
+    /// strip. Nothing to do without a window.
+    fn adopt_timeframes(&self) {}
     /// Write every chart's P&L as the settings now say, money or R.
     /// Nothing to do without a window.
     fn adopt_pnl(&self) {}
@@ -1444,6 +1447,10 @@ impl Live for Rc<crate::ui::Window> {
 
     fn adopt_zoom(&self) {
         crate::ui::Window::adopt_zoom(self);
+    }
+
+    fn adopt_timeframes(&self) {
+        crate::ui::Window::adopt_timeframes(self);
     }
 
     fn adopt_pnl(&self) {

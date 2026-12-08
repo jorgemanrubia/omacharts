@@ -238,6 +238,7 @@ pub fn dispatch(
                         live.adopt_clock()
                     }
                     Ok(key) if key == crate::zoom::SETTING => live.adopt_zoom(),
+                    Ok(key) if key == "timeframes" => live.adopt_timeframes(),
                     // The theme the window wears, and the palette its bars
                     // take from it, changed on screen as Preferences would.
                     Ok(key) if key == crate::theming::SETTING_THEME || key == crate::theming::SETTING_BARS => {
@@ -679,17 +680,27 @@ fn chart_bars(
     };
     let live = live.ok_or_else(no_chart_window)?;
     let chart = chart_on_screen(store, m)?;
-    let read = live.read_chart(chart, last)?;
+    // Each Heikin Ashi candle opens from the one before, so the last few
+    // are worked out over as much of the chart as can be read: what the
+    // chart draws, to the last decimal it prints.
+    let heikin = m.get_flag("heikin-ashi");
+    let mut read = live.read_chart(chart, if heikin { 10_000 } else { last })?;
+    if heikin {
+        let candles = omacharts_engine::heikin_ashi::Candles::of(&read.bars);
+        let from = candles.len().saturating_sub(last);
+        read.bars = candles.as_slice()[from..].to_vec();
+    }
     if as_json {
         let bars: Vec<Value> = read
             .bars
             .iter()
             .map(|bar| crate::trading::reading::bar_json(bar, read.places))
             .collect();
-        return Ok(format!(
-            "{}\n",
-            json!({"chart": read.label, "symbol": read.symbol, "resolution": read.timeframe, "fields": ["t", "o", "h", "l", "c", "v"], "bars": bars})
-        ));
+        let mut out = json!({"chart": read.label, "symbol": read.symbol, "resolution": read.timeframe, "fields": ["t", "o", "h", "l", "c", "v"], "bars": bars});
+        if heikin {
+            out["style"] = json!("heikin-ashi");
+        }
+        return Ok(format!("{out}\n"));
     }
     Ok(format!(
         "{}\n{}",
@@ -1504,6 +1515,15 @@ fn chart_range(live: Option<&dyn Live>, m: &clap::ArgMatches) -> Result<String, 
                 .ok_or_else(|| Fault::usage(format!("{text} is not a resolution; try 5m, 1h, 1D or 1W")))?,
         ),
     };
+    // How many bars of volume or range a span of days makes nobody knows:
+    // a range is shown at a resolution of time.
+    if let Some(built) = resolution.filter(|resolution| resolution.is_built()) {
+        return Err(Fault::usage(format!(
+            "{} is a {} resolution; a range of days is shown at one of time, such as 5m, 1h or 1D",
+            built.key(),
+            built.kind().label().to_lowercase()
+        )));
+    }
     let live = live.ok_or_else(|| {
         Fault::new(
             crate::cli::EXIT_NO_WINDOW,
@@ -2315,7 +2335,7 @@ fn chart_set(
     let timeframe = match arg(m, "resolution") {
         None => None,
         Some(text) => Some(Timeframe::parse(text).ok_or_else(|| {
-            Fault::usage(format!("{text:?} is not a resolution; try 5m, 1h, 1D, 1W, 1M or 1Y"))
+            Fault::usage(format!("{text:?} is not a resolution; try 5m, 1h, 1D, 1W, 100v or 8r"))
         })?),
     };
     // None is not a style but the bars hidden, which keeps the style they

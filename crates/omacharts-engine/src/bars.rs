@@ -100,6 +100,73 @@ pub enum Unit {
     Week,
     Month,
     Year,
+    /// Not time: each bar holds so much traded volume. Built from single
+    /// trades, [`crate::trade_bars`].
+    Volume,
+    /// Not time: each bar covers so many ticks, high to low. Built from
+    /// single trades too.
+    Range,
+}
+
+/// What a resolution's bars are made of: a span of time, so much volume, or
+/// so many ticks of range. What the resolution box's three buttons say and
+/// set.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum BarKind {
+    Time,
+    Volume,
+    Range,
+}
+
+impl BarKind {
+    pub const ALL: [BarKind; 3] = [BarKind::Time, BarKind::Volume, BarKind::Range];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            BarKind::Time => "Time",
+            BarKind::Volume => "Volume",
+            BarKind::Range => "Range",
+        }
+    }
+
+    /// What its bars are, with one typed the way it is typed.
+    pub fn hint(self) -> &'static str {
+        match self {
+            BarKind::Time => "Bars of a span of time: 5, 4h, 1D",
+            BarKind::Volume => "Bars of so much traded: 100v",
+            BarKind::Range => "Bars so many ticks tall: 8r",
+        }
+    }
+
+    /// The kind of resolution `text` is being typed as, whether or not it
+    /// is one yet: `100v` is volume and so is `v`, a number alone is time,
+    /// and nothing typed is no kind.
+    pub fn typed(text: &str) -> Option<BarKind> {
+        let suffix: String = text.trim().chars().filter(|c| !c.is_ascii_digit()).collect();
+        if text.trim().is_empty() {
+            return None;
+        }
+        match suffix.trim().to_lowercase().as_str() {
+            "v" | "vol" | "volume" => Some(BarKind::Volume),
+            "r" | "range" => Some(BarKind::Range),
+            _ => Some(BarKind::Time),
+        }
+    }
+
+    /// `text` typed again as this kind: its number, with the letter that
+    /// says the kind. A number alone is time, in minutes. Text with no
+    /// number in it is left as it is: there is nothing to say the kind of.
+    pub fn retyped(self, text: &str) -> String {
+        let digits: String = text.chars().filter(char::is_ascii_digit).collect();
+        if digits.is_empty() {
+            return text.to_string();
+        }
+        match self {
+            BarKind::Time => digits,
+            BarKind::Volume => format!("{digits}v"),
+            BarKind::Range => format!("{digits}r"),
+        }
+    }
 }
 
 /// A chart resolution: a count of a unit.
@@ -108,6 +175,13 @@ pub enum Unit {
 /// reasonable thing to want and no fixed list will ever contain everyone's.
 /// The strip in the header is just [`Timeframe::PRESETS`]; anything parseable
 /// works.
+///
+/// Most are a span of time. Two are not: `100V` is bars of a hundred traded
+/// each and `8R` bars eight ticks tall, closed by what the market did rather
+/// than by the clock ([`Timeframe::is_built`]). Those have no length, are
+/// folded from nothing and are fetched from no provider's bars: what asks
+/// one how long its bars last is asking the wrong question, and is answered
+/// as a minute would be so that nothing divides by nought.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub struct Timeframe {
     pub count: u32,
@@ -139,6 +213,37 @@ impl Timeframe {
     pub const fn years(count: u32) -> Timeframe {
         Timeframe { count, unit: Unit::Year }
     }
+    /// Bars of `count` traded each.
+    pub const fn volume(count: u32) -> Timeframe {
+        Timeframe { count, unit: Unit::Volume }
+    }
+    /// Bars `count` ticks tall.
+    pub const fn range(count: u32) -> Timeframe {
+        Timeframe { count, unit: Unit::Range }
+    }
+
+    /// How long after its stamp a bar's own ladder runs, in seconds: the
+    /// span its volume at price is read over. A bar of time holds the
+    /// minutes of its length. A bar built from trades holds one ladder, at
+    /// its stamp, and the next bar's may be a second on.
+    pub fn ladder_span(self) -> i64 {
+        if self.is_built() { 1 } else { self.seconds() }
+    }
+
+    /// What its bars are made of.
+    pub const fn kind(self) -> BarKind {
+        match self.unit {
+            Unit::Volume => BarKind::Volume,
+            Unit::Range => BarKind::Range,
+            _ => BarKind::Time,
+        }
+    }
+
+    /// Is this built from single trades rather than a span of time: a
+    /// volume or a range resolution?
+    pub const fn is_built(self) -> bool {
+        matches!(self.unit, Unit::Volume | Unit::Range)
+    }
 
     /// What the header strip offers. Everything else is typed.
     pub const PRESETS: [Timeframe; 6] = [
@@ -165,11 +270,27 @@ impl Timeframe {
             Unit::Week => 604_800,
             Unit::Month => 2_629_746,
             Unit::Year => 31_556_952,
+            // No length at all: a minute, whatever the count, so what
+            // spaces bars past the last one has something to space by.
+            Unit::Volume | Unit::Range => return 60,
         };
         unit * self.count.max(1) as i64
     }
 
-    /// "5m", "4h", "1D", "1W", "1M", "1Y" — what you type and what is stored.
+    /// Where a resolution stands among others in a list of them: those of
+    /// time first, shortest first, then the volume ones and then the range
+    /// ones, each smallest first. What the strip is sorted by, and what the
+    /// keys that step through it walk.
+    pub fn order(self) -> (u8, i64) {
+        match self.unit {
+            Unit::Volume => (1, i64::from(self.count)),
+            Unit::Range => (2, i64::from(self.count)),
+            _ => (0, self.seconds()),
+        }
+    }
+
+    /// "5m", "4h", "1D", "1W", "1M", "1Y", "100V", "8R" — what you type and
+    /// what is stored.
     pub fn key(self) -> String {
         let suffix = match self.unit {
             Unit::Minute => 'm',
@@ -178,6 +299,8 @@ impl Timeframe {
             Unit::Week => 'W',
             Unit::Month => 'M',
             Unit::Year => 'Y',
+            Unit::Volume => 'V',
+            Unit::Range => 'R',
         };
         format!("{}{suffix}", self.count)
     }
@@ -193,6 +316,11 @@ impl Timeframe {
     /// pressing Enter.
     pub fn description(self) -> String {
         let count = self.count.max(1);
+        match self.unit {
+            Unit::Volume => return format!("{count} volume"),
+            Unit::Range => return format!("{count} tick range"),
+            _ => {}
+        }
         let unit = match self.unit {
             Unit::Minute => "minute",
             Unit::Hour => "hour",
@@ -200,6 +328,7 @@ impl Timeframe {
             Unit::Week => "week",
             Unit::Month => "month",
             Unit::Year => "year",
+            Unit::Volume | Unit::Range => "bar",
         };
         if count == 1 {
             format!("1 {unit}")
@@ -216,6 +345,9 @@ impl Timeframe {
     /// "M" alone is a month and "m" a minute, the way every other charting
     /// package spells them. "mo" is a month in any case, for anyone who would
     /// rather not lean on the shift key. "Q" is a quarter, three months.
+    ///
+    /// "100v" is a volume resolution and "8r" a range one, in either case.
+    /// Neither has a count to assume: a bare "v" is nothing.
     pub fn parse(text: &str) -> Option<Timeframe> {
         let text = text.trim();
         if text.is_empty() {
@@ -226,6 +358,16 @@ impl Timeframe {
         let suffix = suffix.trim();
         let month = suffix == "M";
         let suffix = suffix.to_lowercase();
+
+        let built = match suffix.as_str() {
+            "v" | "vol" | "volume" => Some(Unit::Volume),
+            "r" | "range" => Some(Unit::Range),
+            _ => None,
+        };
+        if let Some(unit) = built {
+            let count: u32 = digits.parse().ok().filter(|count| *count > 0)?;
+            return Some(Timeframe { count, unit });
+        }
 
         // "D" and "W" on their own mean one of them.
         let count: u32 = if digits.is_empty() { 1 } else { digits.parse().ok()? };
@@ -269,8 +411,12 @@ impl Timeframe {
     /// The largest served interval that divides this one evenly — folding
     /// needs whole bars, and asking for a finer interval than necessary burns
     /// history limits and rate limit for nothing.
+    ///
+    /// A volume or a range resolution folds from nothing and is its own:
+    /// its bars are built from trades, and no provider is asked for them.
     pub fn native(self) -> Timeframe {
         match self.unit {
+            Unit::Volume | Unit::Range => self,
             Unit::Minute => {
                 if Timeframe::SERVED_MINUTES.contains(&self.count) {
                     return self;
@@ -304,7 +450,7 @@ impl Timeframe {
     }
 
     pub fn is_intraday(self) -> bool {
-        matches!(self.unit, Unit::Minute | Unit::Hour)
+        matches!(self.unit, Unit::Minute | Unit::Hour | Unit::Volume | Unit::Range)
     }
 
     /// Does each bar open on the first of a calendar month, 00:00 UTC? Read
@@ -861,6 +1007,92 @@ fn week_start(ts: i64) -> i64 {
 
 #[cfg(test)]
 mod tests {
+    /// `100v` is a volume resolution and `8r` a range one, in either case,
+    /// shown `100V` and `8R`; what is shown is read back as itself, a number
+    /// alone is still minutes, and neither kind has a count to assume.
+    #[test]
+    fn a_volume_and_a_range_resolution_are_typed_with_a_letter_in_either_case() {
+        for typed in ["100v", "100V", " 100 v ", "100vol", "100 Volume"] {
+            assert_eq!(Timeframe::parse(typed), Some(Timeframe::volume(100)), "{typed:?}");
+        }
+        for typed in ["8r", "8R", "8 range", "8RANGE"] {
+            assert_eq!(Timeframe::parse(typed), Some(Timeframe::range(8)), "{typed:?}");
+        }
+        assert_eq!(Timeframe::volume(100).key(), "100V");
+        assert_eq!(Timeframe::range(8).key(), "8R");
+        assert_eq!(Timeframe::volume(100).label(), "100V");
+        for timeframe in [Timeframe::volume(100), Timeframe::range(8), Timeframe::volume(1_000), Timeframe::range(1)] {
+            assert_eq!(Timeframe::parse(&timeframe.key()), Some(timeframe));
+            assert_eq!(Timeframe::parse(&timeframe.key().to_lowercase()), Some(timeframe));
+        }
+        assert_eq!(Timeframe::parse("100"), Some(Timeframe::minutes(100)), "a number alone is minutes");
+        for nothing in ["v", "R", "0v", "0r", "-5v", "1.5r", "100vr"] {
+            assert_eq!(Timeframe::parse(nothing), None, "{nothing:?}");
+        }
+        // Never folded into another unit, however round the count.
+        assert_eq!(Timeframe::parse("1440v"), Some(Timeframe::volume(1_440)));
+        assert_eq!(Timeframe::volume(60).normalised(), Timeframe::volume(60));
+    }
+
+    #[test]
+    fn a_volume_and_a_range_resolution_say_what_they_are_and_fold_from_nothing() {
+        assert_eq!(Timeframe::volume(100).description(), "100 volume");
+        assert_eq!(Timeframe::range(8).description(), "8 tick range");
+        assert_eq!(Timeframe::range(1).description(), "1 tick range");
+        for built in [Timeframe::volume(100), Timeframe::range(8)] {
+            assert!(built.is_built());
+            assert_eq!(built.native(), built, "fetched as nothing else");
+            assert!(!built.is_derived(), "and folded from nothing");
+            assert!(built.is_intraday(), "its bars are within the day");
+            assert!(!built.is_calendar());
+            assert!(built.seconds() > 0, "nothing divides by it and finds nought");
+        }
+        assert!(!Timeframe::minutes(5).is_built());
+        assert_eq!(Timeframe::minutes(5).kind(), BarKind::Time);
+        assert_eq!(Timeframe::volume(5).kind(), BarKind::Volume);
+        assert_eq!(Timeframe::range(5).kind(), BarKind::Range);
+    }
+
+    /// In a list: those of time by length, then volume, then range, each
+    /// smallest first.
+    #[test]
+    fn resolutions_are_listed_time_first_then_volume_then_range() {
+        let mut listed = [
+            Timeframe::range(8),
+            Timeframe::days(1),
+            Timeframe::volume(1_000),
+            Timeframe::minutes(5),
+            Timeframe::range(4),
+            Timeframe::volume(100),
+            Timeframe::hours(1),
+        ];
+        listed.sort_by_key(|timeframe| timeframe.order());
+        let keys: Vec<String> = listed.iter().map(|timeframe| timeframe.key()).collect();
+        assert_eq!(keys, vec!["5m", "1h", "1D", "100V", "1000V", "4R", "8R"]);
+    }
+
+    /// The box's three buttons: what is typed says its kind before it is a
+    /// resolution, and a button types the number again as its kind.
+    #[test]
+    fn what_is_typed_says_its_kind_and_is_typed_again_as_another() {
+        assert_eq!(BarKind::typed(""), None);
+        assert_eq!(BarKind::typed("  "), None);
+        assert_eq!(BarKind::typed("240"), Some(BarKind::Time));
+        assert_eq!(BarKind::typed("4h"), Some(BarKind::Time));
+        assert_eq!(BarKind::typed("100v"), Some(BarKind::Volume));
+        assert_eq!(BarKind::typed("V"), Some(BarKind::Volume));
+        assert_eq!(BarKind::typed("8 R"), Some(BarKind::Range));
+        assert_eq!(BarKind::Volume.retyped("200"), "200v");
+        assert_eq!(BarKind::Range.retyped("200v"), "200r");
+        assert_eq!(BarKind::Time.retyped("200r"), "200");
+        assert_eq!(BarKind::Volume.retyped("4h"), "4v");
+        assert_eq!(BarKind::Volume.retyped(""), "", "no number, nothing to say the kind of");
+        assert_eq!(BarKind::Range.retyped("v"), "v");
+        for kind in BarKind::ALL {
+            assert_eq!(Timeframe::parse(&kind.retyped("25")).map(Timeframe::kind), Some(kind));
+        }
+    }
+
     use super::*;
 
     /// A series priced `base + i * step` for a few dozen steps.

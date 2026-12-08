@@ -1190,6 +1190,20 @@ mod tests {
             assert_eq!(bars["bars"].as_array().map(Vec::len), Some(3), "{bars}");
             let close = pane.view.last_price().map(|last| (last * 100.0).round() / 100.0);
             assert_eq!(bars["bars"][2][4].as_f64(), close, "{bars}");
+            // As Heikin Ashi candles: what a chart of that style draws of
+            // the same bars, whatever style this one is in.
+            let (code, out) = command(&window, "chart bars --last 3 --heikin-ashi --json");
+            assert_eq!(code, 0, "{out}");
+            let candles: Value = serde_json::from_str(&out).expect("JSON");
+            assert_eq!(candles["style"], "heikin-ashi", "{candles}");
+            let drawn = pane.view.with_bars(|bars| omacharts_engine::heikin_ashi::Candles::of(bars).as_slice().to_vec());
+            let round = |price: f64| (price * 100.0).round() / 100.0;
+            for (candle, drawn) in candles["bars"].as_array().unwrap().iter().zip(&drawn[drawn.len() - 3..]) {
+                assert_eq!(candle[0].as_i64(), Some(drawn.ts), "{candles}");
+                assert_eq!((candle[1].as_f64(), candle[4].as_f64()), (Some(round(drawn.open)), Some(round(drawn.close))), "{candles}");
+            }
+            assert_eq!(candles["bars"][2][5], bars["bars"][2][5], "each with its bar's volume");
+            assert!(bars.get("style").is_none(), "the real bars say nothing of a style");
             let (code, out) = command(&window, "chart values --json");
             assert_eq!(code, 0, "{out}");
             let values: Value = serde_json::from_str(&out).expect("JSON");

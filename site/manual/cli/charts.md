@@ -13,11 +13,13 @@ is in [Charts](/manual/charts/).
 
 `chart bars [--last N]` reads a chart's last bars back as the window holds
 them, oldest first: time, open, high, low, close and volume. They are the
-real bars whatever the chart's style, Heikin Ashi included. `chart values`
+real bars whatever the chart's style, Heikin Ashi included; `--heikin-ashi`
+reads them as Heikin Ashi candles instead, whatever the chart's style. `chart values`
 reads its indicators back as drawn, the latest or bar by bar, and `chart
 stream` keeps reading them as the market moves, as described below. All
 three read the chart on screen, so they need a window open; `--json` for a
-program.
+program. A chart of [volume or range bars](/manual/resolutions/) is read like
+any other, with `"resolution":"100V"` in the JSON.
 
 ## `chart set`
 
@@ -41,8 +43,8 @@ $ omacharts chart set --title ""
 chart 4: untitled
   [exit 0]
 
-$ omacharts chart set --resolution 3x
-omacharts: "3x" is not a resolution; try 5m, 1h, 1D, 1W, 1M or 1Y
+$ omacharts chart set --resolution 12x
+omacharts: "12x" is not a resolution; try 5m, 1h, 1D, 1W, 100v or 8r
   [exit 2]
 ```
 
@@ -51,7 +53,7 @@ omacharts: "3x" is not a resolution; try 5m, 1h, 1D, 1W, 1M or 1Y
 | `--title TITLE` | The chart title, shown in its header; `""` for none | [Chart titles](/manual/charts/#chart-titles) |
 | `--symbol SYMBOL` | The instrument, such as `AAPL` or `2330.TW`, or [arithmetic on symbols](/manual/symbols/#arithmetic-on-symbols), such as `GC/SI` | [Symbols and search](/manual/symbols/) |
 | `--suffix S` | Its venue suffix, for a listing abroad | [Symbols and search](/manual/symbols/#listings-abroad) |
-| `--resolution TF` | A resolution as typed on the chart | [Resolutions](/manual/charts/#resolutions) |
+| `--resolution TF` | A resolution as typed on the chart: one of time such as `5m`, `240` or `1D`, a volume one such as `100v`, or a range one such as `8r`. The reply names the last two as `100V` and `8R` | [Resolutions](/manual/resolutions/) |
 | `--style STYLE` | `candles`, `heikin-ashi`, `ohlc`, `line`, or `none` to hide the bars | [Bars](/manual/charts/#bars) |
 | `--thickness PX` | How many pixels wide OHLC bars are drawn, `1` to `4` | [Style](/manual/charts/#style) |
 | `--bars on` or `off` | Shows the bars in the style they had, or hides them | [Hiding the bars](/manual/charts/#hiding-the-bars) |
@@ -128,7 +130,9 @@ or it reads as a flag: `omacharts chart range -- -6m:-1m`.
 | Argument or flag | Takes |
 |---|---|
 | `RANGE` | A date, a span or a custom range |
-| `--resolution TF` | Shows it at this resolution, whether or not it fits. Without it, the resolution is chosen as in **Go to** |
+| `--resolution TF` | Shows it at this resolution, whether or not it fits. Without it, the resolution is chosen as in **Go to**. A volume or range resolution is refused |
+
+`--resolution 100v` exits `2` with `100V is a volume resolution; a range of days is shown at one of time, such as 5m, 1h or 1D`.
 
 It acts on the chart on screen, so with no window open it exits `6`. The
 window holds until the chart is zoomed or panned and is not stored, so a

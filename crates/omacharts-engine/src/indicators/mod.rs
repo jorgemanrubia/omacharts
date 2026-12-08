@@ -1913,7 +1913,7 @@ impl Memos {
 fn ladder_of(held: &Held, days: &Days, timeframe: Timeframe, bars: &[Bar]) -> Option<Ladder> {
     let (first, last) = (bars.first()?, bars.last()?);
     if timeframe.is_intraday() {
-        held.between(first.ts, last.ts + timeframe.seconds())
+        held.between(first.ts, last.ts + timeframe.ladder_span())
     } else {
         let end = timeframe.shift(last.ts, 1);
         held.days_between(first.ts.div_euclid(86_400), end.div_euclid(86_400), days)
@@ -1957,7 +1957,7 @@ fn with_at_price<T>(context: &Context, read: impl FnOnce(Option<&profile::AtPric
     // A day's piece still being read; whole days need none.
     let coming = |run: &[Bar]| match (context.ladders, run.first(), run.last()) {
         (Some(held), Some(first), Some(last)) if timeframe.is_intraday() => {
-            held.coming(first.ts, last.ts + timeframe.seconds())
+            held.coming(first.ts, last.ts + timeframe.ladder_span())
         }
         _ => false,
     };

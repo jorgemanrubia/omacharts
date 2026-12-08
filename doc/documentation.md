@@ -34,7 +34,7 @@ chapter joins one with `section:` in its front matter.
 3. **The reference parts**, one chapter per topic, written for lookup:
    every key, command, option, setting and dialog that belongs to the
    topic, each with its behaviour, dense and scannable.
-   - **Charting**: the window, symbols, charts, indicators, templates,
+   - **Charting**: the window, symbols, charts, resolutions, indicators, templates,
      drawings, layouts, chartbooks, watchlists (linking included),
      screenshots.
    - **Configuration**: themes, market data feeds, preferences, your data.

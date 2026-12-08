@@ -65,9 +65,11 @@ pub(super) fn read(state: &State, id: u32, range: std::ops::Range<usize>) -> Opt
     if first >= end {
         return Some((Vec::new(), tick_size));
     }
-    let from = bars[first].ts;
-    let to = match bars.get(end) {
-        Some(next) => next.ts,
+    let from = state.opened_at(first).unwrap_or(bars[first].ts);
+    let to = match state.opened_at(end) {
+        Some(next) => next,
+        // A bar built from trades ends when the next opens, whenever.
+        None if state.timeframe.is_built() => i64::MAX,
         None => state.timeframe.shift(bars[end - 1].ts, 1),
     };
     Some((book.within(from.saturating_mul(1_000_000_000), to.saturating_mul(1_000_000_000)).to_vec(), tick_size))
@@ -83,9 +85,11 @@ pub(super) fn draw(cr: &cairo::Context, state: &State, drawn: &Drawn, columns: &
         return;
     }
     let bars = &state.bars[..end];
-    let from = bars[first].ts;
+    let from = state.opened_at(first).unwrap_or(bars[first].ts);
     let to = match bars.get(end) {
         Some(next) => next.ts,
+        // A bar built from trades ends when the next opens, whenever.
+        None if state.timeframe.is_built() => state.opened_at(end).unwrap_or(i64::MAX),
         None => state.timeframe.shift(bars[end - 1].ts, 1),
     };
     let orders = book.within(from.saturating_mul(1_000_000_000), to.saturating_mul(1_000_000_000));
@@ -118,7 +122,7 @@ pub(super) fn draw(cr: &cairo::Context, state: &State, drawn: &Drawn, columns: &
             let bought = placed.order.side != Aggressor::Sell;
             let (ink, alpha) = if bought { (buy, buy_alpha) } else { (sell, sell_alpha) };
             let seconds = placed.order.ts_nanos.div_euclid(1_000_000_000);
-            let bar = bars.partition_point(|b| b.ts <= seconds).saturating_sub(1).max(first);
+            let bar = state.opened_by(seconds).saturating_sub(1).max(first);
             let x = super::bar_left(columns, bar) + columns.bar_px / 2.0;
             let y = to_y(placed.order.tick * tick_size);
             let largest = match compare {

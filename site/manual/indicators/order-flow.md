@@ -19,6 +19,8 @@ What was bought and what was sold is known only on a feed with volume at price, 
 | Cumulative Delta, Volume Delta | Estimated from each bar's direction. The legend reads **CVD ≈** or **VD ≈** |
 | Footprint, Large Orders | Draw nothing but the line **Needs a data feed with volume at price** |
 
+On a chart of [volume or range bars](/manual/resolutions/#volume-and-range-bars-on-a-chart) all four read each bar's own trades: a Footprint's rows are what its bar traded at each price, and Large Orders are the same orders, placed on the bars they printed in.
+
 ## Colours
 
 Every study whose colours say up or down, bought or sold, offers the same **Colouring** list, worked out the same way: the order flow indicators here, and [Volume](/manual/indicators/volume/volume/), a [volume profile](/manual/indicators/volume/volume-profile/)'s Ask volume - bid volume and its [drawing](/manual/drawings/volume-profile/). Each preset paints a study exactly as it paints the chart's bars on the same theme:
