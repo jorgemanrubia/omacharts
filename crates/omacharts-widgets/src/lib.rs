@@ -35,6 +35,7 @@ pub mod pick_frame;
 pub mod profile_rows;
 pub mod property_rows;
 pub mod range_card;
+pub mod resolution_kinds;
 pub mod search;
 pub mod shortcuts;
 pub mod strip;
@@ -57,6 +58,23 @@ pub const STYLESHEET: &str = r#"
 /* Timeframe buttons: flat strip, the active one filled. */
 .timeframe-strip { padding: 2px; }
 .timeframe-strip button { min-width: 34px; padding: 2px 6px; }
+
+/* Where one kind of resolution ends and the next begins on the strip: a
+   little room, and no line. */
+.timeframe-strip button.kind-start { margin-left: 6px; }
+
+/* The three kinds of resolution under a box one is typed in: small, quiet,
+   the one being typed pressed. */
+.resolution-kinds button {
+  min-height: 0;
+  min-width: 0;
+  padding: 3px 12px;
+  font-size: 0.85em;
+  font-weight: 500;
+}
+.resolution-kinds button:not(:checked) { opacity: 0.6; }
+.resolution-kinds button:not(:checked):hover { opacity: 1; }
+popover.pick-bare .resolution-kinds { margin-top: 12px; }
 
 /* Where a symbol trades: quieter than its name, beside what it is. */
 .pick-venue {

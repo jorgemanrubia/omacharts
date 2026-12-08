@@ -5475,7 +5475,7 @@ fn tools_toggle_width(toggle: &gtk::ToggleButton) -> i32 {
 
 /// What a chart at a volume or a range resolution says on a feed with no
 /// single trades of its instrument.
-const NEEDS_TRADES: &str = "Volume and range bars need a data feed with single trades of this symbol.";
+const NEEDS_TRADES: &str = "Volume and range bars are built from single trades. This data feed has none for this symbol.";
 
 /// Bars already folded to a resolution and cut to trading hours, keyed by
 /// cache key, that resolution and those hours, and shared with every pane
@@ -10006,6 +10006,7 @@ impl Window {
             first,
             current: pane.timeframe.get(),
             ladder,
+            trades: self.has_trades(&pane),
             plan: Rc::new(plan),
             apply: Rc::new(apply),
             resolution: Rc::new(resolution),
@@ -10597,6 +10598,19 @@ impl Window {
             pane.set_feed_phase(pane::FeedPhase::Connected);
         }
         true
+    }
+
+    /// Does chart `pane`'s feed have the single trades of what it shows,
+    /// which a volume or a range resolution's bars are built from?
+    fn has_trades(&self, pane: &ChartPane) -> bool {
+        let source = pane.ladders.borrow();
+        let instrument = pane.instrument.borrow();
+        match (source.as_ref(), instrument.as_ref()) {
+            (Some(source), Some(instrument)) => {
+                source.large_orders.as_ref().is_some_and(|large| large.serves(&source.symbol, instrument))
+            }
+            _ => false,
+        }
     }
 
     /// What chart `pane`'s bars are built by, at a volume or a range

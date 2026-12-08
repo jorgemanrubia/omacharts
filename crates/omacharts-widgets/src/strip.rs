@@ -26,9 +26,14 @@ pub fn fill(strip: &gtk::Box, ladder: &[Timeframe], current: Timeframe, picked: 
     let picked = std::rc::Rc::new(picked);
     let mut first: Option<gtk::ToggleButton> = None;
     let mut buttons = Vec::new();
+    let mut kind = None;
     for timeframe in ladder.iter().copied() {
         let button = gtk::ToggleButton::with_label(&timeframe.label());
         button.add_css_class("flat");
+        // A little room where the volume ones begin, and the range ones.
+        if kind.replace(timeframe.kind()).is_some_and(|before| before != timeframe.kind()) {
+            button.add_css_class("kind-start");
+        }
         button.set_tooltip_text(Some(&timeframe.description()));
         // A click picks a resolution; it does not move the keyboard. Taking
         // the focus left a ring on the button that outlived the click, and

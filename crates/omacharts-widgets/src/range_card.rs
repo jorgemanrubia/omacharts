@@ -85,7 +85,8 @@ impl Context {
                 None => Plan { timeframe: forced.unwrap_or(current), auto: forced.is_none(), fits: true },
             })
         };
-        Context { today, showing, lasting, first, current, ladder, plan, apply, resolution }
+        // A chart embedded elsewhere draws the bars it is handed: time ones.
+        Context { today, showing, lasting, first, current, ladder, plan, apply, resolution, trades: false }
     }
 
     /// A day on its own as the chart would show it, for as long as it shows
@@ -114,6 +115,9 @@ pub struct Context {
     pub apply: Rc<dyn Fn(Range, Option<Timeframe>)>,
     /// Change the resolution and nothing else.
     pub resolution: Rc<dyn Fn(Timeframe)>,
+    /// Whether the chart's feed has the single trades a volume or a range
+    /// resolution's bars are built from.
+    pub trades: bool,
 }
 
 /// The resolution a range will show at, in a key-sized chip pinned in the
@@ -1447,6 +1451,7 @@ impl RangeCard {
 /// box and what the resolution comes to over what is on screen.
 pub struct ResolutionCard {
     frame: Rc<PickFrame>,
+    kinds: Rc<crate::resolution_kinds::Kinds>,
     hint: Hint,
     context: RefCell<Option<Context>>,
 }
@@ -1464,17 +1469,21 @@ impl ResolutionCard {
                         ("1h|4h", "hours"),
                         ("1D|1W", "days, weeks"),
                         ("1M|1Q|1Y", "months, quarters, years"),
+                        ("100v", "volume bars"),
+                        ("8r", "range bars, in ticks"),
                     ],
                 )],
-                &[],
+                &["A number alone is minutes.", "Volume and range bars need a data feed with single trades."],
                 &[],
             ),
         );
         frame.drop_list();
         frame.set_width(WIDTH);
+        let kinds = crate::resolution_kinds::Kinds::new(&frame.entry);
+        frame.append(&kinds.row);
         let hint = Hint::new();
         frame.append(&hint.words);
-        let card = Rc::new(ResolutionCard { frame, hint, context: RefCell::new(None) });
+        let card = Rc::new(ResolutionCard { frame, kinds, hint, context: RefCell::new(None) });
 
         let weak = Rc::downgrade(&card);
         card.frame.entry.connect_search_changed(move |_| {
@@ -1486,6 +1495,11 @@ impl ResolutionCard {
         card.frame.on_enter(move || {
             let Some(card) = weak.upgrade() else { return };
             let Some(timeframe) = Timeframe::parse(&card.frame.entry.text()) else { return };
+            // One the chart could not draw stays in the box, as text that
+            // is no resolution does: the line under it says why.
+            if timeframe.is_built() && !card.trades() {
+                return;
+            }
             let Some(resolution) = card.context.borrow().as_ref().map(|c| c.resolution.clone()) else { return };
             card.frame.close();
             glib::idle_add_local_once(move || resolution(timeframe));
@@ -1495,20 +1509,29 @@ impl ResolutionCard {
 
     /// Open with `start`, the digit that was typed, already in the box.
     pub fn open(self: &Rc<Self>, over: &Over, context: Context, start: &str) {
+        self.kinds.set_trades(context.trades);
         *self.context.borrow_mut() = Some(context);
         self.frame.entry.set_text(start);
         self.refresh();
         self.frame.open(over, |_| {});
     }
 
+    /// Whether the chart the card is open over can draw bars built from
+    /// trades.
+    fn trades(&self) -> bool {
+        self.context.borrow().as_ref().is_none_or(|context| context.trades)
+    }
+
     fn refresh(&self) {
         let text = self.frame.entry.text().to_string();
         let parsed = Timeframe::parse(&text);
-        let wrong = !text.trim().is_empty() && parsed.is_none();
+        let unbuilt = parsed.is_some_and(|timeframe| timeframe.is_built()) && !self.trades();
+        let wrong = (!text.trim().is_empty() && parsed.is_none()) || unbuilt;
         set_class(&self.frame.entry, "error", wrong);
         // The resolution in words and no count: counted over the days on
         // screen, `1q` read "1 bar", which looked like the whole history.
         match parsed {
+            Some(_) if unbuilt => self.hint.error(crate::resolution_kinds::NO_TRADES),
             Some(timeframe) => self.hint.name(&timeframe.description()),
             None if wrong => self.hint.error("not a resolution"),
             None => self.hint.blank(),

@@ -102,6 +102,67 @@ pub enum Unit {
     Range,
 }
 
+/// What a resolution's bars are made of: a span of time, so much volume, or
+/// so many ticks of range. What the resolution box's three buttons say and
+/// set.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum BarKind {
+    Time,
+    Volume,
+    Range,
+}
+
+impl BarKind {
+    pub const ALL: [BarKind; 3] = [BarKind::Time, BarKind::Volume, BarKind::Range];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            BarKind::Time => "Time",
+            BarKind::Volume => "Volume",
+            BarKind::Range => "Range",
+        }
+    }
+
+    /// What its bars are, with one typed the way it is typed.
+    pub fn hint(self) -> &'static str {
+        match self {
+            BarKind::Time => "Bars of a span of time: 5, 4h, 1D",
+            BarKind::Volume => "Bars of so much traded: 100v",
+            BarKind::Range => "Bars so many ticks tall: 8r",
+        }
+    }
+
+    /// The kind of resolution `text` is being typed as, whether or not it
+    /// is one yet: `100v` is volume and so is `v`, a number alone is time,
+    /// and nothing typed is no kind.
+    pub fn typed(text: &str) -> Option<BarKind> {
+        let suffix: String = text.trim().chars().filter(|c| !c.is_ascii_digit()).collect();
+        if text.trim().is_empty() {
+            return None;
+        }
+        match suffix.trim().to_lowercase().as_str() {
+            "v" | "vol" | "volume" => Some(BarKind::Volume),
+            "r" | "range" => Some(BarKind::Range),
+            _ => Some(BarKind::Time),
+        }
+    }
+
+    /// `text` typed again as this kind: its number, with the letter that
+    /// says the kind. A number alone is time, in minutes. Text with no
+    /// number in it is left as it is: there is nothing to say the kind of.
+    pub fn retyped(self, text: &str) -> String {
+        let digits: String = text.chars().filter(char::is_ascii_digit).collect();
+        if digits.is_empty() {
+            return text.to_string();
+        }
+        match self {
+            BarKind::Time => digits,
+            BarKind::Volume => format!("{digits}v"),
+            BarKind::Range => format!("{digits}r"),
+        }
+    }
+}
+
 /// A chart resolution: a count of a unit.
 ///
 /// Not an enum of presets, because people type resolutions. "3m" is a perfectly
@@ -153,6 +214,15 @@ impl Timeframe {
     /// Bars `count` ticks tall.
     pub const fn range(count: u32) -> Timeframe {
         Timeframe { count, unit: Unit::Range }
+    }
+
+    /// What its bars are made of.
+    pub const fn kind(self) -> BarKind {
+        match self.unit {
+            Unit::Volume => BarKind::Volume,
+            Unit::Range => BarKind::Range,
+            _ => BarKind::Time,
+        }
     }
 
     /// Is this built from single trades rather than a span of time: a
@@ -233,9 +303,8 @@ impl Timeframe {
     pub fn description(self) -> String {
         let count = self.count.max(1);
         match self.unit {
-            Unit::Volume => return format!("{count} volume a bar"),
-            Unit::Range if count == 1 => return "1 tick a bar".into(),
-            Unit::Range => return format!("{count} ticks a bar"),
+            Unit::Volume => return format!("{count} volume"),
+            Unit::Range => return format!("{count} tick range"),
             _ => {}
         }
         let unit = match self.unit {
@@ -924,6 +993,92 @@ fn week_start(ts: i64) -> i64 {
 
 #[cfg(test)]
 mod tests {
+    /// `100v` is a volume resolution and `8r` a range one, in either case,
+    /// shown `100V` and `8R`; what is shown is read back as itself, a number
+    /// alone is still minutes, and neither kind has a count to assume.
+    #[test]
+    fn a_volume_and_a_range_resolution_are_typed_with_a_letter_in_either_case() {
+        for typed in ["100v", "100V", " 100 v ", "100vol", "100 Volume"] {
+            assert_eq!(Timeframe::parse(typed), Some(Timeframe::volume(100)), "{typed:?}");
+        }
+        for typed in ["8r", "8R", "8 range", "8RANGE"] {
+            assert_eq!(Timeframe::parse(typed), Some(Timeframe::range(8)), "{typed:?}");
+        }
+        assert_eq!(Timeframe::volume(100).key(), "100V");
+        assert_eq!(Timeframe::range(8).key(), "8R");
+        assert_eq!(Timeframe::volume(100).label(), "100V");
+        for timeframe in [Timeframe::volume(100), Timeframe::range(8), Timeframe::volume(1_000), Timeframe::range(1)] {
+            assert_eq!(Timeframe::parse(&timeframe.key()), Some(timeframe));
+            assert_eq!(Timeframe::parse(&timeframe.key().to_lowercase()), Some(timeframe));
+        }
+        assert_eq!(Timeframe::parse("100"), Some(Timeframe::minutes(100)), "a number alone is minutes");
+        for nothing in ["v", "R", "0v", "0r", "-5v", "1.5r", "100vr"] {
+            assert_eq!(Timeframe::parse(nothing), None, "{nothing:?}");
+        }
+        // Never folded into another unit, however round the count.
+        assert_eq!(Timeframe::parse("1440v"), Some(Timeframe::volume(1_440)));
+        assert_eq!(Timeframe::volume(60).normalised(), Timeframe::volume(60));
+    }
+
+    #[test]
+    fn a_volume_and_a_range_resolution_say_what_they_are_and_fold_from_nothing() {
+        assert_eq!(Timeframe::volume(100).description(), "100 volume");
+        assert_eq!(Timeframe::range(8).description(), "8 tick range");
+        assert_eq!(Timeframe::range(1).description(), "1 tick range");
+        for built in [Timeframe::volume(100), Timeframe::range(8)] {
+            assert!(built.is_built());
+            assert_eq!(built.native(), built, "fetched as nothing else");
+            assert!(!built.is_derived(), "and folded from nothing");
+            assert!(built.is_intraday(), "its bars are within the day");
+            assert!(!built.is_calendar());
+            assert!(built.seconds() > 0, "nothing divides by it and finds nought");
+        }
+        assert!(!Timeframe::minutes(5).is_built());
+        assert_eq!(Timeframe::minutes(5).kind(), BarKind::Time);
+        assert_eq!(Timeframe::volume(5).kind(), BarKind::Volume);
+        assert_eq!(Timeframe::range(5).kind(), BarKind::Range);
+    }
+
+    /// In a list: those of time by length, then volume, then range, each
+    /// smallest first.
+    #[test]
+    fn resolutions_are_listed_time_first_then_volume_then_range() {
+        let mut listed = vec![
+            Timeframe::range(8),
+            Timeframe::days(1),
+            Timeframe::volume(1_000),
+            Timeframe::minutes(5),
+            Timeframe::range(4),
+            Timeframe::volume(100),
+            Timeframe::hours(1),
+        ];
+        listed.sort_by_key(|timeframe| timeframe.order());
+        let keys: Vec<String> = listed.iter().map(|timeframe| timeframe.key()).collect();
+        assert_eq!(keys, vec!["5m", "1h", "1D", "100V", "1000V", "4R", "8R"]);
+    }
+
+    /// The box's three buttons: what is typed says its kind before it is a
+    /// resolution, and a button types the number again as its kind.
+    #[test]
+    fn what_is_typed_says_its_kind_and_is_typed_again_as_another() {
+        assert_eq!(BarKind::typed(""), None);
+        assert_eq!(BarKind::typed("  "), None);
+        assert_eq!(BarKind::typed("240"), Some(BarKind::Time));
+        assert_eq!(BarKind::typed("4h"), Some(BarKind::Time));
+        assert_eq!(BarKind::typed("100v"), Some(BarKind::Volume));
+        assert_eq!(BarKind::typed("V"), Some(BarKind::Volume));
+        assert_eq!(BarKind::typed("8 R"), Some(BarKind::Range));
+        assert_eq!(BarKind::Volume.retyped("200"), "200v");
+        assert_eq!(BarKind::Range.retyped("200v"), "200r");
+        assert_eq!(BarKind::Time.retyped("200r"), "200");
+        assert_eq!(BarKind::Volume.retyped("4h"), "4v");
+        assert_eq!(BarKind::Volume.retyped(""), "", "no number, nothing to say the kind of");
+        assert_eq!(BarKind::Range.retyped("v"), "v");
+        for kind in BarKind::ALL {
+            assert_eq!(Timeframe::parse(&kind.retyped("25")).map(Timeframe::kind), Some(kind));
+        }
+    }
+
     use super::*;
 
     /// A series priced `base + i * step` for a few dozen steps.
