@@ -37,11 +37,12 @@ Intraday bars start with the trading day, in the exchange's own clock. On a char
 A volume resolution is typed as an amount and `v`, such as `100v`, and shown as `100V`. Every finished bar holds exactly that much traded volume. A trade bigger than the room left in its bar fills it and carries on into the next bars, at its own price.
 
 <!-- regenerate:
-theme: tokyo-night
-window: 2560x1440 @2, bin/headless-window; built with --features fakes, a sandboxed HOME and XDG_*, theme seeded
+theme: midnight, the fallback when the sandboxed HOME has no Omarchy theme
+window: 2560x1440 @2, bin/headless-window; built with --features fakes, a sandboxed HOME and XDG_*
 state:
   omacharts config set providers '["fake","yahoo"]'   (before the window opens, so the Data page lists the fake feed)
-  (sign in to the Fake Rich Feed on Preferences › Data, as the footprint figure does)
+  key ctrl+comma; click 208 224 (Data); click 879 194 (Sign in…, Fake Rich Feed)
+  click 600 329; type 12345; click 600 383; type demo; click 707 453; key Escape; key Escape
   omacharts chartbook create Manual --symbol ES --switch
   omacharts chartbook delete "Chartbook 1"
   omacharts chartbook sidebar off
@@ -50,7 +51,7 @@ state:
 capture: bin/headless-window cli chart screenshot --output site/assets/manual/resolutions/volume-bars.png
 crop: none
 -->
-{% include figure.html src="/assets/manual/resolutions/volume-bars.png" alt="An ES chart of volume bars, with 100V as the resolution in its header" caption="ES at `100V`. Each bar is 100 contracts." %}
+{% include figure.html src="/assets/manual/resolutions/volume-bars.png" alt="An ES chart of volume bars, with 100V as the resolution in its header" caption="ES at `100V`, on the synthetic feed. Each bar is 100 contracts." %}
 
 `100V` is the same as `100v`, and `100vol` and `100 volume` work too. The amount is needed: `v` alone is not a resolution.
 
@@ -94,8 +95,8 @@ The chart reaches back about a week of trades and holds at most forty thousand b
 ### Change resolution
 
 <!-- regenerate:
-theme: tokyo-night
-window: 2560x1440 @2, bin/headless-window; built with --features fakes, a sandboxed HOME and XDG_*, theme seeded
+theme: midnight, the fallback when the sandboxed HOME has no Omarchy theme
+window: 2560x1440 @2, bin/headless-window; built with --features fakes, a sandboxed HOME and XDG_*
 state:
   (the volume bars state above, back at a time resolution)
   omacharts chart set --resolution 5m --feed fake
@@ -104,7 +105,7 @@ state:
   key 1
   type 00v
 capture: bin/headless-window shot /tmp/resolution.png, cropped to site/assets/manual/resolutions/change-resolution.png
-crop: the whole card, 24px layout margin; measure it at capture (it was 898,193,763,399 before the card had its row of buttons)
+crop: 716x420+922+216, the whole card and 12px around it
 -->
 {% include figure.html src="/assets/manual/resolutions/change-resolution.png" alt="The Change resolution card over an ES chart, with 100v typed, the Volume button pressed and 100 volume under the box" caption="**Change resolution** with 100v typed." %}
 
@@ -129,15 +130,15 @@ With more than one chart in the window, every chart fades and the one it will ch
 The resolution strip is the row of resolution buttons across the top of the focused chart. Time resolutions come first, then volume ones, then range ones, each kind from its smallest, with a little space where a kind begins.
 
 <!-- regenerate:
-theme: tokyo-night
-window: 2560x1440 @2, bin/headless-window; built with --features fakes, a sandboxed HOME and XDG_*, theme seeded
+theme: midnight, the fallback when the sandboxed HOME has no Omarchy theme
+window: 2560x1440 @2, bin/headless-window; built with --features fakes, a sandboxed HOME and XDG_*
 state:
   (the volume bars state above)
   omacharts config set timeframes 5m,15m,1h,4h,1D,1W,100v,500v,8r,16r
   omacharts config set chart_header_center stripe
   omacharts chart set --resolution 100v --feed fake
 capture: bin/headless-window shot /tmp/strip.png, cropped to site/assets/manual/resolutions/strip-kinds.png
-crop: the header row across the top of the chart, from the symbol to the end of the strip, 24px layout margin; measure it at capture
+crop: 1800x96+0+0, the header from the symbol to the end of the strip
 -->
 {% include figure.html src="/assets/manual/resolutions/strip-kinds.png" alt="The resolution strip across the top of an ES chart: 5m to 1W, then 100V and 500V, then 8R and 16R, with 100V chosen" caption="Time, volume and range resolutions on the strip." %}
 
@@ -148,16 +149,16 @@ Where the strip shows, and the header's **Resolution** part that offers the same
 The preset resolutions are the ones on the strip, the same for every chart. Out of the box they are `5m 15m 1h 4h 1D 1W`. To edit them, right-click the strip, where the [header](/manual/charts/#the-header) shows it, and choose **Edit resolutions…**, or open Preferences › Charts › Other › **Preset resolutions** › **Edit…**.
 
 <!-- regenerate:
-theme: tokyo-night
-window: 2560x1440 @2, bin/headless-window (HOME sandboxed, theme seeded)
+theme: midnight, the fallback when the sandboxed HOME has no Omarchy theme
+window: 2560x1440 @2, bin/headless-window; built with --features fakes, a sandboxed HOME and XDG_*
 state:
-  (one NVDA 1D chart, sidebar hidden)
+  (the volume bars state above)
   omacharts config set timeframes 5m,15m,1h,4h,1D,1W,100v,8r
   omacharts config set chart_header_center stripe
   run bin/virtual-pointer --extent 1280x720 --button right click 600 24
-  click 675 46            # Edit resolutions…
+  click 668 43            # Edit resolutions…
 capture: bin/headless-window shot /tmp/resdialog.png, cropped to site/assets/manual/resolutions/resolutions-dialog.png
-crop: the whole dialog; measure it at capture (it was 490,190,1580,1060 with six rows and no buttons in the Add row)
+crop: 928x1248+816+96, the whole dialog and 12px around it
 -->
 {% include figure.html src="/assets/manual/resolutions/resolutions-dialog.png" alt="The Resolutions dialog: an Add row with a box and Time, Volume and Range buttons, over a list from 5m to 1W, then 100V and 8R, each with its name and a bin" caption="The Resolutions dialog." %}
 

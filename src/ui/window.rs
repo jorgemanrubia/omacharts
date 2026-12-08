@@ -4661,7 +4661,7 @@ const MIN_CHARTS_WIDTH: i32 = 480;
 fn sidebar_room(total: i32) -> i32 {
     (total - MIN_CHARTS_WIDTH).clamp(MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH)
 }
-const SETTING_TIMEFRAMES: &str = "timeframes";
+pub(crate) const SETTING_TIMEFRAMES: &str = "timeframes";
 /// Why [`Window::show_named`] put nothing on a chart.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum NotShown {
@@ -9386,8 +9386,8 @@ impl Window {
 
         let dialog = adw::Dialog::new();
         dialog.set_title("Resolutions");
-        dialog.set_content_width(420);
-        dialog.set_content_height(520);
+        dialog.set_content_width(440);
+        dialog.set_content_height(600);
         dialog.set_child(Some(&toolbar));
         dialog.present(Some(&self.window));
     }
@@ -12233,6 +12233,14 @@ impl Window {
         self.desk.tell();
         // A feed behind a flag comes or goes with it, and its charts with it.
         self.adopt_feed();
+    }
+
+    /// The preset resolutions the settings now list, on every chart's strip:
+    /// what `config set timeframes` calls, so a list set by command is on
+    /// screen at once, as one edited in the Resolutions dialog is.
+    pub fn adopt_timeframes(self: &Rc<Self>) {
+        *self.timeframes.borrow_mut() = parse_timeframes(self.store.setting(SETTING_TIMEFRAMES).as_deref());
+        self.rebuild_timeframes();
     }
 
     /// Zoom every chart at the sensitivity the settings now name. Read by the

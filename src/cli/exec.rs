@@ -238,6 +238,7 @@ pub fn dispatch(
                         live.adopt_clock()
                     }
                     Ok(key) if key == crate::zoom::SETTING => live.adopt_zoom(),
+                    Ok(key) if key == "timeframes" => live.adopt_timeframes(),
                     // The theme the window wears, and the palette its bars
                     // take from it, changed on screen as Preferences would.
                     Ok(key) if key == crate::theming::SETTING_THEME || key == crate::theming::SETTING_BARS => {
