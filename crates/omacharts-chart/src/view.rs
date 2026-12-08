@@ -360,6 +360,11 @@ struct State {
     /// chart.
     axis_start_taken: f64,
     bar_style: BarStyle,
+    /// The bars as Heikin Ashi candles, one for each, while that is the
+    /// style; empty in any other. Kept, because each candle opens from the
+    /// one before: a print on the forming bar works one candle out again
+    /// ([`State::refresh_heikin`]), and drawing reads them as they are.
+    heikin: omacharts_engine::heikin_ashi::Candles,
     /// How many pixels wide an OHLC bar's line and ticks are drawn.
     ohlc_thickness: u8,
     bars_hidden: bool,
@@ -934,10 +939,17 @@ impl<'a> Columns<'a> {
         columns.bar_w = 1.0;
         columns.face = 1.0;
         columns.start = origin + first as f64 * bar_px;
-        let count = (to - from + 1) as usize;
+        columns.aggregate((to - from + 1) as usize);
+        columns
+    }
+
+    /// Fold the visible bars into `count` columns, each standing for the
+    /// bars of its [`span`](Columns::span).
+    fn aggregate(&mut self, count: usize) {
+        let bars = self.slice;
         let mut aggregated = Vec::with_capacity(count);
         for at in 0..count {
-            let Some(group) = bars.get(columns.span(at)) else { continue };
+            let Some(group) = bars.get(self.span(at)) else { continue };
             let (Some(opening), Some(closing)) = (group.first(), group.last()) else {
                 continue;
             };
@@ -956,10 +968,39 @@ impl<'a> Columns<'a> {
             }
             // A group's worth, so a pixel holding two is not twice as tall
             // as its neighbour holding one: a comb across the volume.
-            column.volume *= per as f64 / group.len() as f64;
+            column.volume *= self.per as f64 / group.len() as f64;
             aggregated.push(column);
         }
-        columns.bars = Cow::Owned(aggregated);
+        self.bars = Cow::Owned(aggregated);
+    }
+
+    /// The same columns over other bars, one for each of the bars these
+    /// were made from: the series drawn as Heikin Ashi candles, which
+    /// stand where the bars do. Borrowed at a bar a column, so nothing is
+    /// allocated; folded the way the bars were past that.
+    fn over<'b>(&self, bars: &'b [Bar]) -> Columns<'b> {
+        let mut columns = Columns {
+            bars: Cow::Borrowed(bars),
+            first: self.first,
+            visible: self.visible,
+            plot_x: self.plot_x,
+            left: self.left,
+            bar_w: self.bar_w,
+            bar_px: self.bar_px,
+            start: self.start,
+            end: self.end,
+            live: self.live,
+            margin_end: self.margin_end,
+            slice: bars,
+            per: self.per,
+            groups: self.groups.clone(),
+            pixel: self.pixel,
+            face: self.face,
+            nudge: self.nudge,
+        };
+        if let Cow::Owned(aggregated) = &self.bars {
+            columns.aggregate(aggregated.len());
+        }
         columns
     }
 
@@ -1406,7 +1447,12 @@ fn price_range(state: &State, bars: &[Bar], plan: &Layout) -> Option<PriceScale>
     // A line is drawn through the closes alone, so it fits them rather than
     // the ranges it never shows.
     let line = state.drawn_as_line();
-    for b in bars {
+    // Heikin Ashi candles are fitted as they are drawn. One reaches from
+    // its own open, which a gap leaves outside its bar's range, so the
+    // bars' own highs and lows would cut it off; and none is inside its
+    // bar, so the bars are in view with them.
+    let drawn = if line { None } else { state.heikin_over(state.slice().0, bars) };
+    for b in drawn.unwrap_or(bars) {
         low = low.min(if line { b.close } else { b.low });
         high = high.max(if line { b.close } else { b.high });
     }
@@ -1597,6 +1643,7 @@ impl State {
             axis_corner_taken: false,
             axis_start_taken: 0.0,
             bar_style: BarStyle::default(),
+            heikin: omacharts_engine::heikin_ashi::Candles::new(),
             ohlc_thickness: DEFAULT_OHLC_THICKNESS,
             bars_hidden: false,
             show_grid: false,
@@ -2964,6 +3011,7 @@ impl State {
             self.first = left.max(0) as usize;
         }
         self.bars = bars;
+        self.refresh_heikin(0);
         self.instrument = Some(instrument);
         self.timeframe = timeframe;
         if let Some(compare) = self.compare.as_mut() {
@@ -3203,6 +3251,38 @@ impl State {
     fn drawn_as_line(&self) -> bool {
         !self.bars_hidden
             && (self.bar_style == BarStyle::Line || self.compare.as_ref().is_some_and(|overlay| overlay.spec.lines_only))
+    }
+
+    /// Put live bars into the series, each replacing the bar with its
+    /// timestamp or going where it belongs, and bring what is kept of the
+    /// series up to them.
+    fn take_tail(&mut self, tail: &[Bar]) {
+        let mut from = self.bars.len();
+        for bar in tail {
+            from = from.min(omacharts_engine::stream::upsert(&mut self.bars, *bar));
+        }
+        self.refresh_heikin(from);
+    }
+
+    /// Bring the Heikin Ashi candles up to the bars, of which those from
+    /// `from` on changed. Nothing is kept in any other style.
+    fn refresh_heikin(&mut self, from: usize) {
+        match self.bar_style {
+            BarStyle::HeikinAshi => self.heikin.refresh(&self.bars, from),
+            _ => self.heikin.clear(),
+        }
+    }
+
+    /// The Heikin Ashi candles drawn in place of `bars`, which are the
+    /// series' own from `first`: none in any other style, with the bars
+    /// hidden, or where the candles are not of these bars.
+    fn heikin_over(&self, first: usize, bars: &[Bar]) -> Option<&[Bar]> {
+        if self.bar_style != BarStyle::HeikinAshi || self.bars_hidden || self.heikin.len() != self.bars.len() {
+            return None;
+        }
+        let candles = self.heikin.as_slice().get(first..first.checked_add(bars.len())?)?;
+        let same = |at: fn(&[Bar]) -> Option<&Bar>| at(candles).map(|bar| bar.ts) == at(bars).map(|bar| bar.ts);
+        (same(<[Bar]>::first) && same(<[Bar]>::last)).then_some(candles)
     }
 
     /// The bars in view: the first, and how many. Fewer than the columns
@@ -5261,10 +5341,8 @@ impl ChartView {
     pub fn apply_tail(&self, tail: &[Bar]) {
         {
             let mut state = self.state.borrow_mut();
-            for bar in tail {
-                omacharts_engine::stream::upsert(&mut state.bars, *bar);
-            }
             let state = &mut *state;
+            state.take_tail(tail);
             if let Some(compare) = state.compare.as_mut() {
                 compare.realign(&state.bars, state.timeframe);
             }
@@ -5311,7 +5389,11 @@ impl ChartView {
     }
 
     pub fn set_bar_style(&self, style: BarStyle) {
-        self.state.borrow_mut().bar_style = style;
+        {
+            let mut state = self.state.borrow_mut();
+            state.bar_style = style;
+            state.refresh_heikin(0);
+        }
         self.redraw();
     }
 
@@ -8058,6 +8140,14 @@ fn draw_candles(cr: &cairo::Context, state: &State, columns: &Columns, to_y: &im
         compare::draw_own_line(cr, state, columns, to_y);
         return;
     }
+    own_bars(cr, state, columns, to_y);
+}
+
+/// The chart's own bars over these columns, in its style: the bars
+/// themselves, or the Heikin Ashi candles standing where they do.
+fn own_bars(cr: &cairo::Context, state: &State, columns: &Columns, to_y: &impl Fn(f64) -> f64) {
+    let heikin = state.heikin_over(columns.first, columns.slice).map(|candles| columns.over(candles));
+    let columns = heikin.as_ref().unwrap_or(columns);
     candles(cr, state.bar_style, state.ohlc_thickness, &state.scheme, columns, to_y);
 }
 
@@ -14844,6 +14934,106 @@ mod tests {
         let closes = state.bars[first..first + visible].iter().map(|bar| bar.close);
         let (low, high) = closes.fold((f64::MAX, f64::MIN), |(l, h), c| (l.min(c), h.max(c)));
         assert!(line.0 <= low && line.1 >= high, "every close is in view");
+    }
+
+    /// A Heikin Ashi candle is drawn from its own open and close, and takes
+    /// its colour from them: a bar that fell is a rising candle where the
+    /// candle before it left its open below.
+    #[test]
+    fn a_heikin_ashi_candle_is_drawn_and_coloured_by_its_own_open_and_close() {
+        let mut state = charted(2);
+        let scheme = &mut state.scheme;
+        (scheme.up, scheme.up_fill) = ("#00ff00".into(), "#00ff00".into());
+        (scheme.down, scheme.down_fill) = ("#ff0000".into(), "#ff0000".into());
+        state.bars = vec![
+            Bar { ts: 0, open: 10.0, high: 20.0, low: 10.0, close: 20.0, volume: 0.0 },
+            // Falling, from 60 to 52: its candle opens at 15 and closes at 58.
+            Bar { ts: 60, open: 60.0, high: 70.0, low: 50.0, close: 52.0, volume: 0.0 },
+        ];
+        let to_y = |price: f64| 100.0 - price;
+        let bars = state.bars.clone();
+        let columns = Columns::of(&bars, 0, 2, 0.0, 40.0);
+        let x = columns.x(1).round() as usize;
+        let pixel = |drawn: &[u8], price: usize| drawn[((100 - price) * 40 + x) * 4..][..4].to_vec();
+        // Cairo's pixels are blue, green, red and alpha.
+        let (up, down) = (vec![0, 255, 0, 255], vec![0, 0, 255, 255]);
+
+        let candles = frame(40.0, 100.0, |cr| draw_candles(cr, &state, &columns, &to_y));
+        assert_eq!(pixel(&candles, 55), down, "the bar itself fell");
+        assert_eq!(pixel(&candles, 30)[3], 0, "and reaches no lower than its low");
+
+        state.bar_style = BarStyle::HeikinAshi;
+        state.refresh_heikin(0);
+        let heikin = frame(40.0, 100.0, |cr| draw_candles(cr, &state, &columns, &to_y));
+        assert_eq!(pixel(&heikin, 30), up, "the body runs from the candle's open, under the bar");
+        assert_eq!(pixel(&heikin, 55), up, "to its close, rising");
+        assert_eq!(pixel(&heikin, 65), up, "and the wick reaches the bar's high");
+        assert!(heikin.chunks(4).all(|drawn| drawn != down.as_slice()), "nothing falls");
+
+        // Hidden, they are not drawn; and in another style nothing is kept.
+        state.bars_hidden = true;
+        assert_eq!(painted(&frame(40.0, 100.0, |cr| draw_candles(cr, &state, &columns, &to_y))), 0);
+        state.bar_style = BarStyle::Candles;
+        state.refresh_heikin(0);
+        assert!(state.heikin.is_empty());
+    }
+
+    /// The scale fits the Heikin Ashi candles as they are drawn. After a gap
+    /// a candle opens far outside its own bar's range, where a scale fitted
+    /// to the bars would cut it off.
+    #[test]
+    fn the_scale_fits_heikin_ashi_candles_whole() {
+        let mut state = charted(60);
+        state.visible = 20;
+        let (first, visible, _) = state.view();
+        assert!(first > 1, "the view starts inside the series");
+        for (i, bar) in state.bars.iter_mut().enumerate() {
+            let at = if i + 1 < first { 100.0 } else { 200.0 };
+            (bar.open, bar.high, bar.low, bar.close) = (at, at + 1.0, at - 1.0, at);
+        }
+        let plan = layout(&state, 600.0, 400.0);
+        let fit = |state: &State| price_range(state, &state.bars[first..first + visible], &plan).unwrap().prices();
+        let bars = fit(&state);
+
+        state.bar_style = BarStyle::HeikinAshi;
+        state.refresh_heikin(0);
+        let (low, high) = fit(&state);
+        let candles = &state.heikin.as_slice()[first..first + visible];
+        assert_eq!(candles[0].open, 150.0, "the first candle in view opens halfway up the gap");
+        assert!(bars.0 > candles[0].low, "which the bars' own range leaves out");
+        assert!(candles.iter().all(|candle| candle.low >= low && candle.high <= high), "every candle is in view");
+        assert!(state.bars[first..first + visible].iter().all(|bar| bar.low >= low && bar.high <= high));
+
+        // Hidden, the scale is the bars' again.
+        state.bars_hidden = true;
+        assert_eq!(fit(&state), bars);
+    }
+
+    /// Live, the candles follow the bars: the forming bar printing, a bar
+    /// opening and a new series each leave them what the series makes.
+    #[test]
+    fn heikin_ashi_candles_follow_the_series_as_it_changes() {
+        let mut state = charted(40);
+        state.bar_style = BarStyle::HeikinAshi;
+        state.refresh_heikin(0);
+        let whole = |state: &State| omacharts_engine::heikin_ashi::Candles::of(&state.bars);
+
+        let mut forming = *state.bars.last().unwrap();
+        forming.close += 3.0;
+        forming.high += 3.0;
+        let next = Bar { ts: forming.ts + 60, ..forming };
+        state.take_tail(&[forming]);
+        assert_eq!(state.heikin, whole(&state));
+        state.take_tail(&[forming, next]);
+        assert_eq!((state.bars.len(), state.heikin.len()), (41, 41));
+        assert_eq!(state.heikin, whole(&state));
+        // A correction to an older bar moves every candle after it.
+        let corrected = Bar { close: state.bars[5].close - 4.0, ..state.bars[5] };
+        state.take_tail(&[corrected, next]);
+        assert_eq!(state.heikin, whole(&state));
+
+        state.replace_series(named("ES"), state.timeframe, ramp(25));
+        assert_eq!(state.heikin, whole(&state));
     }
 
     #[test]

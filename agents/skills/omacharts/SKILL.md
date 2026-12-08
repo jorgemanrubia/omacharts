@@ -91,7 +91,9 @@ the order with `--feed default`.
 **Reading a chart in numbers needs no flag.** `chart bars --json`, `chart
 values --json`, `symbol quote SYMBOL --json` and `trading snapshot --json`
 read what a chart on screen holds; `trading wait --cross PRICE` or
-`--bar-close` waits on the price. Only trading is behind the experimental
+`--bar-close` waits on the price. The numbers are real prices whatever the
+chart's bar style: `chart set --style heikin-ashi` only changes how the
+bars are drawn. Only trading is behind the experimental
 `agent-trading` flag: the account, position and orders in a snapshot,
 `trading watch` and `trading alert`.
 

@@ -690,9 +690,10 @@ pub fn two_toned(theme: &omacharts_engine::Theme, colouring: BarColouring) -> bo
 }
 
 /// Whether a hollow rise would show on a bar of `style`: a candle has a
-/// body to leave open, an OHLC bar does not.
+/// body to leave open, the bar's own or its Heikin Ashi one, and an OHLC
+/// bar does not.
 pub fn hollow_applies(style: BarStyle) -> bool {
-    style == BarStyle::Candles
+    matches!(style, BarStyle::Candles | BarStyle::HeikinAshi)
 }
 
 /// Whether the hollow rise is offered at all: greyed on OHLC bars, which
