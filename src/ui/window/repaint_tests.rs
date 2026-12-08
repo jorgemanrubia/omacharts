@@ -319,6 +319,80 @@ fn a_streamed_tick_works_out_the_forming_market_profile_alone() {
     });
 }
 
+/// A chart split in two, one half with the overnight and one in regular
+/// hours only, each with a market profile beside a volume profile: two
+/// charts of one streamed series, and two sets of bars. Every tick works
+/// each one's profiles out over its own bars, never the other's: a
+/// profile says which of its chart's bars it covers, so one worked out
+/// over the other chart's is drawn where those bars are not, off screen,
+/// and the chart is left empty.
+#[test]
+fn charts_of_one_series_in_different_hours_keep_their_own_profiles_through_ticks() {
+    use omacharts_engine::Session;
+    crate::ui::on_gtk(|| {
+        let store = Rc::new(Store::memory().expect("a store"));
+        let _ = adw::init();
+        let app = adw::Application::new(None::<&str>, gtk::gio::ApplicationFlags::NON_UNIQUE);
+        let feed: std::sync::Arc<dyn omacharts_engine::Provider> = std::sync::Arc::new(
+            omacharts_engine::providers::Synthetic::new(Some(std::time::Duration::from_millis(15))),
+        );
+        let window = Window::build_with(&app, store.clone(), vec![feed]);
+        window.set_timeframe(omacharts_engine::Timeframe::minutes(30));
+        window.set_session(Session::Extended);
+        window.redraw_current();
+        let extended = window.focused_pane();
+        assert!(settle(|| extended.view.with_bars(|bars| bars.len() > 50)), "bars on the chart");
+        window.set_indicators(vec![
+            Indicator::new(1, IndicatorKind::VolumeProfile),
+            Indicator::new(2, IndicatorKind::MarketProfile),
+        ]);
+        assert!(settle(|| market_profiles(&extended, 2).len() > 1), "market profiles on the chart");
+
+        // The other half, the same chart, then cut to regular hours.
+        window.split_focused(false);
+        let regular = window.focused_pane();
+        assert_ne!(regular.id, extended.id);
+        window.set_session(Session::Regular);
+        window.redraw_current();
+        let count = |pane: &ChartPane| pane.view.with_bars(|bars| bars.len());
+        assert!(
+            settle(|| count(&regular) > 50 && count(&regular) < count(&extended) && market_profiles(&regular, 2).len() > 1),
+            "fewer bars in regular hours: {} of {}",
+            count(&regular),
+            count(&extended)
+        );
+
+        // Each chart's profiles are of its own bars: every one ends on the
+        // bar it says it ends on, and the newest reaches the chart's last.
+        let own = |pane: &ChartPane| {
+            let markets = market_profiles(pane, 2);
+            let volumes = match drawn(pane, 1).map(|(output, ..)| output) {
+                Some(Output::Profiles(profiles)) => profiles,
+                _ => Vec::new(),
+            };
+            pane.view.with_bars(|bars| {
+                let of = |p: &omacharts_engine::indicators::Profile| bars.get(p.last_bar).map(|bar| bar.ts) == Some(p.end_ts);
+                !markets.is_empty()
+                    && !volumes.is_empty()
+                    && markets.iter().all(|m| of(&m.profile))
+                    && volumes.iter().all(of)
+                    && markets.last().map(|m| m.profile.last_bar + 1) == Some(bars.len())
+            })
+        };
+        // Through ticks, which outside regular hours reach the chart with
+        // the overnight alone: the one painted first, so what was painted
+        // since is the other's bars.
+        for round in 0..6 {
+            let was = extended.computed.get();
+            assert!(settle(|| extended.computed.get() > was + 2), "ticks worked out on the chart with the overnight");
+            assert!(own(&extended), "the chart with the overnight draws profiles of its own bars (round {round})");
+            assert!(own(&regular), "the chart in regular hours draws profiles of its own bars (round {round})");
+            assert!(count(&regular) < count(&extended), "and each keeps its own hours");
+        }
+        window.window.destroy();
+    });
+}
+
 /// A market profile expanded by hand from the chart, its TPOs laid out
 /// over time, and collapsed again: one profile at a time, kept with the
 /// chart and found there after a restart, and the forming one, while the
