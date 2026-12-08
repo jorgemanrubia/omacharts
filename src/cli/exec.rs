@@ -10029,6 +10029,33 @@ mod tests {
         assert_eq!(crate::chart_defaults::ChartDefaults::load(&store).bar_style, BarStyle::Line);
     }
 
+    /// Heikin Ashi is a style like the others to a command: set on a
+    /// chart, kept through its bars being hidden, a default for new
+    /// charts, and hollow as candles are.
+    #[test]
+    fn a_chart_can_be_drawn_as_heikin_ashi_candles() {
+        let store = bare();
+        run("chartbook create Macro --symbol SPY --switch", &store);
+        let chart = |store: &Store| -> serde_json::Value {
+            let listed = run("chart list --book Macro --json", store);
+            serde_json::from_str::<serde_json::Value>(&listed.out).unwrap()["charts"][0].clone()
+        };
+        let set = run("chart set --book Macro --style heikin-ashi --hollow-up on", &store);
+        assert_eq!(set.code, 0, "{}", set.err);
+        assert!(set.out.contains("style heikin-ashi"), "{}", set.out);
+        assert_eq!(chart(&store)["style"], "heikin-ashi");
+        assert_eq!(chart(&store)["hollow_up"], true);
+
+        assert_eq!(run("chart set --book Macro --bars off", &store).code, 0);
+        assert_eq!((chart(&store)["style"].clone(), chart(&store)["bar_style"].clone()), (json!("none"), json!("heikin-ashi")));
+        assert_eq!(run("chart set --book Macro --bars on", &store).code, 0);
+        assert_eq!(chart(&store)["style"], "heikin-ashi");
+
+        assert_eq!(run("chart set --book Macro --style heikinashi", &store).code, EXIT_USAGE);
+        assert_eq!(run("config set bar_style heikin-ashi", &store).code, 0);
+        assert_eq!(crate::chart_defaults::ChartDefaults::load(&store).bar_style, BarStyle::HeikinAshi);
+    }
+
     /// Hiding the bars is a look at what is under them, so it must not cost
     /// the style they come back in.
     #[test]

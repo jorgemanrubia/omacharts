@@ -644,7 +644,7 @@ pub(super) fn draw(cr: &cairo::Context, state: &State, drawn: &Drawn, columns: &
         drew = true;
     });
     if !drew && bar_drawn(state) {
-        super::candles(cr, state.bar_style, state.ohlc_thickness, &state.scheme, columns, to_y);
+        super::own_bars(cr, state, columns, to_y);
     }
 }
 
@@ -710,7 +710,7 @@ fn narrow_bars(cr: &cairo::Context, state: &State, columns: &Columns, profile: b
     };
     let nudge = past + gap + body_w / 2.0 - columns.bar_px / 2.0;
     let narrowed = columns.narrowed(face, nudge);
-    super::candles(cr, state.bar_style, state.ohlc_thickness, &state.scheme, &narrowed, to_y);
+    super::own_bars(cr, state, &narrowed, to_y);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1134,7 +1134,8 @@ mod tests {
     }
 
     /// The bar beside each column is the chart's own, in its style and its
-    /// colours: a narrow candle, a narrow OHLC bar, or none for a line. The
+    /// colours: a narrow candle, the bar's or its Heikin Ashi one, a narrow
+    /// OHLC bar, or none for a line. The
     /// footprint's colouring, Monochrome here, never reaches it, and the
     /// chart's colours never reach the rows.
     #[test]
@@ -1158,6 +1159,11 @@ mod tests {
         assert!(bar_pixels(&ohlc) > 100, "narrow OHLC bars in the chart's colours: {}", bar_pixels(&ohlc));
         assert!(bar_pixels(&ohlc) < bar_pixels(&candles), "bars are thinner than filled candles");
         assert_ne!(candles, ohlc);
+        // Heikin Ashi candles stay Heikin Ashi beside the rows: as many
+        // narrow candles, of other shapes.
+        let heikin = frame(BarStyle::HeikinAshi);
+        assert!(bar_pixels(&heikin) > 200, "narrow Heikin Ashi candles: {}", bar_pixels(&heikin));
+        assert_ne!(heikin, candles);
         assert_eq!(bar_pixels(&line), 0, "a line chart's footprint draws no bar");
         assert_ne!(line, candles, "and its rows take the bar's room");
         // Nothing but the bars is in the chart's colours: with no bar, the

@@ -227,6 +227,7 @@ impl FlowScene {
     /// `down`, filled.
     pub fn bars(mut self, style: omacharts_engine::bars::BarStyle, up: &str, down: &str) -> FlowScene {
         self.state.bar_style = style;
+        self.state.refresh_heikin(0);
         let scheme = &mut self.state.scheme;
         (scheme.up, scheme.up_fill, scheme.down, scheme.down_fill) = (up.into(), up.into(), down.into(), down.into());
         self
