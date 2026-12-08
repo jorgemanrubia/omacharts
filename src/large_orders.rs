@@ -35,6 +35,14 @@
 //! way to another is never built: the thread skips a build nobody wants by
 //! the time it gets to it.
 
+//!
+//! **Bars.** A chart at a volume or a range resolution has no bars to
+//! fetch: they are built here, on the thread, from the same trades
+//! ([`omacharts_engine::trade_bars`]), and handed over whole once and then
+//! a few at a time as trades come ([`Built`]). Each trading day's bars are
+//! that day's trades alone, a chart of regular hours' its regular hours',
+//! over the last [`BAR_DAYS`] days and no more than [`MOST_BARS`] of them.
+
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::time::{Duration, Instant};
@@ -44,7 +52,8 @@ use std::sync::{mpsc, Arc, Mutex};
 
 use omacharts_engine::ladders::Days;
 use omacharts_engine::studies::orders::{Book, Builder, Print, Thresholds};
-use omacharts_engine::{Instrument, Provider, Subscription};
+use omacharts_engine::trade_bars::{self, Rule};
+use omacharts_engine::{Bar, Instrument, Provider, Subscription};
 
 use crate::store::prints::PrintDay;
 use crate::store::Store;
@@ -55,6 +64,52 @@ const SETTLED: i64 = crate::at_price::SETTLED;
 /// How far back a walk goes at most, in days, for a feed that says nothing
 /// of its depth and never answers a weekday empty.
 const DEEPEST: i64 = 400;
+
+/// How far back a chart of bars built from trades reaches, in days of the
+/// calendar: a week, which is the trading days of one.
+pub const BAR_DAYS: i64 = 7;
+
+/// The most bars such a chart is given: the newest whole trading days that
+/// come to no more, and always the newest day whole. A hundred contracts a
+/// bar is fifteen thousand bars of an ES day; every tick works a chart's
+/// indicators out over all of them.
+pub const MOST_BARS: usize = 40_000;
+
+/// What a chart's bars are built by: what closes one, and whether trades
+/// outside regular hours are left out.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct BarSpec {
+    pub rule: Rule,
+    pub regular: bool,
+}
+
+/// Bars the thread hands back: every bar of `spec` when `whole`, else the
+/// bars from index `from` on, the forming one and any opened since, in
+/// place of what was there.
+pub struct Built {
+    pub key: String,
+    pub spec: BarSpec,
+    pub whole: bool,
+    pub from: usize,
+    pub bars: Vec<Bar>,
+}
+
+/// How a chart's built bars changed: all of them, or from an index on.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Moved {
+    Whole,
+    From(usize),
+}
+
+impl Moved {
+    /// Both changes as one.
+    pub fn and(self, other: Moved) -> Moved {
+        match (self, other) {
+            (Moved::From(a), Moved::From(b)) => Moved::From(a.min(b)),
+            _ => Moved::Whole,
+        }
+    }
+}
 
 /// What a book is built by: an indicator's thresholds and whether prints of
 /// one moment and side are one order.
@@ -82,6 +137,8 @@ enum Job {
     Load { key: String, stored: String, symbol: String, instrument: Instrument, tick_size: f64, from: i64, now: i64, settings: Vec<Settings> },
     /// Build a book of other settings from what is held.
     Build { key: String, settings: Settings },
+    /// Build bars of another kind from what is held.
+    BuildBars { key: String, spec: BarSpec },
     /// A minute closed: read everything again if the feed reads `key`'s
     /// trades from elsewhere now, and, on a feed without a stream of them,
     /// ask for what is new.
@@ -128,9 +185,20 @@ struct Entry {
     building: BTreeSet<(u64, u64, bool)>,
     tick_size: f64,
     live: Option<Box<dyn Subscription>>,
+    /// The charts drawing bars built from its trades, and by what.
+    bar_watchers: HashMap<u32, BarSpec>,
+    /// Those bars, as the thread last handed them over.
+    bars: HashMap<BarSpec, Arc<Vec<Bar>>>,
+    /// Bars asked of the thread and not back yet.
+    bars_building: std::collections::HashSet<BarSpec>,
 }
 
 impl Entry {
+    /// No chart wants anything of it.
+    fn unwatched(&self) -> bool {
+        self.watchers.is_empty() && self.bar_watchers.is_empty()
+    }
+
     fn watched(&self, settings: &Settings) -> bool {
         self.watchers.values().any(|s| s == settings)
     }
@@ -146,6 +214,9 @@ impl Entry {
         self.books.retain(|settings, _| kept.contains(settings));
         let watched: Vec<Settings> = self.watchers.values().copied().collect();
         self.building.retain(|key| watched.iter().any(|s| s.key() == *key));
+        let specs: Vec<BarSpec> = self.bar_watchers.values().copied().collect();
+        self.bars.retain(|spec, _| specs.contains(spec));
+        self.bars_building.retain(|spec| specs.contains(spec));
     }
 
     /// What the thread is told of this contract's settings.
@@ -153,6 +224,7 @@ impl Entry {
         Wanted {
             watched: self.watchers.values().copied().collect(),
             kept: self.watchers.values().chain(self.before.values()).copied().collect(),
+            bars: self.bar_watchers.values().copied().collect(),
         }
     }
 }
@@ -163,6 +235,8 @@ impl Entry {
 struct Wanted {
     watched: std::collections::HashSet<Settings>,
     kept: std::collections::HashSet<Settings>,
+    /// The bars its charts draw.
+    bars: std::collections::HashSet<BarSpec>,
 }
 
 /// Every contract's, shared with the thread.
@@ -189,6 +263,7 @@ pub struct LargeOrders {
     by_pane: RefCell<HashMap<u32, String>>,
     jobs: Mutex<Option<mpsc::Sender<Job>>>,
     done: async_channel::Receiver<Done>,
+    built: async_channel::Receiver<Built>,
     sender: mpsc::Sender<Job>,
     mailboxes: Mailboxes,
     wants: Wants,
@@ -207,6 +282,7 @@ impl LargeOrders {
         provider.ladders()?;
         let path = store?;
         let (finished, done) = async_channel::unbounded();
+        let (bars, built) = async_channel::unbounded();
         let (jobs, inbox) = mpsc::channel::<Job>();
         let worker = provider.clone();
         let mailboxes = Mailboxes::default();
@@ -215,7 +291,7 @@ impl LargeOrders {
         let told = wants.clone();
         std::thread::Builder::new()
             .name("omacharts large orders".into())
-            .spawn(move || work(&path, worker.as_ref(), &inbox, &finished, &shared, &told))
+            .spawn(move || work(&path, worker.as_ref(), &inbox, &finished, &bars, &shared, &told))
             .ok()?;
         Some(LargeOrders {
             mailboxes,
@@ -227,6 +303,7 @@ impl LargeOrders {
             sender: jobs.clone(),
             jobs: Mutex::new(Some(jobs)),
             done,
+            built,
             clock: std::cell::Cell::new(wall_clock),
         })
     }
@@ -237,6 +314,11 @@ impl LargeOrders {
 
     pub fn done(&self) -> async_channel::Receiver<Done> {
         self.done.clone()
+    }
+
+    /// Where bars built from trades come back.
+    pub fn built(&self) -> async_channel::Receiver<Built> {
+        self.built.clone()
     }
 
     fn send(&self, job: Job) {
@@ -272,6 +354,9 @@ impl LargeOrders {
             building: BTreeSet::new(),
             tick_size,
             live: None,
+            bar_watchers: HashMap::new(),
+            bars: HashMap::new(),
+            bars_building: std::collections::HashSet::new(),
         });
         stored.clone_into(&mut entry.stored);
         // The settings a chart moves from are kept only if they have a
@@ -351,6 +436,117 @@ impl LargeOrders {
         }
     }
 
+    /// Chart `pane` draws bars built by `spec` from `key`'s trades. They
+    /// come back through [`Self::built`]; until then [`Self::bars`] has
+    /// none, or the ones another chart of the same kind already draws.
+    pub fn want_bars(&self, pane: u32, key: &str, stored: &str, symbol: &str, instrument: &Instrument, spec: BarSpec) {
+        let Some(tick_size) = instrument.tick_size().filter(|_| self.serves(symbol, instrument)) else { return };
+        if self.by_pane.borrow().get(&pane).is_some_and(|was| was != key) {
+            self.unwatch(pane);
+        }
+        self.by_pane.borrow_mut().insert(pane, key.to_string());
+        let now = (self.clock.get())();
+        let from = now - BAR_DAYS * 86_400;
+        let mut entries = self.entries.borrow_mut();
+        let entry = entries.entry(key.to_string()).or_insert_with(|| Entry {
+            stored: stored.to_string(),
+            watchers: HashMap::new(),
+            before: HashMap::new(),
+            from,
+            asked: false,
+            books: HashMap::new(),
+            building: BTreeSet::new(),
+            tick_size,
+            live: None,
+            bar_watchers: HashMap::new(),
+            bars: HashMap::new(),
+            bars_building: std::collections::HashSet::new(),
+        });
+        stored.clone_into(&mut entry.stored);
+        entry.bar_watchers.insert(pane, spec);
+        entry.prune();
+        self.wants.set(key, entry.wanted());
+        let new_spec = !entry.bars.contains_key(&spec) && !entry.bars_building.contains(&spec);
+        let reach = from < entry.from;
+        if !entry.asked || reach {
+            entry.asked = true;
+            entry.from = entry.from.min(from);
+            if entry.live.is_none() {
+                entry.live = self.open(key, symbol, tick_size);
+            }
+            let wanted: Vec<Settings> = {
+                let mut all: Vec<Settings> = entry.watchers.values().chain(entry.before.values()).copied().collect();
+                all.sort_by_key(Settings::key);
+                all.dedup();
+                all
+            };
+            entry.building.extend(entry.watchers.values().map(Settings::key));
+            entry.bars_building.extend(entry.bar_watchers.values().copied());
+            let from = entry.from;
+            drop(entries);
+            self.send(Job::Load {
+                key: key.to_string(),
+                stored: stored.to_string(),
+                symbol: symbol.to_string(),
+                instrument: instrument.clone(),
+                tick_size,
+                from,
+                now,
+                settings: wanted,
+            });
+        } else if new_spec {
+            entry.bars_building.insert(spec);
+            drop(entries);
+            self.send(Job::BuildBars { key: key.to_string(), spec });
+        }
+    }
+
+    /// The bars built by `spec` from `key`'s trades, as last handed over.
+    pub fn bars(&self, key: &str, spec: BarSpec) -> Option<Arc<Vec<Bar>>> {
+        self.entries.borrow().get(key)?.bars.get(&spec).cloned()
+    }
+
+    /// Put bars the thread built in place. The charts drawing them.
+    pub fn bars_built(&self, built: Built) -> Vec<u32> {
+        let mut entries = self.entries.borrow_mut();
+        let Some(entry) = entries.get_mut(&built.key) else { return Vec::new() };
+        if !entry.bar_watchers.values().any(|spec| *spec == built.spec) {
+            return Vec::new();
+        }
+        match built.whole {
+            true => {
+                entry.bars_building.remove(&built.spec);
+                entry.bars.insert(built.spec, Arc::new(built.bars));
+            }
+            // A piece of bars not here whole yet is of a build let go.
+            false => {
+                let Some(held) = entry.bars.get_mut(&built.spec) else { return Vec::new() };
+                let held = Arc::make_mut(held);
+                held.truncate(built.from);
+                held.extend(built.bars);
+            }
+        }
+        entry.bar_watchers.iter().filter(|(_, spec)| **spec == built.spec).map(|(pane, _)| *pane).collect()
+    }
+
+    /// Chart `pane` no longer draws bars built from trades. Its large
+    /// orders, if it draws any, stay.
+    pub fn unwatch_bars(&self, pane: u32) {
+        let Some(key) = self.by_pane.borrow().get(&pane).cloned() else { return };
+        let mut entries = self.entries.borrow_mut();
+        let Some(entry) = entries.get_mut(&key) else { return };
+        if entry.bar_watchers.remove(&pane).is_none() {
+            return;
+        }
+        entry.prune();
+        self.wants.set(&key, entry.wanted());
+        let gone = !entry.watchers.contains_key(&pane);
+        drop(entries);
+        if gone {
+            self.unwatch(pane);
+        }
+    }
+
     /// The live data moved on: once a minute, settled, every contract is
     /// looked at again, and one of a feed without a stream of trades is
     /// asked for what is new.
@@ -400,9 +596,10 @@ impl LargeOrders {
         let empty = entries.get_mut(&key).is_some_and(|entry| {
             entry.watchers.remove(&pane);
             entry.before.remove(&pane);
+            entry.bar_watchers.remove(&pane);
             entry.prune();
             self.wants.set(&key, entry.wanted());
-            entry.watchers.is_empty()
+            entry.unwatched()
         });
         if empty {
             entries.remove(&key);
@@ -488,6 +685,59 @@ struct Held {
     quiet: Vec<(i64, PrintDay)>,
     saved_at: Instant,
     builders: HashMap<Settings, Builder>,
+    bar_builders: HashMap<BarSpec, BarBuilder>,
+}
+
+/// One chart's worth of bars being built from a contract's trades.
+struct BarBuilder {
+    spec: BarSpec,
+    builder: trade_bars::Builder,
+    /// The trading day of the last trade taken.
+    day: Option<i64>,
+    /// How many bars the chart has been handed.
+    sent: usize,
+    /// A trade went in since.
+    moved: bool,
+}
+
+impl BarBuilder {
+    fn new(spec: BarSpec, tick_size: f64) -> BarBuilder {
+        BarBuilder { spec, builder: trade_bars::Builder::new(spec.rule, tick_size), day: None, sent: 0, moved: false }
+    }
+
+    /// Take a trade, the next in time: a new trading day opens a bar, and
+    /// so do the hours a chart of regular hours leaves out.
+    fn push(&mut self, print: &Print, hours: &mut impl FnMut(i64) -> (i64, bool)) {
+        let (day, regular) = hours(print.ts_nanos.div_euclid(1_000_000_000));
+        if self.spec.regular && !regular {
+            self.builder.cut();
+            return;
+        }
+        if self.day.replace(day) != Some(day) {
+            self.builder.cut();
+        }
+        self.builder.push(print);
+        self.moved = true;
+    }
+
+    /// Everything, for a chart that has none of it.
+    fn whole(&mut self, key: &str) -> Built {
+        self.sent = self.builder.bars().len();
+        self.moved = false;
+        Built { key: key.to_string(), spec: self.spec, whole: true, from: 0, bars: self.builder.bars().to_vec() }
+    }
+
+    /// What moved since the chart was last handed any: the bar that was
+    /// forming then, and those opened since. Nothing if no trade went in.
+    fn tail(&mut self, key: &str) -> Option<Built> {
+        if !std::mem::take(&mut self.moved) {
+            return None;
+        }
+        let bars = self.builder.bars();
+        let from = self.sent.saturating_sub(1).min(bars.len());
+        self.sent = bars.len();
+        Some(Built { key: key.to_string(), spec: self.spec, whole: false, from, bars: bars[from..].to_vec() })
+    }
 }
 
 impl Held {
@@ -520,6 +770,44 @@ impl Held {
             }
         }
         builder
+    }
+
+    /// The bars of `spec` from the days held since `since`, oldest first:
+    /// the newest whole days that come to no more than [`MOST_BARS`].
+    fn build_bars(&self, store: &Store, spec: BarSpec, since: i64) -> BarBuilder {
+        let mut bars = BarBuilder::new(spec, self.tick_size);
+        let mut hours = self.hours();
+        let first = self.days.of(since);
+        let mut every: Vec<i64> = self.whole.iter().chain(self.open.keys()).copied().filter(|day| *day >= first).collect();
+        every.sort_unstable();
+        every.dedup();
+        // Where each day's bars begin, for letting whole days go.
+        let mut starts = Vec::with_capacity(every.len());
+        for day in every {
+            starts.push(bars.builder.bars().len());
+            // A day begins with a bar of its own, whatever came before.
+            bars.builder.cut();
+            match self.open.get(&day) {
+                Some(open) => open.prints.iter().for_each(|print| bars.push(print, &mut hours)),
+                None => {
+                    if let Some(kept) = store.load_print_day(&self.stored, day, self.tick_size, &self.source) {
+                        kept.prints.iter().for_each(|print| bars.push(print, &mut hours));
+                    }
+                }
+            }
+        }
+        let len = bars.builder.bars().len();
+        if let Some(keep) = starts.iter().copied().find(|start| len - start <= MOST_BARS).or(starts.last().copied()) {
+            bars.builder.drop_first(keep);
+        }
+        bars
+    }
+
+    /// The newest trading day held.
+    fn newest_day(&self) -> i64 {
+        let whole = self.whole.iter().next_back().copied();
+        let open = self.open.keys().next_back().copied();
+        whole.max(open).unwrap_or(0)
     }
 
     fn newest_upto(&self) -> i64 {
@@ -555,6 +843,7 @@ fn work(
     provider: &dyn Provider,
     inbox: &mpsc::Receiver<Job>,
     done: &async_channel::Sender<Done>,
+    built: &async_channel::Sender<Built>,
     mailboxes: &Mailboxes,
     wants: &Wants,
 ) {
@@ -578,6 +867,25 @@ fn work(
             contract.builders.insert(*settings, builder);
         }
         told
+    };
+    // Every bar a contract's charts draw, built again from what is held.
+    let rebuild_bars = |key: &str, contract: &mut Held, now: i64| {
+        contract.bar_builders.clear();
+        for spec in wants.of(key).bars {
+            let mut bars = contract.build_bars(&store, spec, now - BAR_DAYS * 86_400);
+            let _ = built.send_blocking(bars.whole(key));
+            contract.bar_builders.insert(spec, bars);
+        }
+    };
+    // What the trades just taken moved of them.
+    let publish_bars = |key: &str, contract: &mut Held| {
+        let wanted = wants.of(key).bars;
+        contract.bar_builders.retain(|spec, _| wanted.contains(spec));
+        for bars in contract.bar_builders.values_mut() {
+            if let Some(tail) = bars.tail(key) {
+                let _ = built.send_blocking(tail);
+            }
+        }
     };
     // The walks back, a day of one taken after each job: a walk is a day of
     // trades from the provider at a time, which from Rithmic's history plant
@@ -623,6 +931,7 @@ fn work(
                     quiet: Vec::new(),
                     saved_at: Instant::now(),
                     builders: HashMap::new(),
+                    bar_builders: HashMap::new(),
                 });
                 // The last days first, and a book of them straight away; then
                 // back to the chart's first bar a day at a time, between the
@@ -638,6 +947,7 @@ fn work(
                 let fresh = mailboxes.take(&key);
                 append(&mut contract, fresh);
                 let books = rebuild(&key, &mut contract, &settings);
+                rebuild_bars(&key, &mut contract, now);
                 contract.save(&store, true);
                 contract.from = contract.from.min(from);
                 walks.retain(|walk| walk.key != key);
@@ -661,6 +971,18 @@ fn work(
                 publish(&key, contract, settings, &builder);
                 contract.builders.insert(settings, builder);
             }
+            Job::BuildBars { key, spec } => {
+                let Some(contract) = held.get_mut(&key) else { continue };
+                let wanted = wants.of(&key).bars;
+                if !wanted.contains(&spec) {
+                    continue;
+                }
+                contract.bar_builders.retain(|spec, _| wanted.contains(spec));
+                let since = contract.days.start(contract.newest_day()) - BAR_DAYS * 86_400;
+                let mut bars = contract.build_bars(&store, spec, since);
+                let _ = built.send_blocking(bars.whole(&key));
+                contract.bar_builders.insert(spec, bars);
+            }
             Job::Refresh { key, now, streamed } => {
                 let Some(contract) = held.get_mut(&key) else { continue };
                 // The feed reads the contract from elsewhere now — Sierra
@@ -679,6 +1001,7 @@ fn work(
                     let fresh = mailboxes.take(&key);
                     append(contract, fresh);
                     rebuild(&key, contract, &settings);
+                    rebuild_bars(&key, contract, now);
                     contract.save(&store, true);
                     continue;
                 }
@@ -723,6 +1046,7 @@ fn work(
                     for (settings, builder) in &contract.builders {
                         publish(&key, contract, *settings, builder);
                     }
+                    publish_bars(&key, contract);
                 }
                 contract.save(&store, false);
             }
@@ -740,6 +1064,7 @@ fn work(
                     for (settings, builder) in &contract.builders {
                         publish(&key, contract, *settings, builder);
                     }
+                    publish_bars(&key, contract);
                 }
                 contract.save(&store, false);
             }
@@ -763,6 +1088,7 @@ fn work(
                 let mut settings: Vec<Settings> = wanted.kept.iter().copied().collect();
                 settings.sort_by_key(Settings::key);
                 let books = rebuild(&walk.key, contract, &settings);
+                rebuild_bars(&walk.key, contract, walk.now);
                 contract.save(&store, true);
                 told(&walk.key, contract, &books);
             }
@@ -791,6 +1117,11 @@ fn feed_builders(contract: &mut Held, added: &[Print]) {
     for builder in contract.builders.values_mut() {
         for print in added {
             builder.push(*print, &mut hours);
+        }
+    }
+    for bars in contract.bar_builders.values_mut() {
+        for print in added {
+            bars.push(print, &mut hours);
         }
     }
 }
@@ -1124,6 +1455,128 @@ pub(crate) mod tests {
 
     fn sizes(large: &LargeOrders) -> Vec<u64> {
         large.book(KEY, SETTINGS).map(|(book, _)| book.orders.iter().map(|o| o.order.size).collect()).unwrap_or_default()
+    }
+
+    /// Every piece of bars handed back until the thread goes quiet, put in
+    /// place: the charts told, and how.
+    fn settle_bars(large: &LargeOrders) -> Vec<(u32, bool)> {
+        let until = Instant::now() + Duration::from_secs(10);
+        let mut told = Vec::new();
+        loop {
+            match large.built().try_recv() {
+                Ok(built) => {
+                    let whole = built.whole;
+                    told.extend(large.bars_built(built).into_iter().map(|pane| (pane, whole)));
+                }
+                Err(_) if told.is_empty() => {
+                    assert!(Instant::now() < until, "no bars came");
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => {
+                    std::thread::sleep(Duration::from_millis(150));
+                    if large.built().is_empty() {
+                        return told;
+                    }
+                }
+            }
+        }
+    }
+
+    const BY_VOLUME: BarSpec = BarSpec { rule: Rule::Volume(110), regular: false };
+
+    /// A chart at a volume resolution is handed bars built from the last
+    /// days' trades, each trading day's its own; a live trade moves the
+    /// forming bar and opens the next, handed over as that piece alone; and
+    /// a second chart of another kind is built from what is already held.
+    #[test]
+    fn a_chart_is_handed_bars_built_from_its_trades_and_then_only_what_moves() {
+        let asked = Arc::new(Mutex::new(Asked::default()));
+        let large = LargeOrders::new(Arc::new(Fake(asked.clone())), Some(scratch("bars"))).unwrap();
+        large.set_clock(now);
+        assert!(large.bars(KEY, BY_VOLUME).is_none());
+        large.want_bars(1, KEY, KEY, "ES", &es(), BY_VOLUME);
+        let told = settle_bars(&large);
+        assert!(told.iter().all(|(pane, whole)| *pane == 1 && *whole), "whole, to the chart that asked: {told:?}");
+        let bars = large.bars(KEY, BY_VOLUME).expect("bars");
+        // A hundred lots on even hours and ten on odd, all at 7,500: bars of
+        // a hundred and ten, each trading day's first opening with it.
+        assert!(bars.len() > 20, "a week of them: {}", bars.len());
+        assert!(bars.windows(2).all(|pair| pair[0].ts < pair[1].ts), "oldest first, no stamp twice");
+        assert!(bars.iter().all(|bar| bar.volume <= 110.0 && bar.close == 7_500.0), "{bars:?}");
+        assert!(bars.first().unwrap().ts >= NOW - (BAR_DAYS + 3) * DAY, "no further back than a week");
+        let days = Days::new(&es());
+        for pair in bars.windows(2) {
+            if days.of(pair[0].ts) == days.of(pair[1].ts) {
+                assert_eq!(pair[0].volume, 110.0, "a bar within a day is full before the next opens");
+            }
+        }
+        let traded: f64 = bars.iter().map(|bar| bar.volume).sum();
+        let asked_from = bars.first().unwrap().ts;
+        let printed: u64 = hourly(asked_from, NOW).iter().map(Print::size).sum();
+        assert_eq!(traded, printed as f64, "every trade of those days in one bar or another");
+
+        // Live: sixty into the forming bar, then enough to open two more.
+        let sink = asked.lock().unwrap().sinks.pop().expect("a stream");
+        let had = bars.len();
+        let forming = *bars.last().unwrap();
+        sink(&[Print::new((NOW + 10) * 1_000_000_000, 30_004, 5, Aggressor::Sell, false)]);
+        assert_eq!(settle_bars(&large), vec![(1, false)], "a piece, not the lot");
+        let bars = large.bars(KEY, BY_VOLUME).unwrap();
+        assert_eq!(bars.len(), had);
+        assert_eq!((bars[had - 1].volume, bars[had - 1].high), (forming.volume + 5.0, 7_501.0));
+        assert_eq!(bars[..had - 1], large.bars(KEY, BY_VOLUME).unwrap()[..had - 1]);
+        sink(&[Print::new((NOW + 20) * 1_000_000_000, 30_000, 300, Aggressor::Buy, false)]);
+        settle_bars(&large);
+        let bars = large.bars(KEY, BY_VOLUME).unwrap();
+        assert!(bars.len() >= had + 2, "the big trade ran on into new bars: {} from {had}", bars.len());
+        assert_eq!(bars[had - 1].volume, 110.0);
+
+        // Another chart, in bars six ticks tall: built from what is held,
+        // nothing asked of the feed again.
+        let spans = asked.lock().unwrap().spans.len();
+        let by_range = BarSpec { rule: Rule::Range(6), regular: false };
+        large.want_bars(2, KEY, KEY, "ES", &es(), by_range);
+        assert_eq!(settle_bars(&large), vec![(2, true)]);
+        assert_eq!(asked.lock().unwrap().spans.len(), spans, "from the trades already here");
+        let ranged = large.bars(KEY, by_range).unwrap();
+        assert!(ranged.iter().all(|bar| bar.high - bar.low <= 1.5), "no bar taller than six ticks");
+        let all: f64 = ranged.iter().map(|bar| bar.volume).sum();
+        assert_eq!(all, printed as f64 + 305.0);
+
+        // In regular hours only, the overnight's trades are in no bar.
+        let regular = BarSpec { rule: Rule::Volume(110), regular: true };
+        large.want_bars(2, KEY, KEY, "ES", &es(), regular);
+        settle_bars(&large);
+        assert!(large.bars(KEY, by_range).is_none(), "the bars it moved on from are let go");
+        let cash: f64 = large.bars(KEY, regular).unwrap().iter().map(|bar| bar.volume).sum();
+        assert!(cash > 0.0 && cash < printed as f64 / 2.0, "regular hours alone: {cash} of {printed}");
+
+        // A chart that stops drawing them lets them go, and the contract
+        // with them once nothing else wants it.
+        large.unwatch_bars(2);
+        assert!(large.bars(KEY, regular).is_none());
+        assert!(large.bars(KEY, BY_VOLUME).is_some());
+        large.unwatch_bars(1);
+        assert!(large.bars(KEY, BY_VOLUME).is_none());
+        assert!(large.in_use().is_empty());
+    }
+
+    /// A chart drawing large orders and bars of one contract keeps its
+    /// large orders when it stops drawing the bars.
+    #[test]
+    fn a_chart_that_stops_drawing_bars_keeps_its_large_orders() {
+        let asked = Arc::new(Mutex::new(Asked::default()));
+        let large = LargeOrders::new(Arc::new(Fake(asked)), Some(scratch("bars-and-orders"))).unwrap();
+        large.set_clock(now);
+        large.want_bars(1, KEY, KEY, "ES", &es(), BY_VOLUME);
+        settle_bars(&large);
+        large.want(1, KEY, KEY, "ES", &es(), NOW - DAY, SETTINGS, false);
+        settle(&large);
+        assert!(!sizes(&large).is_empty());
+        large.unwatch_bars(1);
+        assert!(large.bars(KEY, BY_VOLUME).is_none());
+        assert!(!sizes(&large).is_empty(), "its book kept");
+        assert_eq!(large.in_use().len(), 1);
     }
 
     #[test]

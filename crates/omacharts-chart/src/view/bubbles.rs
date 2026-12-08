@@ -68,6 +68,8 @@ pub(super) fn read(state: &State, id: u32, range: std::ops::Range<usize>) -> Opt
     let from = bars[first].ts;
     let to = match bars.get(end) {
         Some(next) => next.ts,
+        // A bar built from trades ends when the next opens, whenever.
+        None if state.timeframe.is_built() => i64::MAX,
         None => state.timeframe.shift(bars[end - 1].ts, 1),
     };
     Some((book.within(from.saturating_mul(1_000_000_000), to.saturating_mul(1_000_000_000)).to_vec(), tick_size))
@@ -86,6 +88,8 @@ pub(super) fn draw(cr: &cairo::Context, state: &State, drawn: &Drawn, columns: &
     let from = bars[first].ts;
     let to = match bars.get(end) {
         Some(next) => next.ts,
+        // A bar built from trades ends when the next opens, whenever.
+        None if state.timeframe.is_built() => i64::MAX,
         None => state.timeframe.shift(bars[end - 1].ts, 1),
     };
     let orders = book.within(from.saturating_mul(1_000_000_000), to.saturating_mul(1_000_000_000));

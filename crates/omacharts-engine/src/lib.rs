@@ -35,6 +35,7 @@ pub mod specs;
 pub mod providers;
 pub mod range;
 pub mod stream;
+pub mod trade_bars;
 pub mod symbols;
 pub mod ticks;
 pub mod theme;

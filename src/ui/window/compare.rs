@@ -85,7 +85,13 @@ impl Window {
         if !compare.active() && pane.compared.borrow().is_empty() {
             return;
         }
-        let timeframe = pane.timeframe.get();
+        // A chart of bars built from trades compares against the other
+        // market's minutes: there is no bar of its own to ask it for, and
+        // each of this chart's bars reads the close of the minute it opened in.
+        let timeframe = match pane.timeframe.get() {
+            built if built.is_built() => Timeframe::minutes(1),
+            timeframe => timeframe,
+        };
         let native = timeframe.native();
         let mut loaded = Vec::with_capacity(compare.symbols.len());
         for comparison in &compare.symbols {

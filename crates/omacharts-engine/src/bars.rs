@@ -94,6 +94,12 @@ pub enum Unit {
     Week,
     Month,
     Year,
+    /// Not time: each bar holds so much traded volume. Built from single
+    /// trades, [`crate::trade_bars`].
+    Volume,
+    /// Not time: each bar covers so many ticks, high to low. Built from
+    /// single trades too.
+    Range,
 }
 
 /// A chart resolution: a count of a unit.
@@ -102,6 +108,13 @@ pub enum Unit {
 /// reasonable thing to want and no fixed list will ever contain everyone's.
 /// The strip in the header is just [`Timeframe::PRESETS`]; anything parseable
 /// works.
+///
+/// Most are a span of time. Two are not: `100V` is bars of a hundred traded
+/// each and `8R` bars eight ticks tall, closed by what the market did rather
+/// than by the clock ([`Timeframe::is_built`]). Those have no length, are
+/// folded from nothing and are fetched from no provider's bars: what asks
+/// one how long its bars last is asking the wrong question, and is answered
+/// as a minute would be so that nothing divides by nought.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub struct Timeframe {
     pub count: u32,
@@ -133,6 +146,20 @@ impl Timeframe {
     pub const fn years(count: u32) -> Timeframe {
         Timeframe { count, unit: Unit::Year }
     }
+    /// Bars of `count` traded each.
+    pub const fn volume(count: u32) -> Timeframe {
+        Timeframe { count, unit: Unit::Volume }
+    }
+    /// Bars `count` ticks tall.
+    pub const fn range(count: u32) -> Timeframe {
+        Timeframe { count, unit: Unit::Range }
+    }
+
+    /// Is this built from single trades rather than a span of time: a
+    /// volume or a range resolution?
+    pub const fn is_built(self) -> bool {
+        matches!(self.unit, Unit::Volume | Unit::Range)
+    }
 
     /// What the header strip offers. Everything else is typed.
     pub const PRESETS: [Timeframe; 6] = [
@@ -159,11 +186,27 @@ impl Timeframe {
             Unit::Week => 604_800,
             Unit::Month => 2_629_746,
             Unit::Year => 31_556_952,
+            // No length at all: a minute, whatever the count, so what
+            // spaces bars past the last one has something to space by.
+            Unit::Volume | Unit::Range => return 60,
         };
         unit * self.count.max(1) as i64
     }
 
-    /// "5m", "4h", "1D", "1W", "1M", "1Y" — what you type and what is stored.
+    /// Where a resolution stands among others in a list of them: those of
+    /// time first, shortest first, then the volume ones and then the range
+    /// ones, each smallest first. What the strip is sorted by, and what the
+    /// keys that step through it walk.
+    pub fn order(self) -> (u8, i64) {
+        match self.unit {
+            Unit::Volume => (1, i64::from(self.count)),
+            Unit::Range => (2, i64::from(self.count)),
+            _ => (0, self.seconds()),
+        }
+    }
+
+    /// "5m", "4h", "1D", "1W", "1M", "1Y", "100V", "8R" — what you type and
+    /// what is stored.
     pub fn key(self) -> String {
         let suffix = match self.unit {
             Unit::Minute => 'm',
@@ -172,6 +215,8 @@ impl Timeframe {
             Unit::Week => 'W',
             Unit::Month => 'M',
             Unit::Year => 'Y',
+            Unit::Volume => 'V',
+            Unit::Range => 'R',
         };
         format!("{}{suffix}", self.count)
     }
@@ -187,6 +232,12 @@ impl Timeframe {
     /// pressing Enter.
     pub fn description(self) -> String {
         let count = self.count.max(1);
+        match self.unit {
+            Unit::Volume => return format!("{count} volume a bar"),
+            Unit::Range if count == 1 => return "1 tick a bar".into(),
+            Unit::Range => return format!("{count} ticks a bar"),
+            _ => {}
+        }
         let unit = match self.unit {
             Unit::Minute => "minute",
             Unit::Hour => "hour",
@@ -194,6 +245,7 @@ impl Timeframe {
             Unit::Week => "week",
             Unit::Month => "month",
             Unit::Year => "year",
+            Unit::Volume | Unit::Range => "bar",
         };
         if count == 1 {
             format!("1 {unit}")
@@ -210,6 +262,9 @@ impl Timeframe {
     /// "M" alone is a month and "m" a minute, the way every other charting
     /// package spells them. "mo" is a month in any case, for anyone who would
     /// rather not lean on the shift key. "Q" is a quarter, three months.
+    ///
+    /// "100v" is a volume resolution and "8r" a range one, in either case.
+    /// Neither has a count to assume: a bare "v" is nothing.
     pub fn parse(text: &str) -> Option<Timeframe> {
         let text = text.trim();
         if text.is_empty() {
@@ -220,6 +275,16 @@ impl Timeframe {
         let suffix = suffix.trim();
         let month = suffix == "M";
         let suffix = suffix.to_lowercase();
+
+        let built = match suffix.as_str() {
+            "v" | "vol" | "volume" => Some(Unit::Volume),
+            "r" | "range" => Some(Unit::Range),
+            _ => None,
+        };
+        if let Some(unit) = built {
+            let count: u32 = digits.parse().ok().filter(|count| *count > 0)?;
+            return Some(Timeframe { count, unit });
+        }
 
         // "D" and "W" on their own mean one of them.
         let count: u32 = if digits.is_empty() { 1 } else { digits.parse().ok()? };
@@ -263,8 +328,12 @@ impl Timeframe {
     /// The largest served interval that divides this one evenly — folding
     /// needs whole bars, and asking for a finer interval than necessary burns
     /// history limits and rate limit for nothing.
+    ///
+    /// A volume or a range resolution folds from nothing and is its own:
+    /// its bars are built from trades, and no provider is asked for them.
     pub fn native(self) -> Timeframe {
         match self.unit {
+            Unit::Volume | Unit::Range => self,
             Unit::Minute => {
                 if Timeframe::SERVED_MINUTES.contains(&self.count) {
                     return self;
@@ -298,7 +367,7 @@ impl Timeframe {
     }
 
     pub fn is_intraday(self) -> bool {
-        matches!(self.unit, Unit::Minute | Unit::Hour)
+        matches!(self.unit, Unit::Minute | Unit::Hour | Unit::Volume | Unit::Range)
     }
 
     /// Does each bar open on the first of a calendar month, 00:00 UTC? Read

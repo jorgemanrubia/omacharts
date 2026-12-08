@@ -192,6 +192,9 @@ impl Dial {
             Unit::Week => Dial::Week,
             Unit::Month => Dial::Month,
             Unit::Year => Dial::Year,
+            // Not a span of time, so nothing to count up or down: the
+            // arrows walk on from a minute, into the resolutions that are.
+            Unit::Volume | Unit::Range => return (1, Dial::Minute),
         };
         (timeframe.count, dial)
     }

@@ -152,7 +152,7 @@ fn parse_timeframes(stored: Option<&str>) -> Vec<Timeframe> {
     };
     let mut listed: Vec<Timeframe> =
         stored.split(',').filter_map(|k| Timeframe::parse(k.trim())).collect();
-    listed.sort_by_key(|t| t.seconds());
+    listed.sort_by_key(|t| t.order());
     listed.dedup();
     listed
 }
@@ -5473,6 +5473,10 @@ fn tools_toggle_width(toggle: &gtk::ToggleButton) -> i32 {
     }
 }
 
+/// What a chart at a volume or a range resolution says on a feed with no
+/// single trades of its instrument.
+const NEEDS_TRADES: &str = "Volume and range bars need a data feed with single trades of this symbol.";
+
 /// Bars already folded to a resolution and cut to trading hours, keyed by
 /// cache key, that resolution and those hours, and shared with every pane
 /// drawing them. The hours are part of what the bars are: two charts of
@@ -6447,6 +6451,10 @@ impl Window {
         let Some(key) = pane.served.borrow().clone() else { return };
         let Some((_, symbol)) = key.split_once(':') else { return };
         let Some(feed) = self.feed_of(&key) else { return };
+        // Bars built from trades have no older bars to ask a provider for.
+        if pane.timeframe.get().is_built() {
+            return;
+        }
         let native = pane.timeframe.get().native();
         let Some(reach) = feed.provider.reaches_back(symbol, native) else { return };
         let first = self.first_native(&feed, &key, native).unwrap_or(first);
@@ -9180,7 +9188,7 @@ impl Window {
                 return;
             }
             timeframes.push(timeframe);
-            timeframes.sort_by_key(|t| t.seconds());
+            timeframes.sort_by_key(|t| t.order());
         }
         self.store
             .set_setting(SETTING_TIMEFRAMES, &format_timeframes(&self.timeframes.borrow()));
@@ -9959,7 +9967,9 @@ impl Window {
         let today = chrono::Local::now().date_naive();
         let showing = pane.view.days_shown().unwrap_or((today, today));
         let first = pane.view.first_day().unwrap_or(showing.0);
-        let mut ladder = self.timeframes.borrow().clone();
+        // Going to a day picks among the resolutions of time: how many
+        // bars a volume or range resolution makes of a day nobody knows.
+        let mut ladder: Vec<Timeframe> = self.timeframes.borrow().iter().copied().filter(|tf| !tf.is_built()).collect();
         ladder.sort_by_key(|tf| tf.seconds());
         ladder.dedup();
         let weak = Rc::downgrade(self);
@@ -10175,7 +10185,7 @@ impl Window {
             .unwrap_or_else(|| {
                 listed
                     .iter()
-                    .position(|t| t.seconds() >= current.seconds())
+                    .position(|t| t.order() >= current.order())
                     .unwrap_or(listed.len() - 1)
             }) as i32;
         let next = (at + delta).clamp(0, listed.len() as i32 - 1) as usize;
@@ -10428,12 +10438,24 @@ impl Window {
         // then the cache, so the chart is on screen before any request
         // leaves.
         let series = Series { key: key.clone(), native };
-        let streamed = feed.live.as_ref().and_then(|live| live.with_bars(&series, |bars| bars.to_vec()));
+        // A volume or a range resolution has no bars to fetch, stream or
+        // keep: they are built from the feed's single trades.
+        let built = timeframe.is_built();
+        let from_trades = built && self.show_built(pane, &instrument);
+        if !built && let Some(large) = pane.ladders.borrow().as_ref().and_then(|source| source.large_orders.clone()) {
+            large.unwatch_bars(pane.id);
+        }
+        let streamed = match built {
+            true => None,
+            false => feed.live.as_ref().and_then(|live| live.with_bars(&series, |bars| bars.to_vec())),
+        };
         let memo = match streamed {
             Some(_) => None,
+            None if built => None,
             None => self.series.borrow().get(&(key.clone(), timeframe, pane.session.get())).cloned(),
         };
         let cached_was_empty = match (streamed, memo) {
+            _ if built => pane.view.with_bars(|bars| bars.is_empty()),
             (Some(bars), _) => {
                 let empty = bars.is_empty();
                 self.paint(pane, &key, &instrument, timeframe, bars);
@@ -10459,6 +10481,11 @@ impl Window {
         };
         pane.view.set_trouble(None);
         pane.view.set_loading(cached_was_empty);
+        if built && !from_trades {
+            pane.view.set_loading(false);
+            pane.view.set_trouble_saying(FetchFailure::Unsupported, NEEDS_TRADES.into());
+            pane.set_feed_phase(pane::FeedPhase::Lost(FetchFailure::Unsupported));
+        }
         pane.view.set_configurations(self.store.drawing_configurations());
         let shared = self.store.drawings(&instrument.symbol, instrument.suffix.as_deref());
         pane.view.set_drawings(self.drawings_for(pane, &shared));
@@ -10479,12 +10506,22 @@ impl Window {
             // click on 15m is a repaint rather than a wait. Nothing is asked
             // for until this very load lands, which is what keeps a walk down
             // the rail free.
-            feed.loader.warm_strip(&key, &symbol, &self.timeframes.borrow(), timeframe, |tf| {
-                self.store.coverage(&key, tf).is_some()
-            });
+            // Only the resolutions of time: the others are built here.
+            let strip: Vec<Timeframe> = self.timeframes.borrow().iter().copied().filter(|t| !t.is_built()).collect();
+            if !built {
+                feed.loader.warm_strip(&key, &symbol, &strip, timeframe, |tf| self.store.coverage(&key, tf).is_some());
+            }
         }
         let load = omacharts_engine::progress::name(&symbol, native);
         match &feed.live {
+            // Nothing to stream or fetch: whatever it streamed is let go.
+            _ if built => {
+                for live in self.lives() {
+                    if live.unwatch(pane.id) {
+                        Window::schedule_reap(live);
+                    }
+                }
+            }
             // The subscription is the fetch: its snapshot is the history, and
             // nothing on a streamed path asks for bars it is about to be
             // pushed. A chart already streaming this series joins it.
@@ -10519,13 +10556,88 @@ impl Window {
                 }
             }
         }
-        pane.follow_load(load);
+        if !built {
+            pane.follow_load(load);
+        }
         self.load_comparisons(pane);
         // Behind the chart's own bars, which are what somebody is waiting on.
         self.fetch_daily_for_change(pane);
         if pane.id == self.focused.get() {
             self.prefetch_neighbours(&instrument, timeframe);
         }
+    }
+
+    /// Chart `pane` at its volume or range resolution: ask its feed's
+    /// trades for the bars, and draw the ones already built, if another
+    /// chart had them built. False when the feed has no single trades of
+    /// this instrument, which leaves the chart saying so.
+    fn show_built(self: &Rc<Self>, pane: &Rc<ChartPane>, instrument: &Instrument) -> bool {
+        let timeframe = pane.timeframe.get();
+        let source = pane.ladders.borrow().clone();
+        let asked = source.as_ref().and_then(|source| {
+            let large = source.large_orders.clone()?;
+            let spec = Self::bar_spec(pane)?;
+            let stored = source.at_price.stored_for(&source.key, &source.symbol);
+            large.want_bars(pane.id, &source.key, &stored, &source.symbol, instrument, spec);
+            Some((large, spec, source.key.clone()))
+        });
+        let Some((large, spec, key)) = asked else {
+            self.recompute_indicators(pane, instrument, timeframe, &[]);
+            pane.view.set_series(instrument.clone(), timeframe, Vec::new());
+            pane.view.set_latest(None);
+            return false;
+        };
+        let bars = large.bars(&key, spec);
+        let bars = bars.as_deref().map_or(&[][..], |bars| bars.as_slice());
+        self.recompute_indicators(pane, instrument, timeframe, bars);
+        pane.view.set_series(instrument.clone(), timeframe, bars.to_vec());
+        pane.view.set_latest(None);
+        self.apply_marks_to(pane);
+        if !bars.is_empty() {
+            pane.set_feed_phase(pane::FeedPhase::Connected);
+        }
+        true
+    }
+
+    /// What chart `pane`'s bars are built by, at a volume or a range
+    /// resolution: `None` at one of time.
+    fn bar_spec(pane: &ChartPane) -> Option<crate::large_orders::BarSpec> {
+        let rule = omacharts_engine::trade_bars::Rule::of(pane.timeframe.get())?;
+        Some(crate::large_orders::BarSpec { rule, regular: pane.session.get() == Session::Regular })
+    }
+
+    /// Bars built from trades came for chart `id`, all of them or from one
+    /// on: drawn, with its indicators worked out over the bars it holds.
+    fn draw_built(self: &Rc<Self>, id: u32, large: &crate::large_orders::LargeOrders, moved: crate::large_orders::Moved) {
+        use crate::large_orders::Moved;
+        let Some(pane) = self.pane(id) else { return };
+        let (Some(instrument), Some(spec)) = (pane.instrument.borrow().clone(), Self::bar_spec(&pane)) else { return };
+        let Some(key) = pane.ladders.borrow().as_ref().map(|source| source.key.clone()) else { return };
+        let Some(bars) = large.bars(&key, spec) else { return };
+        let timeframe = pane.timeframe.get();
+        // A piece of bars only goes onto the bars it follows from.
+        let held = pane.view.with_bars(|held| held.len());
+        match moved {
+            Moved::From(from) if from > 0 && from <= held && from <= bars.len() => {
+                pane.view.apply_tail(&bars[from..]);
+                let drawn = pane.view.with_bars(|bars| self.drawn_indicators(&pane, &instrument, timeframe, bars));
+                pane.view.set_indicators(drawn);
+            }
+            _ => {
+                self.recompute_indicators(&pane, &instrument, timeframe, &bars);
+                pane.view.set_series(instrument.clone(), timeframe, (*bars).clone());
+                self.apply_marks_to(&pane);
+            }
+        }
+        pane.view.set_trouble(None);
+        pane.view.set_loading(false);
+        pane.set_feed_phase(pane::FeedPhase::Connected);
+        if pane.shows(crate::header::Part::Change)
+            && let Some(newest) = bars.last()
+        {
+            self.write_live_change_of(&pane, newest);
+        }
+        self.chart_moved(&pane);
     }
 
     /// Chart an instrument the current feed has no name for.
@@ -11323,7 +11435,11 @@ impl Window {
         let source = pane.ladders.borrow().clone();
         let Some(source) = source else { return compute(&context) };
         // A volume profile drawing reads them as the study does.
-        let ladders = all.iter().any(|indicator| indicator.kind.uses_volume_at_price()) || pane.view.has_profile_drawing();
+        // Ladders are kept a minute at a time, and a bar built from trades
+        // begins and ends inside one: such a chart's studies are worked out
+        // from its bars, which are fine enough to be nearly what traded.
+        let ladders = !timeframe.is_built()
+            && (all.iter().any(|indicator| indicator.kind.uses_volume_at_price()) || pane.view.has_profile_drawing());
         source.want(pane.id, instrument, bars, all, ladders);
         if !ladders {
             return compute(&context);
@@ -11477,6 +11593,8 @@ impl Window {
     fn wire_large_orders(self: &Rc<Self>, large: Rc<crate::large_orders::LargeOrders>) {
         let this = Rc::downgrade(self);
         let done = large.done();
+        let built = large.built();
+        let bars = large.clone();
         glib::spawn_future_local(async move {
             while let Ok(first) = done.recv().await {
                 let mut panes = large.finished(first);
@@ -11490,6 +11608,30 @@ impl Window {
                     if let Some(pane) = this.pane(id) {
                         pane.view.large_orders_changed();
                     }
+                }
+            }
+        });
+        // And the bars it builds for charts at a volume or range resolution.
+        let this = Rc::downgrade(self);
+        let large = bars;
+        glib::spawn_future_local(async move {
+            use crate::large_orders::Moved;
+            while let Ok(first) = built.recv().await {
+                // Everything waiting is one redraw of each chart.
+                let mut moved: Vec<(u32, Moved)> = Vec::new();
+                let mut next = Some(first);
+                while let Some(built) = next.take().or_else(|| built.try_recv().ok()) {
+                    let how = if built.whole { Moved::Whole } else { Moved::From(built.from) };
+                    for pane in large.bars_built(built) {
+                        match moved.iter_mut().find(|(id, _)| *id == pane) {
+                            Some((_, was)) => *was = was.and(how),
+                            None => moved.push((pane, how)),
+                        }
+                    }
+                }
+                let Some(this) = this.upgrade() else { return };
+                for (id, how) in moved {
+                    this.draw_built(id, &large, how);
                 }
             }
         });
