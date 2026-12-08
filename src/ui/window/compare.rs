@@ -115,7 +115,7 @@ impl Window {
             // cache: on screen before any request leaves.
             let series = Series { key: key.clone(), native };
             let streamed = feed.live.as_ref().and_then(|live| live.with_bars(&series, |bars| bars.to_vec()));
-            let memo = self.series.borrow().get(&(key.clone(), timeframe)).cloned();
+            let memo = self.series.borrow().get(&(key.clone(), timeframe, pane.session.get())).cloned();
             let bars = match (streamed, memo) {
                 (Some(bars), _) => Rc::new(fold_for_screen(&instrument, timeframe, pane.session.get(), bars)),
                 (None, Some(bars)) => bars,
@@ -202,7 +202,7 @@ impl Window {
                     }
                     let Some(instrument) = &loaded.instrument else { continue };
                     let folded = Rc::new(fold_for_screen(instrument, loaded.timeframe, session, bars.to_vec()));
-                    self.series.borrow_mut().insert((key.to_string(), loaded.timeframe), folded.clone());
+                    self.series.borrow_mut().insert((key.to_string(), loaded.timeframe, session), folded.clone());
                     loaded.bars = folded;
                     loaded.phase = match trouble {
                         Some(failure) => Phase::Failed(failure),

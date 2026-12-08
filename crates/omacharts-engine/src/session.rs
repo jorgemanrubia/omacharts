@@ -18,7 +18,7 @@ use crate::bars::Bar;
 use crate::exchanges::registry;
 use crate::symbols::Instrument;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Session {
     /// Everything the provider sends, overnight included.

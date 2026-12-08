@@ -5473,9 +5473,13 @@ fn tools_toggle_width(toggle: &gtk::ToggleButton) -> i32 {
     }
 }
 
-/// Bars already folded to a resolution, keyed by cache key and that
-/// resolution, and shared with every pane drawing them.
-type SeriesCache = Rc<RefCell<HashMap<(String, Timeframe), Rc<Vec<omacharts_engine::Bar>>>>>;
+/// Bars already folded to a resolution and cut to trading hours, keyed by
+/// cache key, that resolution and those hours, and shared with every pane
+/// drawing them. The hours are part of what the bars are: two charts of
+/// one symbol and resolution, one with the overnight and one without, hold
+/// different bars, and a live tick works each one's indicators out over
+/// what it finds here.
+type SeriesCache = Rc<RefCell<HashMap<(String, Timeframe, Session), Rc<Vec<omacharts_engine::Bar>>>>>;
 
 /// A dialog's "draw yourself again", handed to the rows it rebuilds. Optional
 /// because it cannot exist until the rows it refers to do.
@@ -5638,7 +5642,8 @@ pub struct Window {
     /// The one timer for asking a lost series again, at the earliest retry
     /// due. Replaced rather than added to when a loss is due sooner.
     retry_timer: RefCell<Option<glib::SourceId>>,
-    /// Folded series, keyed by cache key and the resolution shown.
+    /// Folded series, keyed by cache key, the resolution shown and the
+    /// trading hours kept.
     ///
     /// The bars are the chart — there is nothing else to preload — so once a
     /// symbol has been fetched, switching to it is a read and a draw. This
@@ -10426,7 +10431,7 @@ impl Window {
         let streamed = feed.live.as_ref().and_then(|live| live.with_bars(&series, |bars| bars.to_vec()));
         let memo = match streamed {
             Some(_) => None,
-            None => self.series.borrow().get(&(key.clone(), timeframe)).cloned(),
+            None => self.series.borrow().get(&(key.clone(), timeframe, pane.session.get())).cloned(),
         };
         let cached_was_empty = match (streamed, memo) {
             (Some(bars), _) => {
@@ -11120,7 +11125,7 @@ impl Window {
             if series.len() > 96 {
                 series.clear();
             }
-            series.insert((key.to_string(), timeframe), bars.clone());
+            series.insert((key.to_string(), timeframe, pane.session.get()), bars.clone());
         }
         let held = !pane.view.held_strip_windows().is_empty();
         pane.view.set_series(instrument.clone(), timeframe, (*bars).clone());
@@ -12333,16 +12338,19 @@ impl Window {
                         self.write_live_change_of(&pane, newest);
                     }
                     // The memo this chart was painted from has to agree with
-                    // the chart, or the next switch back paints yesterday.
+                    // the chart, or the next switch back paints yesterday:
+                    // the one of its own hours, which another chart of the
+                    // series in other hours has no part in.
                     let memo = {
+                        let held = (series.key.clone(), timeframe, pane.session.get());
                         let mut memo = self.series.borrow_mut();
-                        if let Some(entry) = memo.get_mut(&(series.key.clone(), timeframe)) {
+                        if let Some(entry) = memo.get_mut(&held) {
                             let bars = Rc::make_mut(entry);
                             for bar in &tail {
                                 omacharts_engine::stream::upsert(bars, *bar);
                             }
                         }
-                        memo.get(&(series.key.clone(), timeframe)).cloned()
+                        memo.get(&held).cloned()
                     };
                     let drawn = match memo {
                         Some(bars) => self.drawn_indicators(&pane, &instrument, timeframe, &bars),
