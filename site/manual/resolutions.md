@@ -71,9 +71,9 @@ On any other feed or instrument the chart draws no bars and says *Volume and ran
 
 Each trading day starts a new bar, so a bar never spans two trading days. On a chart set to [regular hours only](/manual/charts/#sessions) the bars are built from the regular-hours trades alone, and the first bar of each session opens with the session.
 
-A bar's time is the second its first trade printed. Bars that open within the same second are timed one second apart.
+A bar's time is the second its first trade printed. No two bars share a time, so while bars open faster than one a second, at the open with a small volume size for one, each is timed a second after the one before and the times on the axis run ahead of the clock until the market slows. Large orders and your fills are placed by when each bar really opened, so they stay on their own bars. A size that makes a bar every few seconds or slower keeps the axis on the clock.
 
-The chart reaches back about a week of trades and holds at most forty thousand bars, the newest whole trading days that fit. Panning back to the first bar loads nothing older. The first time a contract is charted this way its trades are fetched, newest days first, which can take a while when they come from the feed's history. They are kept, so the next time is immediate. Live trades move the forming bar and open the next one as they print.
+The chart reaches back about a week of trades, less when a week makes more than forty thousand bars: then it starts with the newest whole trading days that fit, never less than one. Bars made while the chart is open are added to those. Panning back to the first bar loads nothing older. The first time a contract is charted this way its trades are fetched, newest days first, which can take a while when they come from the feed's history. They are kept, so the next time is immediate. Live trades move the forming bar and open the next one as they print.
 
 Every indicator works on these bars as on bars of time. The ones that read volume at price read each bar's own trades:
 

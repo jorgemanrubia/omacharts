@@ -10724,6 +10724,7 @@ impl Window {
         let bars = bars.as_deref().map_or(&[][..], |bars| bars.as_slice());
         self.recompute_indicators(pane, instrument, timeframe, bars);
         pane.view.set_series(instrument.clone(), timeframe, bars.to_vec());
+        pane.view.set_opened(0, &large.bars_opened(&key, spec, 0));
         pane.view.set_latest(None);
         self.apply_marks_to(pane);
         if !bars.is_empty() {
@@ -10759,12 +10760,14 @@ impl Window {
         match moved {
             Moved::From(from) if from > 0 && from <= held && from <= bars.len() => {
                 pane.view.apply_tail(&bars[from..]);
+                pane.view.set_opened(from, &large.bars_opened(&key, spec, from));
                 let drawn = pane.view.with_bars(|bars| self.drawn_indicators(&pane, &instrument, timeframe, bars));
                 pane.view.set_indicators(drawn);
             }
             _ => {
                 self.recompute_indicators(&pane, &instrument, timeframe, &bars);
                 pane.view.set_series(instrument.clone(), timeframe, (*bars).clone());
+                pane.view.set_opened(0, &large.bars_opened(&key, spec, 0));
                 self.apply_marks_to(&pane);
             }
         }
@@ -10884,8 +10887,15 @@ impl Window {
                 watchlist.highlight(&instrument);
             }
         }
-        let cached = self.store.load_bars(&key, timeframe.native());
-        self.paint(pane, &key, &instrument, timeframe, cached);
+        // A chart of bars built from trades has none kept to show
+        // meanwhile, and is not left on the symbol it showed before.
+        if timeframe.is_built() {
+            self.recompute_indicators(pane, &instrument, timeframe, &[]);
+            pane.view.set_series(instrument.clone(), timeframe, Vec::new());
+        } else {
+            let cached = self.store.load_bars(&key, timeframe.native());
+            self.paint(pane, &key, &instrument, timeframe, cached);
+        }
         pane.view.set_loading(false);
         pane.view.set_trouble(Some(FetchFailure::NeedsSignIn));
         pane.set_feed_phase(pane::FeedPhase::Lost(FetchFailure::NeedsSignIn));
@@ -10930,7 +10940,9 @@ impl Window {
             let Routed { feed, symbol, .. } = routed;
             let distance = index.abs_diff(position) as u32;
 
-            if self.store.coverage(&key, timeframe.native()).is_none() {
+            // Bars built from trades are asked of no provider: a neighbour
+            // has none to fetch ahead, only its daily ones.
+            if !timeframe.is_built() && self.store.coverage(&key, timeframe.native()).is_none() {
                 feed.loader.fetch(
                     Request {
                         key: key.clone(),

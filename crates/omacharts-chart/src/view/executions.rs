@@ -104,7 +104,7 @@ fn emphasised(emphasis: Option<(i64, i64)>, ts: i64) -> bool {
 /// chart shows, or before the first. One past the last bar is the last:
 /// a fill heard before the bar it is part of.
 fn bar_of(state: &State, ts: i64) -> Option<usize> {
-    let after = state.bars.partition_point(|bar| bar.ts <= ts);
+    let after = state.opened_by(ts);
     let at = after.checked_sub(1)?;
     let last = after == state.bars.len();
     // A bar built from trades lasts until the next opens: no gap to fall in.

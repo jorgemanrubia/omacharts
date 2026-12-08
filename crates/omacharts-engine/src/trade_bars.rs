@@ -20,9 +20,12 @@
 //!
 //! **Time.** A bar is stamped with the second its first trade printed in,
 //! and a chart knows a bar by its stamp, so no two share one: a bar opened
-//! in the second the one before it did is stamped a second on. In a burst
-//! the stamps run ahead of the clock by as many seconds as bars it made,
-//! and fall back to it as soon as the market draws breath. [`Builder::cut`]
+//! in the second the one before it did is stamped a second on. While bars
+//! open faster than one a second the stamps run ahead of the clock, a
+//! second a bar, and fall back to it only once the market has been slower
+//! than that for as long. So a stamp is a name and an order, not a time:
+//! when each bar really opened is kept beside it ([`Builder::opened`]),
+//! and that is what places a trade on its bar and a bar in its trading day. [`Builder::cut`]
 //! ends the forming bar where a session does, so each trading day's bars
 //! are that day's trades alone and the first bar of a session opens with it.
 //!
@@ -55,7 +58,7 @@
 //! assert_eq!(builder.ladders()[0].at(30_000).at_ask, 100);
 //!
 //! // What a chart of them reads its footprint and profiles from.
-//! let held = trade_bars::held(0.25, &Days::fixed(0), builder.bars(), builder.ladders());
+//! let held = trade_bars::held(0.25, &Days::fixed(0), &builder);
 //! let first = builder.bars()[0].ts;
 //! assert_eq!(held.between(first, first + Timeframe::volume(100).ladder_span()).unwrap().total(), 100);
 //! ```
@@ -94,6 +97,9 @@ pub struct Builder {
     bars: Vec<Bar>,
     /// What traded at each price in each bar, one for one with `bars`.
     ladders: Vec<Ladder>,
+    /// The second each bar's first trade printed in, one for one with
+    /// `bars`: never ahead of the clock, as a stamp can be.
+    opened: Vec<i64>,
     /// The forming bar's high and low in whole ticks, as trades are priced:
     /// what a range is measured in, exactly.
     extent: (i32, i32),
@@ -110,6 +116,7 @@ impl Builder {
             tick_size,
             bars: Vec::new(),
             ladders: Vec::new(),
+            opened: Vec::new(),
             extent: (0, 0),
             cut: true,
         }
@@ -123,6 +130,13 @@ impl Builder {
     /// What traded at each price in each of [`Self::bars`], one for one.
     pub fn ladders(&self) -> &[Ladder] {
         &self.ladders
+    }
+
+    /// The second each of [`Self::bars`] really opened in, one for one,
+    /// oldest first and never falling: several bars of a burst share one,
+    /// where their stamps are a second apart.
+    pub fn opened(&self) -> &[i64] {
+        &self.opened
     }
 
     /// The bars so far, handed over.
@@ -141,6 +155,7 @@ impl Builder {
         let count = count.min(self.bars.len().saturating_sub(1));
         self.bars.drain(..count);
         self.ladders.drain(..count);
+        self.opened.drain(..count);
     }
 
     /// End the forming bar here: a session's end, or a stretch the trades
@@ -212,6 +227,7 @@ impl Builder {
             volume: 0.0,
         });
         self.ladders.push(Ladder::new());
+        self.opened.push(self.opened.last().map_or(at, |last| at.max(*last)));
         self.extent = (tick, tick);
         self.cut = false;
     }
@@ -243,12 +259,13 @@ pub fn ladder_bar(bar: &Bar, ladder: Ladder) -> Minute {
     Minute { ts: bar.ts, open: bar.open, high: bar.high, low: bar.low, close: bar.close, volume: bar.volume as u64, ladder }
 }
 
-/// The ladders of `bars`, one for one, held the way a chart's volume at
-/// price is: what its indicators and its footprint read a bar or a run of
-/// bars from, over [`Timeframe::ladder_span`]. Each bar goes into the
-/// trading day `days` says its stamp is in.
-pub fn held(tick_size: f64, days: &Days, bars: &[Bar], ladders: &[Ladder]) -> Held {
-    held_of(tick_size, bars.iter().zip(ladders).map(|(bar, ladder)| (days.of(bar.ts), ladder_bar(bar, ladder.clone()))))
+/// The ladders of `builder`'s bars, held the way a chart's volume at price
+/// is: what its indicators and its footprint read a bar or a run of bars
+/// from, over [`Timeframe::ladder_span`]. Each bar goes into the trading
+/// day `days` says it opened in.
+pub fn held(tick_size: f64, days: &Days, builder: &Builder) -> Held {
+    let bars = builder.bars().iter().zip(builder.ladders()).zip(builder.opened());
+    held_of(tick_size, bars.map(|((bar, ladder), opened)| (days.of(*opened), ladder_bar(bar, ladder.clone()))))
 }
 
 /// [`held`], from each bar's trading day and ladder already paired.
@@ -433,6 +450,28 @@ mod tests {
         let first = &builder.ladders()[0];
         assert_eq!((first.at(100).at_ask, first.at(101).at_bid, first.at(102).at_ask), (30, 50, 20));
         assert_eq!(builder.ladders()[1].at(102).at_ask, 100);
+    }
+
+    /// Bars opening faster than one a second are stamped a second apart,
+    /// ahead of the clock, and each keeps the second it really opened in:
+    /// never ahead of its first trade, and never before the bar before it.
+    #[test]
+    fn a_bar_keeps_when_it_really_opened_however_far_its_stamp_runs_on() {
+        let mut builder = Builder::new(Rule::Volume(10), 0.25);
+        // Thirty bars in one second, then one a minute later.
+        builder.push(&print(100, 4_000, 300));
+        builder.push(&print(160, 4_000, 10));
+        let (bars, opened) = (builder.bars(), builder.opened());
+        assert_eq!(opened.len(), bars.len());
+        assert_eq!(bars[29].ts, 129, "the stamps ran half a minute on");
+        assert!(opened[..30].iter().all(|opened| *opened == 100), "each opened when the trade printed");
+        assert_eq!((bars[30].ts, opened[30]), (160, 160), "and the clock is caught up with");
+        assert!(opened.windows(2).all(|pair| pair[0] <= pair[1]));
+        assert!(bars.iter().zip(opened).all(|(bar, opened)| *opened <= bar.ts));
+        // A trade is placed on the last bar opened by then.
+        assert_eq!(opened.partition_point(|opened| *opened <= 110), 30);
+        builder.drop_first(5);
+        assert_eq!(builder.opened().len(), builder.bars().len());
     }
 
     #[test]

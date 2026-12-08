@@ -44,7 +44,9 @@ impl Kinds {
             let focus = entry.clone().upcast::<gtk::Widget>();
             button.connect_clicked(move |_| {
                 let text = editable.text().to_string();
-                let retyped = kind.retyped(&text);
+                // The one already pressed leaves what was typed alone:
+                // `4h` is of time, and is not to be made four minutes.
+                let retyped = if BarKind::typed(&text) == Some(kind) { text.clone() } else { kind.retyped(&text) };
                 if retyped != text {
                     editable.set_text(&retyped);
                 }

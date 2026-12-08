@@ -95,6 +95,9 @@ pub struct Built {
     /// What traded at each price in each of `bars`, one for one, and the
     /// trading day each is of.
     pub ladders: Vec<(i64, Ladder)>,
+    /// The second each of `bars` really opened in, which its stamp can run
+    /// ahead of.
+    pub opened: Vec<i64>,
     pub tick_size: f64,
 }
 
@@ -197,6 +200,8 @@ struct Entry {
     /// time holds its minutes': a ladder at each bar's stamp, which is what
     /// its studies read a bar or a run of bars from.
     bar_ladders: HashMap<BarSpec, omacharts_engine::ladders::Held>,
+    /// The second each of those bars really opened in.
+    bar_opened: HashMap<BarSpec, Vec<i64>>,
     /// Bars asked of the thread and not back yet.
     bars_building: std::collections::HashSet<BarSpec>,
 }
@@ -225,6 +230,7 @@ impl Entry {
         let specs: Vec<BarSpec> = self.bar_watchers.values().copied().collect();
         self.bars.retain(|spec, _| specs.contains(spec));
         self.bar_ladders.retain(|spec, _| specs.contains(spec));
+        self.bar_opened.retain(|spec, _| specs.contains(spec));
         self.bars_building.retain(|spec| specs.contains(spec));
     }
 
@@ -366,6 +372,7 @@ impl LargeOrders {
             bar_watchers: HashMap::new(),
             bars: HashMap::new(),
             bar_ladders: HashMap::new(),
+            bar_opened: HashMap::new(),
             bars_building: std::collections::HashSet::new(),
         });
         stored.clone_into(&mut entry.stored);
@@ -471,6 +478,7 @@ impl LargeOrders {
             bar_watchers: HashMap::new(),
             bars: HashMap::new(),
             bar_ladders: HashMap::new(),
+            bar_opened: HashMap::new(),
             bars_building: std::collections::HashSet::new(),
         });
         stored.clone_into(&mut entry.stored);
@@ -524,6 +532,13 @@ impl LargeOrders {
         read(entries.get(key).and_then(|entry| entry.bar_ladders.get(&spec)))
     }
 
+    /// The second each bar of `spec` from index `from` on really opened in.
+    pub fn bars_opened(&self, key: &str, spec: BarSpec, from: usize) -> Vec<i64> {
+        let entries = self.entries.borrow();
+        let opened = entries.get(key).and_then(|entry| entry.bar_opened.get(&spec));
+        opened.and_then(|opened| opened.get(from..)).map(<[i64]>::to_vec).unwrap_or_default()
+    }
+
     /// Does chart `pane` draw bars built from trades?
     pub fn builds_for(&self, pane: u32) -> bool {
         let Some(key) = self.by_pane.borrow().get(&pane).cloned() else { return false };
@@ -541,6 +556,7 @@ impl LargeOrders {
         match built.whole {
             true => {
                 entry.bar_ladders.insert(built.spec, trade_bars::held_of(built.tick_size, minutes));
+                entry.bar_opened.insert(built.spec, built.opened);
                 entry.bars_building.remove(&built.spec);
                 entry.bars.insert(built.spec, Arc::new(built.bars));
             }
@@ -553,6 +569,9 @@ impl LargeOrders {
                 // The forming bar's ladder in place of what it was, and one
                 // for each bar opened since.
                 minutes.for_each(|(day, minute)| ladders.seal(day, minute));
+                let opened = entry.bar_opened.entry(built.spec).or_default();
+                opened.truncate(built.from);
+                opened.extend(built.opened);
                 let held = Arc::make_mut(held);
                 held.truncate(built.from);
                 held.extend(built.bars);
@@ -785,9 +804,11 @@ impl BarBuilder {
     /// The bars from `from` on with their ladders, to hand over.
     fn built(&self, key: &str, days: &Days, whole: bool, from: usize) -> Built {
         let bars = self.builder.bars()[from..].to_vec();
-        let ladders =
-            bars.iter().zip(&self.builder.ladders()[from..]).map(|(bar, ladder)| (days.of(bar.ts), ladder.clone())).collect();
-        Built { key: key.to_string(), spec: self.spec, whole, from, bars, ladders, tick_size: self.tick_size }
+        let opened = self.builder.opened()[from..].to_vec();
+        // In the trading day it opened in, which a stamp run on past
+        // midnight would not say.
+        let ladders = opened.iter().zip(&self.builder.ladders()[from..]).map(|(opened, ladder)| (days.of(*opened), ladder.clone())).collect();
+        Built { key: key.to_string(), spec: self.spec, whole, from, bars, ladders, opened, tick_size: self.tick_size }
     }
 
     /// What moved since the chart was last handed any: the bar that was
@@ -1581,13 +1602,28 @@ pub(crate) mod tests {
         // Live: sixty into the forming bar, then enough to open two more.
         let sink = asked.lock().unwrap().sinks.pop().expect("a stream");
         let had = bars.len();
+        let before = bars.clone();
         let forming = *bars.last().unwrap();
         sink(&[Print::new((NOW + 10) * 1_000_000_000, 30_004, 5, Aggressor::Sell, false)]);
         assert_eq!(settle_bars(&large), vec![(1, false)], "a piece, not the lot");
         let bars = large.bars(KEY, BY_VOLUME).unwrap();
         assert_eq!(bars.len(), had);
         assert_eq!((bars[had - 1].volume, bars[had - 1].high), (forming.volume + 5.0, 7_501.0));
-        assert_eq!(bars[..had - 1], large.bars(KEY, BY_VOLUME).unwrap()[..had - 1]);
+        assert_eq!(bars[..had - 1], before[..had - 1], "every bar before the forming one as it was");
+        // Each bar's ladder is what it traded, the forming one's with the
+        // live trade in it, and its trading day's total with them.
+        let days = Days::new(&es());
+        large.with_bar_ladders(KEY, BY_VOLUME, |held| {
+            let held = held.expect("ladders with the bars");
+            for bar in bars.iter() {
+                assert_eq!(held.between(bar.ts, bar.ts + 1).map(|ladder| ladder.total() as f64), Some(bar.volume));
+            }
+            let today = days.of(bars[had - 1].ts);
+            let of_today: f64 = bars.iter().filter(|bar| days.of(bar.ts) == today).map(|bar| bar.volume).sum();
+            let total = held.days.iter().find(|day| day.day.day == today).map(|day| day.day.total.total() as f64);
+            assert_eq!(total, Some(of_today), "the day's total kept right as a bar's ladder is replaced");
+        });
+        assert_eq!(large.bars_opened(KEY, BY_VOLUME, 0).len(), bars.len(), "and when each opened");
         sink(&[Print::new((NOW + 20) * 1_000_000_000, 30_000, 300, Aggressor::Buy, false)]);
         settle_bars(&large);
         let bars = large.bars(KEY, BY_VOLUME).unwrap();
