@@ -39,7 +39,7 @@ Omarchy plugin's panel has keys of its own, in
 |---|---|---|
 | Type a letter | Opens the symbol search with that letter in it | [Symbols](/manual/symbols/) |
 | <kbd>Ctrl</kbd> + <kbd>K</kbd> / <kbd>/</kbd> | Opens the symbol search empty | [Symbols](/manual/symbols/) |
-| Type a number | Opens **Change resolution** with that digit in it. A bare number is minutes | [Charts](/manual/charts/#choosing-a-resolution) |
+| Type a number | Opens **Change resolution** with that digit in it. A number alone is minutes, `100v` is volume bars and `8r` range bars | [Resolutions](/manual/resolutions/#change-resolution) |
 | <kbd>Ctrl</kbd> + <kbd>I</kbd> | The focused chart's indicators | [Indicators](/manual/indicators/) |
 | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>I</kbd> | The list of indicators to add | [Indicators](/manual/indicators/) |
 | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd> | The focused chart's settings | [Chart settings](/manual/chart-settings/) |
@@ -99,7 +99,7 @@ From anywhere:
 
 | Key | Does | See |
 |---|---|---|
-| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd> | The previous or next resolution on the strip | [Charts](/manual/charts/) |
+| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd> | The previous or next resolution on the strip, of the kind the chart is at | [Resolutions](/manual/resolutions/#choosing-a-resolution) |
 | <kbd>←</kbd> <kbd>→</kbd> | Pans five bars. With a drawing selected, nudges it instead | [Charts](/manual/charts/) |
 | <kbd>+</kbd> <kbd>−</kbd> | Zooms in or out | [Charts](/manual/charts/) |
 | <kbd>End</kbd> | Jumps to the latest bar | [Charts](/manual/charts/) |
@@ -226,7 +226,7 @@ A click elsewhere keeps what was typed.
 | <kbd>Esc</kbd> | Closes the dialog. In Preferences, goes back a page first | [The window](/manual/window/) |
 | <kbd>Alt</kbd> + <kbd>←</kbd> <kbd>→</kbd> | Switches pages: **Chart** and **Indicators** in Chart settings, **General** and **Text** in a drawing's properties | [Chart settings](/manual/chart-settings/), [Drawings](/manual/drawings/) |
 | <kbd>Alt</kbd> + <kbd>1</kbd> … <kbd>9</kbd> | In a drawing's properties, applies configuration N | [Drawings](/manual/drawings/) |
-| <kbd>Enter</kbd> / <kbd>Esc</kbd> | In **Change resolution**, sets the resolution, or closes it | [Charts](/manual/charts/#choosing-a-resolution) |
+| <kbd>Enter</kbd> / <kbd>Esc</kbd> | In **Change resolution**, sets the resolution, or closes it | [Resolutions](/manual/resolutions/#change-resolution) |
 | <kbd>Enter</kbd> / <kbd>Esc</kbd> | In **Go to**, goes to what you typed, or closes it | [Charts](/manual/charts/#go-to) |
 | <kbd>Space</kbd> / <kbd>↓</kbd> | In **Go to**, drops the list under the box. <kbd>Space</kbd> only while the box is empty | [Charts](/manual/charts/#go-to) |
 | <kbd>Tab</kbd> | In **Go to**, moves to the resolution, then to **From** and **To** | [Charts](/manual/charts/#the-resolution-in-go-to) |
@@ -256,10 +256,10 @@ On a chart:
 | Right-click the plot | The chart menu | [Charts](/manual/charts/) |
 | Right-click the price axis | **Auto scale price**, **Logarithmic scale**, **Reset chart** | [Charts](/manual/charts/) |
 | Click the symbol in the header | The symbol search | [Symbols](/manual/symbols/) |
-| Click the resolution in the header | The list of resolutions | [Charts](/manual/charts/) |
+| Click the resolution in the header | The list of resolutions | [Resolutions](/manual/resolutions/#choosing-a-resolution) |
 | Click the chart title in the header | Edits the chart title in place | [Chart titles](/manual/charts/#chart-titles) |
 | Right-click the header | **Edit header…** | [Charts](/manual/charts/#the-header) |
-| Right-click the resolution strip | **Edit resolutions…**, **Edit header…** | [Charts](/manual/charts/) |
+| Right-click the resolution strip | **Edit resolutions…**, **Edit header…** | [Resolutions](/manual/resolutions/#the-preset-resolutions), [The header](/manual/charts/#the-header) |
 | Double-click an indicator's name in the legend | Its settings. The eye, gear and bin beside it hide it, open its settings, or remove it | [Indicators](/manual/indicators/) |
 | The gear, top-right | Chart settings | [Chart settings](/manual/chart-settings/) |
 | The corner arrows, top-right | Gives the chart the whole window, or puts it back | [Layouts](/manual/layouts/) |

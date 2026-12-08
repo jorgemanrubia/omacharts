@@ -60,6 +60,17 @@ pub fn choice(
     current: impl Fn() -> String + 'static,
     chosen: impl Fn(&str) + 'static,
 ) {
+    choice_in_sections(button, prefix, vec![choices], current, chosen);
+}
+
+/// [`choice`], its choices in runs with a rule between one and the next.
+pub fn choice_in_sections(
+    button: &gtk::MenuButton,
+    prefix: &str,
+    sections: Vec<Vec<(String, String)>>,
+    current: impl Fn() -> String + 'static,
+    chosen: impl Fn(&str) + 'static,
+) {
     let current: Rc<dyn Fn() -> String> = Rc::new(current);
     let group = gio::SimpleActionGroup::new();
     let action = gio::SimpleAction::new_stateful("pick", Some(glib::VariantTy::STRING), &current().to_variant());
@@ -70,10 +81,14 @@ pub fn choice(
     });
     group.add_action(&action);
     let menu = gio::Menu::new();
-    for (label, key) in choices {
-        let item = gio::MenuItem::new(Some(&label), None);
-        item.set_action_and_target_value(Some(&format!("{prefix}.pick")), Some(&key.to_variant()));
-        menu.append_item(&item);
+    for choices in sections.into_iter().filter(|choices| !choices.is_empty()) {
+        let section = gio::Menu::new();
+        for (label, key) in choices {
+            let item = gio::MenuItem::new(Some(&label), None);
+            item.set_action_and_target_value(Some(&format!("{prefix}.pick")), Some(&key.to_variant()));
+            section.append_item(&item);
+        }
+        menu.append_section(None, &section);
     }
     insert(button, prefix, &group);
     attach(button, &menu, Some(Rc::new(move || action.set_state(&current().to_variant()))));
@@ -178,21 +193,33 @@ fn open(button: &gtk::MenuButton) {
     opened.expect("a menu")();
 }
 
+/// Every row of a menu in the order shown, those inside its sections
+/// among them, each as the model holding it and its place there.
+#[cfg(any(test, feature = "testing"))]
+fn flat(model: &gio::MenuModel) -> Vec<(gio::MenuModel, i32)> {
+    (0..model.n_items())
+        .flat_map(|at| match model.item_link(at, gio::MENU_LINK_SECTION) {
+            Some(section) => flat(&section),
+            None => vec![(model.clone(), at)],
+        })
+        .collect()
+}
+
+#[cfg(any(test, feature = "testing"))]
+fn text(model: &gio::MenuModel, at: i32, attribute: &str) -> Option<String> {
+    model.item_attribute_value(at, attribute, Some(glib::VariantTy::STRING)).and_then(|value| value.get::<String>())
+}
+
 /// The labels a button's menu shows, in order, and whether each can be
 /// picked now: what a test asks of it.
 #[cfg(any(test, feature = "testing"))]
 pub fn rows(button: &gtk::MenuButton) -> Vec<(String, bool)> {
     let Some(model) = button.menu_model() else { return Vec::new() };
-    (0..model.n_items())
-        .map(|at| {
-            let label = model
-                .item_attribute_value(at, "label", Some(glib::VariantTy::STRING))
-                .and_then(|value| value.get::<String>())
-                .unwrap_or_default();
-            let action = model
-                .item_attribute_value(at, "action", Some(glib::VariantTy::STRING))
-                .and_then(|value| value.get::<String>())
-                .unwrap_or_default();
+    flat(&model)
+        .into_iter()
+        .map(|(model, at)| {
+            let label = text(&model, at, "label").unwrap_or_default();
+            let action = text(&model, at, "action").unwrap_or_default();
             let enabled = action
                 .split_once('.')
                 .and_then(|(_, name)| Some(group_of(button)?.is_action_enabled(name)))
@@ -206,16 +233,11 @@ pub fn rows(button: &gtk::MenuButton) -> Vec<(String, bool)> {
 #[cfg(any(test, feature = "testing"))]
 pub fn pick(button: &gtk::MenuButton, label: &str) {
     let model = button.menu_model().expect("a menu");
-    let at = (0..model.n_items())
-        .find(|at| {
-            model.item_attribute_value(*at, "label", Some(glib::VariantTy::STRING)).and_then(|value| value.get::<String>()).as_deref()
-                == Some(label)
-        })
+    let (model, at) = flat(&model)
+        .into_iter()
+        .find(|(model, at)| text(model, *at, "label").as_deref() == Some(label))
         .unwrap_or_else(|| panic!("no {label:?} in the menu"));
-    let action = model
-        .item_attribute_value(at, "action", Some(glib::VariantTy::STRING))
-        .and_then(|value| value.get::<String>())
-        .expect("an action");
+    let action = text(&model, at, "action").expect("an action");
     let target = model.item_attribute_value(at, "target", None);
     button.activate_action(&action, target.as_ref()).expect("the action");
 }

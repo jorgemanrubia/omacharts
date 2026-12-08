@@ -184,6 +184,22 @@ omacharts chart indicator add rsi --chart pos:2 --period 14
 omacharts chart indicator add rsi --chart pos:3 --period 14
 ```
 
+**Volume and range bars.** A resolution need not be time. `100v` is volume
+bars, each finished bar holding 100 of traded volume, and `8r` is range bars,
+none taller than 8 ticks; the reply names them `100V` and `8R`. They are built
+from single trades, so they need a feed that has them (Rithmic or Sierra
+Chart, futures); on any other the chart draws no bars and says so. A chart of
+them reaches back about a week, each trading day starts a new bar, and the
+footprint, large orders and a delta volume profile say `Needs a time
+resolution` there. `chart bars --json` and `chart values --json` read it like
+any chart. `chart range --resolution` refuses one, and `config set timeframes
+5m,1h,1D,100v,8r` puts them on the strip.
+
+```
+omacharts chart set --chart pos:0 --resolution 100v
+omacharts chart set --chart pos:0 --resolution 8r
+```
+
 **The same indicators on several charts, kept in step.** A chart template does
 it once: put the charts on it, and changing it later changes all of them.
 

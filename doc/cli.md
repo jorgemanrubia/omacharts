@@ -742,6 +742,18 @@ month: `1M` is a month and `1m` a minute, and `1mo` is a month in any case.
 Monthly and yearly bars are built from daily ones, on calendar months and
 years in UTC, so `3M` is the calendar quarters.
 
+Two kinds of resolution are not time. `100v` is volume bars, each finished
+bar holding 100 of traded volume, and `8r` is range bars, none taller than 8
+ticks. Case does not matter (`100V`, `8R`), `100vol`, `100 volume` and
+`8 range` work too, and the count is needed. The reply names them `100V` and
+`8R`. They are built from single trades, so they need a data feed that has
+every trade with its size, such as Rithmic or Sierra Chart, for futures; on
+any other feed or instrument the chart draws no bars and says why. Text that
+is no resolution is refused, exit 2: `"12x" is not a resolution; try 5m, 1h,
+1D, 1W, 100v or 8r`. `chart bars --json` and `chart values --json` read such
+a chart like any other, with `"resolution":"100V"`, and `omacharts config
+set timeframes 5m,1h,1D,100v,8r` puts them on the resolution strip.
+
 A `chart set` with one bad value changes nothing at all — everything is
 checked before anything is written, so you never get a half-applied chart.
 
@@ -1424,7 +1436,9 @@ bars, and within what the feed keeps at that resolution. Otherwise the chart
 moves to the resolution on the strip that fits best, or to a common one off
 the strip when none on it fits. A year of 5m bars is shown daily, and a month
 of daily bars hourly. `--resolution` names one instead, and the chart shows
-it at that resolution whether it fits or not. The reply ends with `now 1W`
+it at that resolution whether it fits or not. A volume or range resolution
+is refused, exit 2: `100V is a volume resolution; a range of days is shown at
+one of time, such as 5m, 1h or 1D`. The reply ends with `now 1W`
 when the resolution moved, by choice or by fit:
 
 ```

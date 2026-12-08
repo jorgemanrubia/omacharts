@@ -15,7 +15,7 @@ Start typing over a chart to find a symbol. Results show up as you type, and <kb
 | <kbd>Ctrl</kbd> + <kbd>K</kbd> or <kbd>/</kbd> | Empty |
 | Click the symbol in a chart's header | Empty, for that chart, which the click focuses first |
 
-A digit typed over the chart opens **Change resolution** instead ([Charts](/manual/charts/#choosing-a-resolution)). A letter typed while a drawing's text is being edited goes into the text.
+A digit typed over the chart opens **Change resolution** instead ([Resolutions](/manual/resolutions/#change-resolution)). A letter typed while a drawing's text is being edited goes into the text.
 
 ## The search
 

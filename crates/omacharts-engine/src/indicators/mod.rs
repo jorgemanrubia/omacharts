@@ -155,12 +155,17 @@ pub enum Needs {
 /// source has none.
 pub const NEEDS_VOLUME_AT_PRICE: &str = "Needs a data feed with volume at price";
 
+/// The line an indicator read from the ladders of bars of time shows on a
+/// chart of volume or range bars, which have none.
+pub const NEEDS_A_TIME_RESOLUTION: &str = "Needs a time resolution";
+
 /// What an indicator that needs `needs` shows instead of itself on a chart
 /// of `context`, if it cannot be computed there: one line, rather than an
 /// invented estimate. `None` when it can.
 pub fn unmet(needs: Needs, context: &Context) -> Option<Output> {
     match needs {
         Needs::Bars => None,
+        Needs::VolumeAtPrice if context.timeframe.is_built() => Some(Output::Unmet(NEEDS_A_TIME_RESOLUTION)),
         Needs::VolumeAtPrice => context.ladders.is_none().then_some(Output::Unmet(NEEDS_VOLUME_AT_PRICE)),
     }
 }
@@ -1935,7 +1940,8 @@ fn profile_withheld(method: profile::Method, context: &Context) -> Option<Withhe
     // Which side each trade took is in no bar: a delta is drawn from
     // volume at price or not at all.
     if method == profile::Method::Delta && context.ladders.is_none() {
-        return Some(Withheld::Unmet(NEEDS_VOLUME_AT_PRICE));
+        let why = if context.timeframe.is_built() { NEEDS_A_TIME_RESOLUTION } else { NEEDS_VOLUME_AT_PRICE };
+        return Some(Withheld::Unmet(why));
     }
     // Exact in a moment: nothing until then, never the estimate.
     (context.ladders.is_none() && context.awaiting_ladders).then_some(Withheld::Awaiting)
@@ -3684,6 +3690,15 @@ mod tests {
             assert_eq!(footprint, Needs::VolumeAtPrice);
             assert_eq!(unmet(footprint, &bare), Some(Output::Unmet("Needs a data feed with volume at price")));
             assert_eq!(unmet(footprint, &rich), None);
+
+            // Bars of volume or range have no ladders of their own: what
+            // reads them asks for bars of time, whatever the feed has.
+            for built in [Timeframe::volume(100), Timeframe::range(8)] {
+                let chart = Context::of(&instrument, built, chrono_tz::UTC);
+                assert_eq!(unmet(footprint, &chart), Some(Output::Unmet("Needs a time resolution")));
+                assert_eq!(unmet(footprint, &chart.with_ladders(Some(&held))), Some(Output::Unmet("Needs a time resolution")));
+                assert_eq!(unmet(Needs::Bars, &chart), None);
+            }
 
             // Only the two that read single trades or prices need them;
             // everything else, the deltas included, falls back to bars.

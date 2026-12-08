@@ -1,8 +1,11 @@
 ---
 title: "Charts"
-description: "Resolutions, sessions, bars, scales, moving around, Go to, the crosshair, the header and the chart menu."
+description: "Sessions, bars, scales, moving around, Go to, the crosshair, the header and the chart menu."
 section: charting
 nav_order: 14
+moved:
+  choosing-a-resolution: /manual/resolutions/#choosing-a-resolution
+  the-preset-resolutions: /manual/resolutions/#the-preset-resolutions
 ---
 
 A chart shows one symbol at one resolution. A chart's settings, and the defaults new charts open with, are in [Chart settings](/manual/chart-settings/).
@@ -23,76 +26,7 @@ crop: none (resized to 2000 wide)
 
 ## Resolutions
 
-A resolution is the length of one bar, typed as a number and a unit.
-
-| Typed | Means |
-|---|---|
-| `15`, `240` | A bare number is minutes. `240` is four hours |
-| `5m`, `90m` | Minutes |
-| `1h`, `4h` | Hours |
-| `1D`, `D` | Days. A unit alone means one of it |
-| `1W` | Weeks |
-| `1M`, `3M`, `1mo` | Months. `1M` is a month and `1m` a minute; `mo` is a month in either case |
-| `1Q`, `Q` | Quarters, the same as `3M` |
-| `1Y` | Years |
-
-Longer spellings (`min`, `hr`, `day`, `wk`, `month`, `quarter`, `year`) work too. A resolution is shown in its largest exact unit, so `60m` becomes `1h` and `7D` becomes `1W`. Monthly and yearly bars follow calendar months and years, so `3M` is calendar quarters.
-
-Intraday bars start with the trading day, in the exchange's own clock. On a chart of [regular hours](#sessions) they count from the open, so SPY's 4h bars start at 09:30 and 13:30 New York time, and the second one ends early at the 16:00 close. On extended hours they count from the start of the day's trading: 04:00, 08:00, 12:00 and 16:00 for SPY, and 17:00 Chicago time for ES. The times stay put when the clocks change for summer. FX and crypto count from midnight UTC.
-
-### Choosing a resolution
-
-The resolution strip is the row of resolution buttons across the top of the focused chart.
-
-| Key or gesture | Does |
-|---|---|
-| Type a digit over the chart | Opens **Change resolution** with that digit in it |
-| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd> | The previous or next resolution on the strip. Stops at either end. From a resolution not on the strip, starts at the nearest one that is |
-| A button on the resolution strip | That resolution, on that chart |
-| The resolution in the header | Opens the list of the strip's resolutions, for a chart too narrow to show the strip |
-
-<!-- regenerate:
-theme: tokyo-night
-window: 2560x1440 @2, bin/headless-window (HOME sandboxed, theme seeded)
-state:
-  omacharts chartbook create Manual --symbol NVDA --switch
-  omacharts chartbook delete "Chartbook 1"
-  omacharts chart set --resolution 1D
-  click 400 400
-  key ctrl+shift+b                # sidebar hidden
-  move 640 600
-  key 4
-  type h
-capture: bin/headless-window shot /tmp/resolution.png
-crop: 898,193,763,399   (the whole card, 24px layout margin)
--->
-{% include figure.html src="/assets/manual/charts/change-resolution.png" alt="The Change resolution card over an NVDA daily chart, with 4h typed and 4 hours under the box" caption="**Change resolution** with 4h typed." %}
-
-**Change resolution** opens over the focused chart. Under the box it says what you typed as a resolution (`240` shows **4 hours**), or **not a resolution** in red. With more than one chart in the window, every chart fades and the one it will change wears a wider focus ring. The ⓘ beside the title has examples.
-
-<kbd>Enter</kbd> sets the resolution; <kbd>Esc</kbd> or a click elsewhere closes it, changing nothing. A resolution not on the strip is added to it, in order of length.
-
-### The preset resolutions
-
-The resolution strip is the same for every chart. Out of the box it is `5m 15m 1h 4h 1D 1W`. To edit it, right-click the strip, where the [header](#the-header) shows it, and choose **Edit resolutions…**, or open Preferences › Charts › Other › **Preset resolutions** › **Edit…**.
-
-<!-- regenerate:
-theme: tokyo-night
-window: 2560x1440 @2, bin/headless-window (HOME sandboxed, theme seeded)
-state:
-  (one NVDA 1D chart, sidebar hidden)
-  omacharts config set chart_header_center stripe
-  run bin/virtual-pointer --extent 1280x720 --button right click 600 24
-  click 675 46            # Edit resolutions…
-capture: bin/headless-window shot /tmp/resdialog.png
-crop: 490,190,1580,1060
--->
-{% include figure.html src="/assets/manual/charts/resolutions-dialog.png" alt="The Resolutions dialog, with an Add row and the six preset resolutions, each with a bin" caption="The Resolutions dialog." %}
-
-| Row | Does |
-|---|---|
-| **Add** | Type a resolution and press <kbd>Enter</kbd>. It joins the list in order of length. Something that is not a resolution is ignored |
-| A resolution | Its bin removes it from the strip. All of them can be removed; a chart with no strip still takes a typed resolution |
+A chart's resolution is what makes one of its bars: a span of time such as `5m` or `1D`, an amount of volume such as `100V`, or a range of ticks such as `8R`. Type a digit over the chart to change it, or press <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd> to step along the resolution strip. See [Resolutions](/manual/resolutions/).
 
 ## Sessions
 
@@ -285,7 +219,7 @@ crop: 490,300,1180,536   (the menu with 20px layout margin right and below)
 
 The wheel zooms a step a notch. A trackpad's two-finger swipe up or down zooms by how far the fingers travel, so a slow swipe zooms a little. Preferences › Charts › Other › **Zoom sensitivity** makes both gentler or faster, for every chart at once, and also sets how far the wheel stretches the price axis.
 
-A chart can be panned a little past either end of its bars. One panned back into history stays there as new bars arrive. On a Rithmic chart, or a continuous futures chart stitched from monthly contracts, panning back to the first bar loads the stretch before it, at every resolution. The older bars are kept, so they are there the next time the chart opens. A feed that has nothing older loads nothing. <kbd>↑</kbd> <kbd>↓</kbd> over a chart move through the watchlist, not the chart ([Watchlists](/manual/watchlists/)).
+A chart can be panned a little past either end of its bars. One panned back into history stays there as new bars arrive. On a Rithmic chart, or a continuous futures chart stitched from monthly contracts, panning back to the first bar loads the stretch before it, at every time resolution. A chart of [volume or range bars](/manual/resolutions/#volume-and-range-bars-on-a-chart) loads nothing older. The older bars are kept, so they are there the next time the chart opens. A feed that has nothing older loads nothing. <kbd>↑</kbd> <kbd>↓</kbd> over a chart move through the watchlist, not the chart ([Watchlists](/manual/watchlists/)).
 
 ## Go to
 
@@ -375,7 +309,7 @@ Under the box, at its right, is the resolution the chart will show. **auto** bes
 
 The resolution stays the chart's own unless it cannot show the window: too few bars, too many, or further back than the feed keeps bars of that resolution. Then Omacharts takes the resolution on the strip that fits best, or one off the strip, such as `5m`, when none on it fits. A year of 5m bars is shown daily, and a month of daily bars hourly.
 
-To choose one yourself, <kbd>Tab</kbd> to it. Only a resolution that can show the window is offered. The arrows, the wheel and typing skip the rest, and a resolution you chose goes back to **auto** when the window changes to one it cannot show.
+To choose one yourself, <kbd>Tab</kbd> to it. Only a time resolution that can show the window is offered, never a [volume or range](/manual/resolutions/) one. The arrows, the wheel and typing skip the rest, and a resolution you chose goes back to **auto** when the window changes to one it cannot show.
 
 | Key or gesture | On the resolution |
 |---|---|
@@ -452,6 +386,7 @@ crop: 0,0,1998,880, resized to 1400 wide
 | *The data feed does not have this symbol.* | The feed has no such ticker. | Check the spelling and venue suffix ([Symbols](/manual/symbols/)). |
 | *No data feed in Preferences → Data charts this symbol.* | The feed cannot chart this kind of instrument. | Switch feed ([Market data feeds](/manual/market-data/)). |
 | *The data feed does not serve this resolution.* | The feed has no bars at this resolution. | Try another resolution. |
+| *Volume and range bars are built from single trades. This data feed has none for this symbol.* | The chart is at a volume or range resolution, on a feed or an instrument without single trades. | Choose a time resolution, or a feed that has them ([Resolutions](/manual/resolutions/#what-volume-and-range-bars-need)). |
 | *This data feed is not signed in. Open Preferences → Data.* | thinkorswim is chosen and is not signed in, or the sign-in has expired. | Preferences › Data › **Sign in…**. |
 | *Rate limited by the data feed. Prices fill in shortly.* | The feed has stopped sending prices for a while. | Wait. Prices fill in when it allows them again. |
 | *No network connection. Prices fill in when there is one.* | This machine is offline. | Nothing. It fills in when the connection is back. |
@@ -471,7 +406,7 @@ The header is the line at a chart's top-left and the row centred across its top.
 |---|---|
 | **Data feed** | A dot in the feed's state: orange while connecting, green once prices arrive, red when they cannot. Shown once a feed other than Yahoo Finance is set up. With more than one feed, click it for the list of every feed, in the order of Preferences › Data, to move this chart to another. A feed with nothing for the chart's symbol says *no data for* it, and choosing it leaves the chart empty with the reason, until another is chosen from the same list. The choice is the chart's own, and is kept |
 | **Symbol** | The symbol, with its venue. Click it to [find another](/manual/symbols/) |
-| **Resolution** | The resolution. Click it for the list of the strip's resolutions |
+| **Resolution** | The [resolution](/manual/resolutions/). Click it for the list of the strip's resolutions |
 | **Daily change** | The day's move as a percentage, green for a rise and red for a fall in the theme's own tones, swapped on a chart set to red up, and in the header's text when it has not moved. The same figure as the sidebar's |
 | **Chart template** | The name of the [chart template](/manual/chart-templates/) the chart is on, dimmed. Nothing on a chart that is on none |
 | **Chart title** | The chart's own title. Click it to [edit it](#chart-titles) |
@@ -563,4 +498,5 @@ crop: 560,262,640,986   (the whole menu, 20px layout margin)
 
 ## See also
 
+- [Resolutions](/manual/resolutions/)
 - [Changing charts from the CLI](/manual/cli/charts/)

@@ -1504,6 +1504,15 @@ fn chart_range(live: Option<&dyn Live>, m: &clap::ArgMatches) -> Result<String, 
                 .ok_or_else(|| Fault::usage(format!("{text} is not a resolution; try 5m, 1h, 1D or 1W")))?,
         ),
     };
+    // How many bars of volume or range a span of days makes nobody knows:
+    // a range is shown at a resolution of time.
+    if let Some(built) = resolution.filter(|resolution| resolution.is_built()) {
+        return Err(Fault::usage(format!(
+            "{} is a {} resolution; a range of days is shown at one of time, such as 5m, 1h or 1D",
+            built.key(),
+            built.kind().label().to_lowercase()
+        )));
+    }
     let live = live.ok_or_else(|| {
         Fault::new(
             crate::cli::EXIT_NO_WINDOW,
@@ -2315,7 +2324,7 @@ fn chart_set(
     let timeframe = match arg(m, "resolution") {
         None => None,
         Some(text) => Some(Timeframe::parse(text).ok_or_else(|| {
-            Fault::usage(format!("{text:?} is not a resolution; try 5m, 1h, 1D, 1W, 1M or 1Y"))
+            Fault::usage(format!("{text:?} is not a resolution; try 5m, 1h, 1D, 1W, 100v or 8r"))
         })?),
     };
     // None is not a style but the bars hidden, which keeps the style they

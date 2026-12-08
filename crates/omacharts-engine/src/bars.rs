@@ -1043,7 +1043,7 @@ mod tests {
     /// smallest first.
     #[test]
     fn resolutions_are_listed_time_first_then_volume_then_range() {
-        let mut listed = vec![
+        let mut listed = [
             Timeframe::range(8),
             Timeframe::days(1),
             Timeframe::volume(1_000),

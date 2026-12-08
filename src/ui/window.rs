@@ -408,6 +408,41 @@ thread_local! {
 mod tests {
     use super::*;
 
+    /// The stepping keys walk the strip within the kind the chart is at.
+    #[test]
+    fn a_step_along_the_strip_stays_among_resolutions_of_its_kind() {
+        let strip: Vec<Timeframe> =
+            ["5m", "1h", "1W", "100V", "500V", "8R"].iter().filter_map(|key| Timeframe::parse(key)).collect();
+        let at = |key: &str| Timeframe::parse(key).unwrap();
+        assert_eq!(stepped(&strip, at("1h"), 1), Some(at("1W")));
+        assert_eq!(stepped(&strip, at("1W"), 1), Some(at("1W")), "not on into bars of volume");
+        assert_eq!(stepped(&strip, at("100V"), -1), Some(at("100V")), "nor back into time");
+        assert_eq!(stepped(&strip, at("100V"), 1), Some(at("500V")));
+        assert_eq!(stepped(&strip, at("500V"), 1), Some(at("500V")));
+        assert_eq!(stepped(&strip, at("8R"), 1), Some(at("8R")));
+        // Not on the strip: from the nearest of its kind that is.
+        assert_eq!(stepped(&strip, at("200V"), 0), Some(at("500V")));
+        assert_eq!(stepped(&strip, at("15m"), -1), Some(at("5m")));
+        assert_eq!(stepped(&strip[..3], at("100V"), 1), None, "none of its kind listed");
+        assert_eq!(stepped(&[], at("5m"), 1), None);
+    }
+
+    /// The Resolutions dialog's box: several at once, all or none, and
+    /// what is wrong said in the words the row shows.
+    #[test]
+    fn resolutions_typed_to_add_are_all_added_or_none_with_the_reason() {
+        let listed = [Timeframe::minutes(5), Timeframe::days(1)];
+        assert_eq!(
+            adding("45m, 100v ,8R", &listed),
+            Ok(vec![Timeframe::minutes(45), Timeframe::volume(100), Timeframe::range(8)])
+        );
+        assert_eq!(adding("5m, 2h, 2H", &listed), Ok(vec![Timeframe::hours(2)]), "what is new, once");
+        assert_eq!(adding("2h, 12x", &listed), Err("not a resolution"), "none of them, with one wrong");
+        assert_eq!(adding("1D", &listed), Err("already on the strip"));
+        assert_eq!(adding(" , ", &listed), Err("not a resolution"));
+        assert_eq!(adding("v", &listed), Err("not a resolution"));
+    }
+
     /// A chart of the regular session out of hours: the newest trade is one
     /// it does not draw, and the last price follows it all the same; in
     /// hours, on extended hours or on a daily chart, the last bar has it.
@@ -5473,6 +5508,41 @@ fn tools_toggle_width(toggle: &gtk::ToggleButton) -> i32 {
     }
 }
 
+/// The resolution `delta` steps along `listed`, the strip, from `current`,
+/// stopping at either end. Among those of the kind the chart is at: a step
+/// past the longest of time is not a step into bars of volume, another
+/// chart altogether. One typed but not on the strip has no neighbours, and
+/// starts from the nearest that is.
+fn stepped(listed: &[Timeframe], current: Timeframe, delta: i32) -> Option<Timeframe> {
+    let listed: Vec<Timeframe> = listed.iter().copied().filter(|listed| listed.kind() == current.kind()).collect();
+    let last = listed.len().checked_sub(1)?;
+    let at = listed
+        .iter()
+        .position(|t| *t == current)
+        .unwrap_or_else(|| listed.iter().position(|t| t.order() >= current.order()).unwrap_or(last)) as i32;
+    Some(listed[(at + delta).clamp(0, last as i32) as usize])
+}
+
+/// The resolutions typed into the Resolutions dialog's box to add to
+/// `listed`, several at once with commas between them, or what is wrong
+/// with what was typed. All or none: one that is no resolution adds
+/// nothing, so the text left in the box is what is still to add.
+fn adding(text: &str, listed: &[Timeframe]) -> Result<Vec<Timeframe>, &'static str> {
+    let typed: Vec<&str> = text.split(',').map(str::trim).filter(|part| !part.is_empty()).collect();
+    let mut added: Vec<Timeframe> = Vec::new();
+    for part in &typed {
+        let timeframe = Timeframe::parse(part).ok_or("not a resolution")?;
+        if !listed.contains(&timeframe) && !added.contains(&timeframe) {
+            added.push(timeframe);
+        }
+    }
+    match (typed.is_empty(), added.is_empty()) {
+        (true, _) => Err("not a resolution"),
+        (false, true) => Err("already on the strip"),
+        _ => Ok(added),
+    }
+}
+
 /// What a chart at a volume or a range resolution says on a feed with no
 /// single trades of its instrument.
 const NEEDS_TRADES: &str = "Volume and range bars are built from single trades. This data feed has none for this symbol.";
@@ -9146,7 +9216,7 @@ impl Window {
         // keyboard pointing somewhere else.
         let this = self.clone();
         let owner = pane.id;
-        let ladder = self.timeframes.borrow().clone();
+        let ladder = self.timeframes_of(pane);
         let buttons = crate::ui::strip::fill(&pane.strip, &ladder, pane.timeframe.get(), move |timeframe| {
             this.focus(owner);
             this.set_timeframe(timeframe);
@@ -9156,14 +9226,22 @@ impl Window {
         // The same list behind the resolution beside the symbol, which stays
         // when the strip has no room — the way a narrow TradingView chart
         // folds its intervals into one dropdown.
-        let timeframes: Vec<Timeframe> = self.timeframes.borrow().clone();
+        let timeframes: Vec<Timeframe> = ladder;
         let owner = pane.id;
         let marked = Rc::downgrade(self);
         let choosing = Rc::downgrade(self);
-        crate::ui::menus::choice(
+        // Those of time, a rule, and those built from trades.
+        let run = |built: bool| -> Vec<(String, String)> {
+            timeframes
+                .iter()
+                .filter(|timeframe| timeframe.is_built() == built)
+                .map(|timeframe| (timeframe.description(), timeframe.key()))
+                .collect()
+        };
+        crate::ui::menus::choice_in_sections(
             &pane.timeframe_menu,
             "resolution",
-            timeframes.iter().map(|timeframe| (timeframe.description(), timeframe.key())).collect(),
+            vec![run(false), run(true)],
             move || {
                 marked
                     .upgrade()
@@ -9178,6 +9256,15 @@ impl Window {
                 window.set_timeframe(timeframe);
             },
         );
+    }
+
+    /// The preset resolutions chart `pane` can draw, in the strip's order:
+    /// all of them on a feed with single trades, and those of time on any
+    /// other, where a volume or a range one would be a button to a chart
+    /// with no bars.
+    fn timeframes_of(&self, pane: &ChartPane) -> Vec<Timeframe> {
+        let trades = self.has_trades(pane);
+        self.timeframes.borrow().iter().copied().filter(|timeframe| trades || !timeframe.is_built()).collect()
     }
 
     /// Put a resolution on the strip, in the place its length earns it.
@@ -9203,12 +9290,23 @@ impl Window {
         let rebuild: Rebuild = Rc::new(RefCell::new(None));
 
         let entry = gtk::Entry::new();
-        entry.set_placeholder_text(Some("3m, 45m, 2h, 1D"));
+        entry.set_placeholder_text(Some("45m, 2h, 100v, 8r"));
         entry.set_valign(gtk::Align::Center);
         let add_row = adw::ActionRow::new();
         add_row.set_title("Add");
+        // The three kinds beside the box, as under the one a chart's
+        // resolution is typed in: the one being typed pressed, and a click
+        // typing the number again as its kind.
+        let kinds = crate::ui::resolution_kinds::Kinds::new(&entry);
+        add_row.add_suffix(&kinds.row);
         add_row.add_suffix(&entry);
         group.add(&add_row);
+        // What was wrong with what was typed goes when it is typed over.
+        let row = add_row.clone();
+        entry.connect_changed(move |entry| {
+            entry.remove_css_class("error");
+            row.set_subtitle("");
+        });
 
         let rows: Rc<RefCell<Vec<adw::ActionRow>>> = Rc::new(RefCell::new(Vec::new()));
         let fill = {
@@ -9261,12 +9359,24 @@ impl Window {
         let this = self.clone();
         let rebuild_on_add = rebuild.clone();
         entry.connect_activate(move |entry| {
-            let Some(timeframe) = Timeframe::parse(&entry.text()) else { return };
-            this.remember_timeframe(timeframe);
-            entry.set_text("");
-            if let Some(rebuild) = rebuild_on_add.borrow().as_ref() {
-                rebuild();
-            }
+            let _held = &kinds;
+            let text = entry.text().to_string();
+            let wrong = match adding(&text, &this.timeframes.borrow()) {
+                Ok(added) => {
+                    for timeframe in added {
+                        this.remember_timeframe(timeframe);
+                    }
+                    entry.set_text("");
+                    if let Some(rebuild) = rebuild_on_add.borrow().as_ref() {
+                        rebuild();
+                    }
+                    return;
+                }
+                Err(wrong) => wrong,
+            };
+            // Said, and the text left to be put right.
+            entry.add_css_class("error");
+            add_row.set_subtitle(wrong);
         });
 
         page.add(&group);
@@ -10173,24 +10283,10 @@ impl Window {
 
     /// Move along the resolution strip.
     fn step_timeframe(self: &Rc<Self>, delta: i32) {
-        let listed = self.timeframes.borrow().clone();
-        if listed.is_empty() {
-            return;
+        let pane = self.focused_pane();
+        if let Some(next) = stepped(&self.timeframes_of(&pane), pane.timeframe.get(), delta) {
+            self.apply_timeframe(next);
         }
-        let current = self.focused_pane().timeframe.get();
-        // A resolution typed but not on the strip has no neighbours; start
-        // from the nearest thing that is.
-        let at = listed
-            .iter()
-            .position(|t| *t == current)
-            .unwrap_or_else(|| {
-                listed
-                    .iter()
-                    .position(|t| t.order() >= current.order())
-                    .unwrap_or(listed.len() - 1)
-            }) as i32;
-        let next = (at + delta).clamp(0, listed.len() as i32 - 1) as usize;
-        self.apply_timeframe(listed[next]);
     }
 
     /// Move through the watchlist without going to it.
@@ -10407,6 +10503,12 @@ impl Window {
                 symbol: symbol.clone(),
             });
         let was = pane.ladders.replace(source);
+        // What the feed has of this symbol says which presets the chart
+        // can draw.
+        let offered = self.timeframes_of(pane);
+        if pane.buttons.borrow().iter().map(|(timeframe, _)| *timeframe).ne(offered) {
+            self.rebuild_strip_of(pane);
+        }
         if let Some(was) = was
             && pane.ladders.borrow().as_ref().is_none_or(|now| now.key != was.key)
         {
@@ -10603,14 +10705,7 @@ impl Window {
     /// Does chart `pane`'s feed have the single trades of what it shows,
     /// which a volume or a range resolution's bars are built from?
     fn has_trades(&self, pane: &ChartPane) -> bool {
-        let source = pane.ladders.borrow();
-        let instrument = pane.instrument.borrow();
-        match (source.as_ref(), instrument.as_ref()) {
-            (Some(source), Some(instrument)) => {
-                source.large_orders.as_ref().is_some_and(|large| large.serves(&source.symbol, instrument))
-            }
-            _ => false,
-        }
+        pane.ladders.borrow().as_ref().is_some_and(|source| source.large_orders.is_some())
     }
 
     /// What chart `pane`'s bars are built by, at a volume or a range
@@ -14388,8 +14483,12 @@ impl Window {
             let native = tf.native();
             provider.capabilities().iter().find(|c| c.timeframe == native).and_then(|c| c.history_days)
         };
-        let ladder = self.timeframes.borrow().clone();
-        crate::ui::range_card::plan(&pane.view, instrument.as_ref(), pane.timeframe.get(), &ladder, &reach, range, forced)
+        // Among the resolutions of time, and from one: how many bars of
+        // volume or range a span of days makes nobody knows, so a chart of
+        // them goes to its days at the finest of time that shows them.
+        let ladder: Vec<Timeframe> = self.timeframes.borrow().iter().copied().filter(|tf| !tf.is_built()).collect();
+        let current = Some(pane.timeframe.get()).filter(|tf| !tf.is_built()).unwrap_or(Timeframe::minutes(1));
+        crate::ui::range_card::plan(&pane.view, instrument.as_ref(), current, &ladder, &reach, range, forced)
     }
 
     /// A chart named the way a command's answer names it:

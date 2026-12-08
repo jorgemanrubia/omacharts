@@ -45,7 +45,7 @@ A bar that added to the total is drawn in the up colour of its **Colouring**, on
 
 ## Estimated delta
 
-On a data feed with volume at price the total is measured from each trade's side. On any other feed, Yahoo for one, and for bars from before the feed's history begins, it is estimated from the bars instead:
+On a data feed with volume at price the total is measured from each trade's side. On any other feed, Yahoo for one, and for bars from before the feed's history begins, it is estimated from the bars instead, as it is on a chart of [volume or range bars](/manual/resolutions/#volume-and-range-bars-on-a-chart):
 
 | A bar that closed | Counts |
 |---|---|
