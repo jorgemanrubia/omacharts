@@ -26,12 +26,43 @@
 //! ends the forming bar where a session does, so each trading day's bars
 //! are that day's trades alone and the first bar of a session opens with it.
 //!
+//! **At each price.** Beside each bar is its ladder, what traded at each of
+//! its prices and on which side, split as the bar's volume is: what a
+//! footprint, a volume profile and a delta are read from on such a chart,
+//! exactly, as a time bar's are read from its minutes'.
+//!
 //! Built a trade at a time and nothing is looked at twice, so a day of a
 //! busy contract is a few milliseconds, and a live trade is the forming bar
 //! moved or a new one opened.
 
+//!
+//! ```
+//! use omacharts_engine::ladders::Days;
+//! use omacharts_engine::studies::orders::{Aggressor, Print};
+//! use omacharts_engine::trade_bars::{self, Builder, Rule};
+//! use omacharts_engine::Timeframe;
+//!
+//! // `100v` and `8r` are resolutions like any other, each with its rule.
+//! let rule = Rule::of(Timeframe::parse("100v").unwrap()).unwrap();
+//! assert_eq!(rule, Rule::Volume(100));
+//!
+//! // Trades in, a tick being a quarter point: 250 lots make two bars of a
+//! // hundred and one forming.
+//! let mut builder = Builder::new(rule, 0.25);
+//! let second = 1_000_000_000;
+//! builder.push(&Print::new(10 * second, 30_000, 250, Aggressor::Buy, false));
+//! assert_eq!(builder.bars().iter().map(|bar| bar.volume).collect::<Vec<_>>(), [100.0, 100.0, 50.0]);
+//! assert_eq!(builder.ladders()[0].at(30_000).at_ask, 100);
+//!
+//! // What a chart of them reads its footprint and profiles from.
+//! let held = trade_bars::held(0.25, &Days::fixed(0), builder.bars(), builder.ladders());
+//! let first = builder.bars()[0].ts;
+//! assert_eq!(held.between(first, first + Timeframe::volume(100).ladder_span()).unwrap().total(), 100);
+//! ```
+
 use crate::bars::{Bar, Timeframe, Unit};
-use crate::studies::orders::Print;
+use crate::ladders::{Days, Held, Ladder, Minute, Series, Side};
+use crate::studies::orders::{Aggressor, Print};
 
 /// What closes a bar.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -61,6 +92,8 @@ pub struct Builder {
     rule: Rule,
     tick_size: f64,
     bars: Vec<Bar>,
+    /// What traded at each price in each bar, one for one with `bars`.
+    ladders: Vec<Ladder>,
     /// The forming bar's high and low in whole ticks, as trades are priced:
     /// what a range is measured in, exactly.
     extent: (i32, i32),
@@ -76,6 +109,7 @@ impl Builder {
             rule,
             tick_size,
             bars: Vec::new(),
+            ladders: Vec::new(),
             extent: (0, 0),
             cut: true,
         }
@@ -86,9 +120,19 @@ impl Builder {
         &self.bars
     }
 
+    /// What traded at each price in each of [`Self::bars`], one for one.
+    pub fn ladders(&self) -> &[Ladder] {
+        &self.ladders
+    }
+
     /// The bars so far, handed over.
     pub fn into_bars(self) -> Vec<Bar> {
         self.bars
+    }
+
+    /// The bars so far and the ladder of each, handed over.
+    pub fn into_parts(self) -> (Vec<Bar>, Vec<Ladder>) {
+        (self.bars, self.ladders)
     }
 
     /// Let go of the oldest `count` bars: a chart keeps so many and no
@@ -96,6 +140,7 @@ impl Builder {
     pub fn drop_first(&mut self, count: usize) {
         let count = count.min(self.bars.len().saturating_sub(1));
         self.bars.drain(..count);
+        self.ladders.drain(..count);
     }
 
     /// End the forming bar here: a session's end, or a stretch the trades
@@ -111,6 +156,11 @@ impl Builder {
             return;
         }
         let at = print.ts_nanos.div_euclid(1_000_000_000);
+        let side = match print.side() {
+            Aggressor::Buy => Side::Buy,
+            Aggressor::Sell => Side::Sell,
+            Aggressor::Unknown => Side::Unknown,
+        };
         match self.rule {
             Rule::Volume(per_bar) => {
                 let per_bar = per_bar.max(1) as f64;
@@ -125,7 +175,9 @@ impl Builder {
                         continue;
                     }
                     let taken = left.min(room);
-                    self.extend(print.tick, taken);
+                    // One trade, counted once: in the bar its first lot
+                    // went into.
+                    self.extend(print.tick, taken, side, u32::from(left == size as f64));
                     left -= taken;
                 }
             }
@@ -138,7 +190,7 @@ impl Builder {
                 if !fits {
                     self.open(at, print.tick);
                 }
-                self.extend(print.tick, size as f64);
+                self.extend(print.tick, size as f64, side, 1);
             }
         }
     }
@@ -159,13 +211,18 @@ impl Builder {
             close: price,
             volume: 0.0,
         });
+        self.ladders.push(Ladder::new());
         self.extent = (tick, tick);
         self.cut = false;
     }
 
-    /// Put `volume` traded at `tick` into the forming bar.
-    fn extend(&mut self, tick: i32, volume: f64) {
+    /// Put `volume` traded at `tick` on `side` into the forming bar, as
+    /// `trades` trades.
+    fn extend(&mut self, tick: i32, volume: f64, side: Side, trades: u32) {
         let price = self.price(tick);
+        if let Some(ladder) = self.ladders.last_mut() {
+            ladder.add_trade(tick, volume as u64, side, trades);
+        }
         self.extent = (self.extent.0.min(tick), self.extent.1.max(tick));
         if let Some(bar) = self.bars.last_mut() {
             bar.high = bar.high.max(price);
@@ -178,6 +235,32 @@ impl Builder {
     fn price(&self, tick: i32) -> f64 {
         f64::from(tick) * self.tick_size
     }
+}
+
+/// A bar and its ladder as the ladders hold one: the ladder at the bar's
+/// stamp.
+pub fn ladder_bar(bar: &Bar, ladder: Ladder) -> Minute {
+    Minute { ts: bar.ts, open: bar.open, high: bar.high, low: bar.low, close: bar.close, volume: bar.volume as u64, ladder }
+}
+
+/// The ladders of `bars`, one for one, held the way a chart's volume at
+/// price is: what its indicators and its footprint read a bar or a run of
+/// bars from, over [`Timeframe::ladder_span`]. Each bar goes into the
+/// trading day `days` says its stamp is in.
+pub fn held(tick_size: f64, days: &Days, bars: &[Bar], ladders: &[Ladder]) -> Held {
+    held_of(tick_size, bars.iter().zip(ladders).map(|(bar, ladder)| (days.of(bar.ts), ladder_bar(bar, ladder.clone()))))
+}
+
+/// [`held`], from each bar's trading day and ladder already paired.
+pub fn held_of(tick_size: f64, bars: impl IntoIterator<Item = (i64, Minute)>) -> Held {
+    let mut series = Series::new(tick_size);
+    bars.into_iter().for_each(|(day, bar)| series.insert_minute(day, bar));
+    let mut held = Held::of(&series);
+    // Built from the first trade on: nothing is unknown before the first
+    // bar, as it is before the first minute a feed's history has.
+    held.floor = i64::MIN;
+    held.floor_day = series.days.first().map_or(i64::MAX, |day| day.day);
+    held
 }
 
 /// The bars `prints` make by `rule`, oldest first: one run of trades, as a
@@ -313,6 +396,43 @@ mod tests {
             assert_eq!(builder.bars(), &whole[..]);
             assert!(whole.windows(2).all(|pair| pair[0].ts < pair[1].ts), "stamps strictly rising");
         }
+    }
+
+    /// Each bar's ladder is what the bar traded: its volume, at its prices
+    /// and on the side each trade took, a trade split across bars split in
+    /// the ladders as it is in the bars and counted as one trade.
+    #[test]
+    fn each_bars_ladder_is_what_it_traded_at_each_price() {
+        let side = |second, tick, size, side| Print::new(second * SECOND, tick, size, side, false);
+        let prints = [
+            side(1, 100, 30, Aggressor::Buy),
+            side(2, 101, 50, Aggressor::Sell),
+            side(3, 102, 250, Aggressor::Buy),
+            side(9, 99, 15, Aggressor::Unknown),
+        ];
+        for rule in [Rule::Volume(100), Rule::Range(2)] {
+            let mut builder = Builder::new(rule, 0.25);
+            prints.iter().for_each(|print| builder.push(print));
+            assert_eq!(builder.ladders().len(), builder.bars().len());
+            for (bar, ladder) in builder.bars().iter().zip(builder.ladders()) {
+                assert_eq!(ladder.total() as f64, bar.volume, "{rule:?}");
+                assert_eq!(f64::from(ladder.low_tick) * 0.25, bar.low);
+                assert_eq!(f64::from(ladder.high_tick().unwrap()) * 0.25, bar.high);
+            }
+            let (bought, sold, trades) = builder.ladders().iter().fold((0, 0, 0), |(b, s, t), ladder| {
+                (b + ladder.sides.at_ask, s + ladder.sides.at_bid, t + ladder.sides.ask_trades + ladder.sides.bid_trades + ladder.sides.unknown_trades)
+            });
+            assert_eq!((bought, sold, trades), (280, 50, 4), "{rule:?}");
+            builder.drop_first(1);
+            assert_eq!(builder.ladders().len(), builder.bars().len());
+        }
+        // The first volume bar: thirty bought at 100, fifty sold at 101,
+        // and the first twenty of the big buy at 102.
+        let mut builder = Builder::new(Rule::Volume(100), 0.25);
+        prints.iter().for_each(|print| builder.push(print));
+        let first = &builder.ladders()[0];
+        assert_eq!((first.at(100).at_ask, first.at(101).at_bid, first.at(102).at_ask), (30, 50, 20));
+        assert_eq!(builder.ladders()[1].at(102).at_ask, 100);
     }
 
     #[test]

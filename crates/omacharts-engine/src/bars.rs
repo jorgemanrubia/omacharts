@@ -222,6 +222,14 @@ impl Timeframe {
         Timeframe { count, unit: Unit::Range }
     }
 
+    /// How long after its stamp a bar's own ladder runs, in seconds: the
+    /// span its volume at price is read over. A bar of time holds the
+    /// minutes of its length. A bar built from trades holds one ladder, at
+    /// its stamp, and the next bar's may be a second on.
+    pub fn ladder_span(self) -> i64 {
+        if self.is_built() { 1 } else { self.seconds() }
+    }
+
     /// What its bars are made of.
     pub const fn kind(self) -> BarKind {
         match self.unit {

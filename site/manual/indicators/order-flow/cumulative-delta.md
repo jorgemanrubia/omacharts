@@ -45,15 +45,7 @@ A bar that added to the total is drawn in the up colour of its **Colouring**, on
 
 ## Estimated delta
 
-On a data feed with volume at price the total is measured from each trade's side. On any other feed, Yahoo for one, and for bars from before the feed's history begins, it is estimated from the bars instead, as it is on a chart of [volume or range bars](/manual/resolutions/#volume-and-range-bars-on-a-chart):
-
-| A bar that closed | Counts |
-|---|---|
-| Above its open | All its volume as bought |
-| Below its open | All its volume as sold |
-| Where it opened | By its close against the previous bar's close, or as nought if that is unchanged too |
-
-The estimate uses the chart's own bars, so it is coarser on a coarser chart. While any of the bars on the chart is estimated, the legend reads **CVD ≈** and the settings say so in one line.
+On a data feed with volume at price the total is measured from each trade's side. On any other feed, Yahoo for one, and for bars from before the feed's history begins, it is estimated from the bars instead. While any of the bars on the chart is estimated, the legend reads **CVD ≈** and the settings say so in one line.
 
 ## See also
 

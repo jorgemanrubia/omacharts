@@ -13,7 +13,8 @@ is in [Charts](/manual/charts/).
 
 `chart bars [--last N]` reads a chart's last bars back as the window holds
 them, oldest first: time, open, high, low, close and volume. They are the
-real bars whatever the chart's style, Heikin Ashi included. `chart values`
+real bars whatever the chart's style, Heikin Ashi included; `--heikin-ashi`
+reads them as Heikin Ashi candles instead, whatever the chart's style. `chart values`
 reads its indicators back as drawn, the latest or bar by bar, and `chart
 stream` keeps reading them as the market moves, as described below. All
 three read the chart on screen, so they need a window open; `--json` for a

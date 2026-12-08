@@ -75,13 +75,29 @@ A bar's time is the second its first trade printed. Bars that open within the sa
 
 The chart reaches back about a week of trades and holds at most forty thousand bars, the newest whole trading days that fit. Panning back to the first bar loads nothing older. The first time a contract is charted this way its trades are fetched, newest days first, which can take a while when they come from the feed's history. They are kept, so the next time is immediate. Live trades move the forming bar and open the next one as they print.
 
-| On volume or range bars | Does |
+Every indicator works on these bars as on bars of time. The ones that read volume at price read each bar's own trades:
+
+| On volume or range bars | Reads |
 |---|---|
-| Moving averages, VWAP, Bollinger Bands, RSI, MACD, ATR, Volume, Market Profile, Session Times, drawings and trading | Work as on bars of time |
-| Volume Profile, Cumulative Delta, Volume Delta | Are worked out from the bars rather than from volume at price. A legend that marks an estimate with ≈ does so here |
-| [Footprint](/manual/indicators/order-flow/footprint/), [Large Orders](/manual/indicators/order-flow/large-orders/), and a Volume Profile set to **Ask volume - bid volume** | Draw only the line **Needs a time resolution** |
-| [Comparing markets](/manual/comparing/) | Each other market is read from its one-minute closes |
-| [Go to](#the-resolution-in-go-to) | Picks among time resolutions only |
+| [Footprint](/manual/indicators/order-flow/footprint/) | Each bar's rows are what that bar traded at each price, and on which side. A trade split across volume bars is split in their rows too |
+| Volume Profile, Cumulative Delta, Volume Delta | The bars' own trades, exactly, **Ask volume - bid volume** included |
+| [Large Orders](/manual/indicators/order-flow/large-orders/) | The same orders as on bars of time, each on the bar it printed in |
+| [Comparing markets](/manual/comparing/) | Each other market's one-minute closes |
+| [Go to](#the-resolution-in-go-to) | Picks among time resolutions only, and moves the chart to one |
+
+<!-- regenerate:
+theme: midnight, the fallback when the sandboxed HOME has no Omarchy theme
+window: 2560x1440 @2, bin/headless-window; built with --features fakes, a sandboxed HOME and XDG_*
+state:
+  (the volume bars state above)
+  omacharts chart set --resolution 8r --feed fake --auto-scale on
+  omacharts chart indicator add footprint
+  omacharts chart indicator add large_orders
+  scroll 640 400 -2, nine times, to zoom in until the footprint shows
+capture: bin/headless-window cli chart screenshot --output /tmp/range-footprint.png; magick /tmp/range-footprint.png -quality 88 site/assets/manual/resolutions/range-footprint.jpg
+crop: none
+-->
+{% include figure.html src="/assets/manual/resolutions/range-footprint.jpg" alt="ES range bars zoomed in, each bar no taller than eight ticks with a footprint row at every price it traded, and two large orders as bubbles" caption="A footprint and large orders on ES `8R`, on the synthetic feed." %}
 
 ## Choosing a resolution
 

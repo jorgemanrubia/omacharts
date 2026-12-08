@@ -372,7 +372,7 @@ fn bar_days(state: &State) -> Option<omacharts_engine::ladders::Days> {
 fn bar_ladder(held: &Held, ts: i64, tf: omacharts_engine::Timeframe, days: Option<&omacharts_engine::ladders::Days>, into: &mut Ladder) -> bool {
     into.clear();
     match days {
-        None => held.visit_between(ts, ts + tf.seconds(), |part| into.add_ladder(part)),
+        None => held.visit_between(ts, ts + tf.ladder_span(), |part| into.add_ladder(part)),
         Some(days) => {
             let end = tf.shift(ts, 1);
             match held.days_between(ts.div_euclid(86_400), end.div_euclid(86_400), days) {

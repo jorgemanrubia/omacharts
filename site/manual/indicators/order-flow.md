@@ -19,7 +19,7 @@ What was bought and what was sold is known only on a feed with volume at price, 
 | Cumulative Delta, Volume Delta | Estimated from each bar's direction. The legend reads **CVD ≈** or **VD ≈** |
 | Footprint, Large Orders | Draw nothing but the line **Needs a data feed with volume at price** |
 
-On a chart of [volume or range bars](/manual/resolutions/#volume-and-range-bars-on-a-chart), on any feed, the two deltas are worked out from the bars rather than from volume at price, and the Footprint and Large Orders draw nothing but the line **Needs a time resolution**.
+On a chart of [volume or range bars](/manual/resolutions/#volume-and-range-bars-on-a-chart) all four read each bar's own trades: a Footprint's rows are what its bar traded at each price, and Large Orders are the same orders, placed on the bars they printed in.
 
 ## Colours
 

@@ -69,7 +69,9 @@ impl LadderSource {
             large.unwatch_orders(pane);
             return;
         };
-        let waiting = self.at_price.loading(&self.key) || !self.at_price.watches(pane);
+        // A chart of bars built from trades waits for no ladders: its own
+        // come with its bars.
+        let waiting = !large.builds_for(pane) && (self.at_price.loading(&self.key) || !self.at_price.watches(pane));
         let stored = self.at_price.stored_for(&self.key, &self.symbol);
         large.want(pane, &self.key, &stored, &self.symbol, instrument, first.ts, *settings, waiting);
     }

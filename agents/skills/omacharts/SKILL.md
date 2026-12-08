@@ -93,7 +93,8 @@ values --json`, `symbol quote SYMBOL --json` and `trading snapshot --json`
 read what a chart on screen holds; `trading wait --cross PRICE` or
 `--bar-close` waits on the price. The numbers are real prices whatever the
 chart's bar style: `chart set --style heikin-ashi` only changes how the
-bars are drawn. Only trading is behind the experimental
+bars are drawn, and `chart bars --heikin-ashi` reads any chart's bars as
+those candles. Only trading is behind the experimental
 `agent-trading` flag: the account, position and orders in a snapshot,
 `trading watch` and `trading alert`.
 
@@ -191,9 +192,9 @@ bars, each finished bar holding 100 of traded volume, and `8r` is range bars,
 none taller than 8 ticks; the reply names them `100V` and `8R`. They are built
 from single trades, so they need a feed that has them (Rithmic or Sierra
 Chart, futures); on any other the chart draws no bars and says so. A chart of
-them reaches back about a week, each trading day starts a new bar, and the
-footprint, large orders and a delta volume profile say `Needs a time
-resolution` there. `chart bars --json` and `chart values --json` read it like
+them reaches back about a week, and each trading day starts a new bar. Every
+indicator works on them: the footprint, the profiles, the deltas and large
+orders read each bar's own trades. `chart bars --json` and `chart values --json` read it like
 any chart. `chart range --resolution` refuses one, and `config set timeframes
 5m,1h,1D,100v,8r` puts them on the strip.
 

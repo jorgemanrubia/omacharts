@@ -1115,6 +1115,7 @@ pub const SURFACE: &[Noun] = &[
                         "N",
                         "how many bars, the newest of them (default 20)",
                     ),
+                    Flag::switch("heikin-ashi", "as Heikin Ashi candles, the way a chart of that style draws them, in place of the real bars"),
                 ],
                 example: "omacharts chart bars --chart pos:0 --last 50 --json",
                 json: true,

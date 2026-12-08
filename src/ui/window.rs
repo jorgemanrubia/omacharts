@@ -11478,6 +11478,13 @@ impl Window {
             let Some(pane) = pane.upgrade() else { return read(None, false) };
             let source = pane.ladders.borrow().clone();
             let Some(source) = source else { return read(None, false) };
+            // Bars built from trades have their own, built with them.
+            if pane.timeframe.get().is_built() {
+                return match (&source.large_orders, Self::bar_spec(&pane)) {
+                    (Some(large), Some(spec)) => large.with_bar_ladders(&source.key, spec, |held| read(held, false)),
+                    _ => read(None, false),
+                };
+            }
             let watching = source.at_price.watches(pane.id);
             let loading = source.at_price.loading(&source.key);
             let wants = source.at_price.with_held(&source.key, |held| {
@@ -11579,12 +11586,19 @@ impl Window {
         // to the bars.
         let source = pane.ladders.borrow().clone();
         let Some(source) = source else { return compute(&context) };
+        // A chart of bars built from trades reads the ladders built with
+        // them, one a bar, and asks for no minutes.
+        if timeframe.is_built() {
+            source.want(pane.id, instrument, bars, all, false);
+            return match (&source.large_orders, Self::bar_spec(pane)) {
+                (Some(large), Some(spec)) => {
+                    large.with_bar_ladders(&source.key, spec, |held| compute(&context.with_ladders(held)))
+                }
+                _ => compute(&context),
+            };
+        }
         // A volume profile drawing reads them as the study does.
-        // Ladders are kept a minute at a time, and a bar built from trades
-        // begins and ends inside one: such a chart's studies are worked out
-        // from its bars, which are fine enough to be nearly what traded.
-        let ladders = !timeframe.is_built()
-            && (all.iter().any(|indicator| indicator.kind.uses_volume_at_price()) || pane.view.has_profile_drawing());
+        let ladders = all.iter().any(|indicator| indicator.kind.uses_volume_at_price()) || pane.view.has_profile_drawing();
         source.want(pane.id, instrument, bars, all, ladders);
         if !ladders {
             return compute(&context);

@@ -1539,7 +1539,8 @@ Provider, which is the same four facts with a button.
 ## Reading a chart in numbers
 
 Five commands read a chart on screen back as numbers, for a script or an
-agent: `chart bars` (its last bars, oldest first), `chart values` (each
+agent: `chart bars` (its last bars, oldest first, or with `--heikin-ashi` the
+Heikin Ashi candles of them), `chart values` (each
 indicator's latest values and the levels read off the chart, or each bar's
 readings over a range), `chart stream` (those readings as the market moves
 them), `symbol

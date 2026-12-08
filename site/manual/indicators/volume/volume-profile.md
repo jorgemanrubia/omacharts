@@ -101,7 +101,7 @@ Each row is what was bought at the ask less what was sold at the bid at its pric
 
 **Default** paints it as the chart's bars. Pick **Vivid**, **Soft**, **Quiet** or **Monochrome** to keep this profile in that colouring, or **Custom** to pick its two colours yourself, starting from the ones it was drawn in: the same list as every other study's ([Colours](/manual/indicators/order-flow/#colours)). **Monochrome** paints buying and selling in one colour, the ink of the chart's Monochrome candles, so colour no longer tells one from the other, as on the candles.
 
-Which side a trade took is not in a bar, so this needs a data feed with volume at price: on any other it is one line saying so, and a period from before the feed's history begins is not drawn. On a chart of [volume or range bars](/manual/resolutions/#volume-and-range-bars-on-a-chart) it draws only the line **Needs a time resolution**, and a profile of total volume is worked out from the bars.
+Which side a trade took is not in a bar, so this needs a data feed with volume at price: on any other it is one line saying so, and a period from before the feed's history begins is not drawn.
 
 ## Rows
 

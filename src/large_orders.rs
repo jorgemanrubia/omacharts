@@ -50,7 +50,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 
-use omacharts_engine::ladders::Days;
+use omacharts_engine::ladders::{Days, Ladder};
 use omacharts_engine::studies::orders::{Book, Builder, Print, Thresholds};
 use omacharts_engine::trade_bars::{self, Rule};
 use omacharts_engine::{Bar, Instrument, Provider, Subscription};
@@ -92,6 +92,10 @@ pub struct Built {
     pub whole: bool,
     pub from: usize,
     pub bars: Vec<Bar>,
+    /// What traded at each price in each of `bars`, one for one, and the
+    /// trading day each is of.
+    pub ladders: Vec<(i64, Ladder)>,
+    pub tick_size: f64,
 }
 
 /// How a chart's built bars changed: all of them, or from an index on.
@@ -189,6 +193,10 @@ struct Entry {
     bar_watchers: HashMap<u32, BarSpec>,
     /// Those bars, as the thread last handed them over.
     bars: HashMap<BarSpec, Arc<Vec<Bar>>>,
+    /// What traded at each price in each of those bars, held as a chart of
+    /// time holds its minutes': a ladder at each bar's stamp, which is what
+    /// its studies read a bar or a run of bars from.
+    bar_ladders: HashMap<BarSpec, omacharts_engine::ladders::Held>,
     /// Bars asked of the thread and not back yet.
     bars_building: std::collections::HashSet<BarSpec>,
 }
@@ -216,6 +224,7 @@ impl Entry {
         self.building.retain(|key| watched.iter().any(|s| s.key() == *key));
         let specs: Vec<BarSpec> = self.bar_watchers.values().copied().collect();
         self.bars.retain(|spec, _| specs.contains(spec));
+        self.bar_ladders.retain(|spec, _| specs.contains(spec));
         self.bars_building.retain(|spec| specs.contains(spec));
     }
 
@@ -356,6 +365,7 @@ impl LargeOrders {
             live: None,
             bar_watchers: HashMap::new(),
             bars: HashMap::new(),
+            bar_ladders: HashMap::new(),
             bars_building: std::collections::HashSet::new(),
         });
         stored.clone_into(&mut entry.stored);
@@ -460,6 +470,7 @@ impl LargeOrders {
             live: None,
             bar_watchers: HashMap::new(),
             bars: HashMap::new(),
+            bar_ladders: HashMap::new(),
             bars_building: std::collections::HashSet::new(),
         });
         stored.clone_into(&mut entry.stored);
@@ -506,6 +517,19 @@ impl LargeOrders {
         self.entries.borrow().get(key)?.bars.get(&spec).cloned()
     }
 
+    /// What traded at each price in the bars of `spec` built from `key`'s
+    /// trades, read where it is held: a ladder at each bar's stamp.
+    pub fn with_bar_ladders<T>(&self, key: &str, spec: BarSpec, read: impl FnOnce(Option<&omacharts_engine::ladders::Held>) -> T) -> T {
+        let entries = self.entries.borrow();
+        read(entries.get(key).and_then(|entry| entry.bar_ladders.get(&spec)))
+    }
+
+    /// Does chart `pane` draw bars built from trades?
+    pub fn builds_for(&self, pane: u32) -> bool {
+        let Some(key) = self.by_pane.borrow().get(&pane).cloned() else { return false };
+        self.entries.borrow().get(&key).is_some_and(|entry| entry.bar_watchers.contains_key(&pane))
+    }
+
     /// Put bars the thread built in place. The charts drawing them.
     pub fn bars_built(&self, built: Built) -> Vec<u32> {
         let mut entries = self.entries.borrow_mut();
@@ -513,14 +537,22 @@ impl LargeOrders {
         if !entry.bar_watchers.values().any(|spec| *spec == built.spec) {
             return Vec::new();
         }
+        let minutes = built.bars.iter().zip(built.ladders).map(|(bar, (day, ladder))| (day, trade_bars::ladder_bar(bar, ladder)));
         match built.whole {
             true => {
+                entry.bar_ladders.insert(built.spec, trade_bars::held_of(built.tick_size, minutes));
                 entry.bars_building.remove(&built.spec);
                 entry.bars.insert(built.spec, Arc::new(built.bars));
             }
             // A piece of bars not here whole yet is of a build let go.
             false => {
-                let Some(held) = entry.bars.get_mut(&built.spec) else { return Vec::new() };
+                let (Some(held), Some(ladders)) = (entry.bars.get_mut(&built.spec), entry.bar_ladders.get_mut(&built.spec))
+                else {
+                    return Vec::new();
+                };
+                // The forming bar's ladder in place of what it was, and one
+                // for each bar opened since.
+                minutes.for_each(|(day, minute)| ladders.seal(day, minute));
                 let held = Arc::make_mut(held);
                 held.truncate(built.from);
                 held.extend(built.bars);
@@ -720,11 +752,12 @@ struct BarBuilder {
     sent: usize,
     /// A trade went in since.
     moved: bool,
+    tick_size: f64,
 }
 
 impl BarBuilder {
     fn new(spec: BarSpec, tick_size: f64) -> BarBuilder {
-        BarBuilder { spec, builder: trade_bars::Builder::new(spec.rule, tick_size), day: None, sent: 0, moved: false }
+        BarBuilder { spec, builder: trade_bars::Builder::new(spec.rule, tick_size), day: None, sent: 0, moved: false, tick_size }
     }
 
     /// Take a trade, the next in time: a new trading day opens a bar, and
@@ -743,22 +776,30 @@ impl BarBuilder {
     }
 
     /// Everything, for a chart that has none of it.
-    fn whole(&mut self, key: &str) -> Built {
+    fn whole(&mut self, key: &str, days: &Days) -> Built {
         self.sent = self.builder.bars().len();
         self.moved = false;
-        Built { key: key.to_string(), spec: self.spec, whole: true, from: 0, bars: self.builder.bars().to_vec() }
+        self.built(key, days, true, 0)
+    }
+
+    /// The bars from `from` on with their ladders, to hand over.
+    fn built(&self, key: &str, days: &Days, whole: bool, from: usize) -> Built {
+        let bars = self.builder.bars()[from..].to_vec();
+        let ladders =
+            bars.iter().zip(&self.builder.ladders()[from..]).map(|(bar, ladder)| (days.of(bar.ts), ladder.clone())).collect();
+        Built { key: key.to_string(), spec: self.spec, whole, from, bars, ladders, tick_size: self.tick_size }
     }
 
     /// What moved since the chart was last handed any: the bar that was
     /// forming then, and those opened since. Nothing if no trade went in.
-    fn tail(&mut self, key: &str) -> Option<Built> {
+    fn tail(&mut self, key: &str, days: &Days) -> Option<Built> {
         if !std::mem::take(&mut self.moved) {
             return None;
         }
-        let bars = self.builder.bars();
-        let from = self.sent.saturating_sub(1).min(bars.len());
-        self.sent = bars.len();
-        Some(Built { key: key.to_string(), spec: self.spec, whole: false, from, bars: bars[from..].to_vec() })
+        let count = self.builder.bars().len();
+        let from = self.sent.saturating_sub(1).min(count);
+        self.sent = count;
+        Some(self.built(key, days, false, from))
     }
 }
 
@@ -895,7 +936,7 @@ fn work(
         contract.bar_builders.clear();
         for spec in wants.of(key).bars {
             let mut bars = contract.build_bars(&store, spec, now - BAR_DAYS * 86_400);
-            let _ = built.send_blocking(bars.whole(key));
+            let _ = built.send_blocking(bars.whole(key, &contract.days));
             contract.bar_builders.insert(spec, bars);
         }
     };
@@ -904,7 +945,7 @@ fn work(
         let wanted = wants.of(key).bars;
         contract.bar_builders.retain(|spec, _| wanted.contains(spec));
         for bars in contract.bar_builders.values_mut() {
-            if let Some(tail) = bars.tail(key) {
+            if let Some(tail) = bars.tail(key, &contract.days) {
                 let _ = built.send_blocking(tail);
             }
         }
@@ -1002,7 +1043,7 @@ fn work(
                 contract.bar_builders.retain(|spec, _| wanted.contains(spec));
                 let since = contract.days.start(contract.newest_day()) - BAR_DAYS * 86_400;
                 let mut bars = contract.build_bars(&store, spec, since);
-                let _ = built.send_blocking(bars.whole(&key));
+                let _ = built.send_blocking(bars.whole(&key, &contract.days));
                 contract.bar_builders.insert(spec, bars);
             }
             Job::Refresh { key, now, streamed } => {
