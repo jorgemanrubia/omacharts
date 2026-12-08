@@ -15,6 +15,7 @@ pub mod drawings;
 pub mod exchanges;
 pub mod formula;
 pub mod frame;
+pub mod heikin_ashi;
 pub mod indicators;
 pub mod ladders;
 /// The indicator arithmetic, for the chart to draw from without a

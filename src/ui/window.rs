@@ -3357,6 +3357,36 @@ mod outside_change_tests {
         });
     }
 
+    /// Heikin Ashi reaches the chart from a command and from the chart
+    /// menu's own action, is what the menu then marks,
+    /// and leaves Hollow up bars to be switched as on candles.
+    #[test]
+    fn heikin_ashi_is_a_bar_style_the_chart_and_its_menu_agree_on() {
+        crate::ui::on_gtk(|| {
+            let store = Rc::new(Store::memory().expect("a store"));
+            let window = bare_window(&store);
+            crate::ui::chart_settings::ChartSettings::present(&window);
+            let thickness = titled::<adw::ActionRow>(&window, crate::ui::chart_settings::THICKNESS_LABEL)
+                .into_iter()
+                .next()
+                .expect("a Thickness row");
+
+            command(&window, &["chart", "set", "--style", "heikin-ashi"]);
+            let pane = window.focused_pane();
+            assert_eq!(pane.bar_style.get(), BarStyle::HeikinAshi);
+            assert_eq!(pane.view.bar_style(), BarStyle::HeikinAshi);
+            assert_eq!(bar_style_state(&pane), BarStyle::HeikinAshi.key());
+            assert!(!thickness.get_visible(), "a thickness is an OHLC bar's");
+            assert!(crate::ui::chart_settings::hollow_applies(BarStyle::HeikinAshi));
+            assert!(crate::ui::chart_settings::hollow_offered(BarStyle::HeikinAshi));
+
+            window.set_bar_style(BarStyle::Candles);
+            let action = window.bar_style_action.borrow().clone().expect("the bar style action");
+            action.activate(Some(&BarStyle::HeikinAshi.key().to_variant()));
+            assert_eq!(window.bar_style(), BarStyle::HeikinAshi);
+        });
+    }
+
     /// The Thickness row is offered under Style only while the bars are
     /// OHLC bars, follows a command that changes them, and moves them as it
     /// is moved.

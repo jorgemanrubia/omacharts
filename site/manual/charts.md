@@ -50,6 +50,7 @@ Set it from the chart menu's **Session** submenu or the **Hours** row of [Chart 
 | Style | Draws |
 |---|---|
 | **Candles** | A body from open to close and a wick from high to low. The default |
+| **Heikin Ashi** | Candles of averaged prices. Each closes at the average of its bar's open, high, low and close, and opens halfway between the open and the close of the candle before it. Its wick runs from the bar's high to its low, or to the candle's own open or close where that is further |
 | **OHLC bars** | A vertical bar from high to low, a tick to the left at the open and one to the right at the close |
 | **Line** | One line through the closes, in the theme's text colour |
 | **None** | Nothing. The bars are hidden |
@@ -78,6 +79,24 @@ crop: none (resized to 2000 wide)
 -->
 {% include figure.html src="/assets/manual/charts/daily-ohlc.jpg" alt="The same NVDA daily chart drawn as OHLC bars" caption="The same chart as OHLC bars." %}
 
+Heikin Ashi changes how the bars are drawn and nothing else. The last price, the indicators, the drawings, the crosshair, alerts and a trade's marks stay on the real prices. A candle takes its colour from its own open and close, so it can be a rise where its bar fell, and the volume strip keeps each bar's own colour. After a gap a candle opens outside its bar's range, and the price scale fits the candles whole. Zoomed in under a [Footprint](/manual/indicators/order-flow/footprint/), the narrow bar beside the rows is the Heikin Ashi candle. The colouring and its two switches apply as they do to candles.
+
+<!-- regenerate:
+theme: tokyo-night
+window: 2560x1440 @2, bin/headless-window (HOME sandboxed, theme seeded)
+state:
+  omacharts config set theme omarchy:tokyo-night   (then start the app again)
+  omacharts config set chart_header symbol,resolution,change,template
+  omacharts chartbook create Manual --symbol NVDA --switch
+  omacharts chartbook delete "Chartbook 1"
+  omacharts chart set --resolution 1D --session regular --style heikin-ashi --template Default
+  omacharts chart range 6m
+  key ctrl+shift+b
+capture: bin/headless-window cli chart screenshot --output /tmp/heikin.png
+crop: none (resized to 2000 wide, -quality 88)
+-->
+{% include figure.html src="/assets/manual/charts/daily-heikin-ashi.jpg" alt="An NVDA daily chart drawn as Heikin Ashi candles over its volume strip" caption="A daily chart as Heikin Ashi candles. The last price and the volume strip are the real bars'." %}
+
 A line shows the closes alone, so the price scale fits the closes rather than the highs and lows. The colouring still paints the volume strip and the last price on the axis. **Hollow up bars** has nothing to leave open on a line, so it is not shown.
 
 <!-- regenerate:
@@ -103,7 +122,7 @@ The colouring is which of the theme's colours a chart paints its bars from ([The
 | **Quiet** | Two greys made from the theme's text, a rise the lighter and a fall the darker, so the price sits back and says nothing about good or bad |
 | **Monochrome** | Every bar in the theme's monochrome colour. An OHLC bar still shows its direction by its ticks; a candle does not, unless its rises are hollow |
 
-**Hollow up bars** draws a rising candle as an outline, in whichever palette is chosen. It is how a Monochrome candle shows its direction. An OHLC bar has no body to leave open, so the switch is greyed out while the style is OHLC bars, and keeps its setting for when the chart is candles again.
+**Hollow up bars** draws a rising candle as an outline, in whichever palette is chosen, on Candles and on Heikin Ashi. It is how a Monochrome candle shows its direction. An OHLC bar has no body to leave open, so the switch is greyed out while the style is OHLC bars, and keeps its setting for when the chart is candles again.
 
 **Swap up and down colours** paints whatever palette is chosen the other way round: a rise in the down colour and a fall in the up colour, so a Vivid chart reads red for a rise, the way charts are read in Taiwan, mainland China, Japan and Korea. It turns the volume strip and a trade's profit and loss round with the bars. A hollow rise is still the rise. It is greyed out on Monochrome, which paints a rise and a fall alike.
 
@@ -134,7 +153,7 @@ as the palettes figure, on midnight (top) and paper (bottom): theme-soft · them
 
 ### Hiding the bars
 
-<kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>H</kbd> hides the focused chart's bars, and pressing it again shows them in the style they had. Choosing **None** does the same. Hiding the bars leaves their style as it was, so they come back as candles or OHLC bars, whichever the chart had. Choosing a style shows them again.
+<kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>H</kbd> hides the focused chart's bars, and pressing it again shows them in the style they had. Choosing **None** does the same. Hiding the bars leaves their style as it was, so they come back in whichever the chart had. Choosing a style shows them again.
 
 Only the bars go. The price scale still fits them, and the indicators, drawings, last price and crosshair stay. Hidden bars are kept with the chart, and a chart made by splitting it starts with its bars hidden too.
 
@@ -474,7 +493,7 @@ crop: 560,262,640,986   (the whole menu, 20px layout margin)
 | Item | Does | Explained in |
 |---|---|---|
 | **Paste** | Puts down the drawings or the indicator last copied. Only there while something has been copied | [Drawings](/manual/drawings/), [Indicators](/manual/indicators/#selecting-an-indicator) |
-| **Bar style** › **Candles**, **OHLC bars**, **Line**, **None** | The chart's bar style, or its bars hidden, with its key | [Bars](#bars) |
+| **Bar style** › **Candles**, **Heikin Ashi**, **OHLC bars**, **Line**, **None** | The chart's bar style, or its bars hidden, with its key | [Bars](#bars) |
 | **Session** › **Extended hours**, **Regular hours only** | The chart's hours | [Sessions](#sessions) |
 | **Template** › **None**, then each chart template | Puts the chart on a template, with its key | [Chart templates](/manual/chart-templates/) |
 | **Template** › **Create new template from chart…** | Saves the chart's indicators as a new template and puts the chart on it. Greyed out on a chart with no indicators | [Chart templates](/manual/chart-templates/#creating-a-template) |

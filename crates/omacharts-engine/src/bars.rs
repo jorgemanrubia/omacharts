@@ -54,6 +54,10 @@ impl omacharts_studies::Ohlcv for Bar {
 pub enum BarStyle {
     #[default]
     Candles,
+    /// Candles of each bar averaged with the one before
+    /// ([`heikin_ashi`](crate::heikin_ashi)).
+    #[serde(rename = "heikin-ashi")]
+    HeikinAshi,
     /// Open and close as ticks either side of a high-low line.
     Ohlc,
     /// One line through the closes.
@@ -61,11 +65,12 @@ pub enum BarStyle {
 }
 
 impl BarStyle {
-    pub const ALL: [BarStyle; 3] = [BarStyle::Candles, BarStyle::Ohlc, BarStyle::Line];
+    pub const ALL: [BarStyle; 4] = [BarStyle::Candles, BarStyle::HeikinAshi, BarStyle::Ohlc, BarStyle::Line];
 
     pub fn label(self) -> &'static str {
         match self {
             BarStyle::Candles => "Candles",
+            BarStyle::HeikinAshi => "Heikin Ashi",
             BarStyle::Ohlc => "OHLC bars",
             BarStyle::Line => "Line",
         }
@@ -74,6 +79,7 @@ impl BarStyle {
     pub fn key(self) -> &'static str {
         match self {
             BarStyle::Candles => "candles",
+            BarStyle::HeikinAshi => "heikin-ashi",
             BarStyle::Ohlc => "ohlc",
             BarStyle::Line => "line",
         }
@@ -1520,6 +1526,9 @@ mod tests {
         assert_eq!(BarStyle::from_key("sticks"), None);
         assert_eq!(BarStyle::from_key("line"), Some(BarStyle::Line));
         assert_eq!(serde_json::to_string(&BarStyle::Line).unwrap(), "\"line\"");
+        for style in BarStyle::ALL {
+            assert_eq!(serde_json::to_string(&style).unwrap(), format!("{:?}", style.key()));
+        }
         assert_eq!(BarStyle::default(), BarStyle::Candles);
     }
 

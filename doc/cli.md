@@ -757,7 +757,8 @@ set timeframes 5m,1h,1D,100v,8r` puts them on the resolution strip.
 A `chart set` with one bad value changes nothing at all — everything is
 checked before anything is written, so you never get a half-applied chart.
 
-Besides what a chart shows, `chart set` carries how it shows it — `--title`, `--style`,
+Besides what a chart shows, `chart set` carries how it shows it — `--title`, `--style`
+(`candles`, `heikin-ashi`, `ohlc`, `line`, or `none` to hide the bars),
 `--thickness`, `--bars`, `--session`, `--grid`, `--auto-scale`, `--log-scale`,
 `--indicators`, `--legend` and `--drawings` — and those are stored with the chart,
 so a price axis held still with `--auto-scale off` is still held the next

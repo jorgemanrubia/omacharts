@@ -12,7 +12,8 @@ chart, or what new charts open with. What each setting looks like on screen
 is in [Charts](/manual/charts/).
 
 `chart bars [--last N]` reads a chart's last bars back as the window holds
-them, oldest first: time, open, high, low, close and volume. `chart values`
+them, oldest first: time, open, high, low, close and volume. They are the
+real bars whatever the chart's style, Heikin Ashi included. `chart values`
 reads its indicators back as drawn, the latest or bar by bar, and `chart
 stream` keeps reading them as the market moves, as described below. All
 three read the chart on screen, so they need a window open; `--json` for a
@@ -52,7 +53,7 @@ omacharts: "12x" is not a resolution; try 5m, 1h, 1D, 1W, 100v or 8r
 | `--symbol SYMBOL` | The instrument, such as `AAPL` or `2330.TW`, or [arithmetic on symbols](/manual/symbols/#arithmetic-on-symbols), such as `GC/SI` | [Symbols and search](/manual/symbols/) |
 | `--suffix S` | Its venue suffix, for a listing abroad | [Symbols and search](/manual/symbols/#listings-abroad) |
 | `--resolution TF` | A resolution as typed on the chart: one of time such as `5m`, `240` or `1D`, a volume one such as `100v`, or a range one such as `8r`. The reply names the last two as `100V` and `8R` | [Resolutions](/manual/resolutions/) |
-| `--style STYLE` | `candles`, `ohlc`, `line`, or `none` to hide the bars | [Bars](/manual/charts/#bars) |
+| `--style STYLE` | `candles`, `heikin-ashi`, `ohlc`, `line`, or `none` to hide the bars | [Bars](/manual/charts/#bars) |
 | `--thickness PX` | How many pixels wide OHLC bars are drawn, `1` to `4` | [Style](/manual/charts/#style) |
 | `--bars on` or `off` | Shows the bars in the style they had, or hides them | [Hiding the bars](/manual/charts/#hiding-the-bars) |
 | `--colouring C` | `theme` (Vivid), `theme-soft`, `theme-quiet`, `theme-mono`; `theme-hollow` and `theme-red-up`, from earlier versions, are `theme` with the matching switch on | [Colouring](/manual/charts/#colouring) |
@@ -82,8 +83,8 @@ omacharts: "12x" is not a resolution; try 5m, 1h, 1D, 1W, 100v or 8r
 see until the chart is candles again, since OHLC bars have no body.
 
 `--style none` and `--bars off` both hide the bars and keep their style.
-`--bars on` brings them back in it, and `--style candles` or `--style ohlc`
-shows them in that one. A style and `--bars` that disagree, such as
+`--bars on` brings them back in it, and a style, such as `--style candles`
+or `--style heikin-ashi`, shows them in that one. A style and `--bars` that disagree, such as
 `--style candles --bars off`, are refused. In JSON, `style` is `none` while
 the bars are hidden, `bar_style` is the style they come back in, and `bars`
 says whether they are shown.
