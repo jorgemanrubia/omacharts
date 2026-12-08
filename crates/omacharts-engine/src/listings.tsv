@@ -86,7 +86,7 @@ etf	ACBH	Pacer Metaurus High Income Autocallable ETF	-	USD	2	0	-	NASDAQ	-
 equity	ACCL	Acco Group Holdings Limited	-	USD	2	0	-	NASDAQ	1
 equity	ACCO	Acco Brands Corporation	-	USD	2	0	-	NYSE	2
 equity	ACCS	ACCESS Newswire Inc.	-	USD	2	0	-	NYSE American	1
-equity	ACCV	Accelevation Holdings Corp.	-	USD	2	0	-	NASDAQ	4
+equity	ACCV	Accelevation Holdings Corp.	-	USD	2	0	-	NASDAQ	3
 equity	ACDC	ProFrac Holding Corp.	-	USD	2	0	-	NASDAQ	3
 etf	ACEI	Innovator Equity Autocallable Income Strategy ETF	-	USD	2	0	-	NYSE Arca	2
 equity	ACEL	Accel Entertainment, Inc.	-	USD	2	0	-	NYSE	3
@@ -232,7 +232,6 @@ equity	AFG	American Financial Group, Inc.	-	USD	2	0	-	NYSE	5
 etf	AFGR	First Trust Multi-Manager Large Growth ETF	-	USD	2	0	-	NYSE Arca	-
 etf	AFIF	Anfield Universal Fixed Income ETF	-	USD	2	0	-	Cboe BZX	4
 etf	AFIX	Allspring Broad Market Core Bond ETF	-	USD	2	0	-	NYSE Arca	1
-equity	AFJK	Aimei Health Technology Co., Ltd	-	USD	2	0	-	NASDAQ	-
 etf	AFK	VanEck Africa Index ETF	-	USD	2	0	-	NYSE Arca	2
 equity	AFL	AFLAC Incorporated	-	USD	2	0	-	NYSE	6
 etf	AFLG	First Trust Active Factor Large Cap ETF	-	USD	2	0	-	NYSE Arca	4
@@ -247,7 +246,7 @@ equity	AFYA	Afya Limited	-	USD	2	0	-	NASDAQ	3
 equity	AG	First Majestic Silver Corp. Ordinary Shares (Canada)	-	USD	2	0	-	NYSE	4
 equity	AGBK	AGI Inc Class A Common Shares	-	USD	2	0	-	NYSE	3
 equity	AGCC	Agencia Comercial Spirits Ltd	-	USD	2	0	-	NASDAQ	3
-equity	AGCO	AGCO Corporation	-	USD	2	0	-	NYSE	5
+equity	AGCO	AGCO Corporation	-	USD	2	0	-	NYSE	4
 equity	AGD	abrdn Global Dynamic Dividend Fund Common Shares of Beneficial Interest	-	USD	2	0	-	NYSE	-
 etf	AGEM	abrdn Emerging Markets Dividend Active ETF	-	USD	2	0	-	NASDAQ	2
 equity	AGEN	Agenus Inc.	-	USD	2	0	-	NASDAQ	2
@@ -263,7 +262,7 @@ equity	AGIG	Abundia Global Impact Group Inc. Common stock	-	USD	2	0	-	NYSE Ameri
 etf	AGII	REX AI Growth & Income ETF	-	USD	2	0	-	NASDAQ	-
 equity	AGIO	Agios Pharmaceuticals, Inc.	-	USD	2	0	-	NASDAQ	3
 etf	AGIQ	SoFi Agentic AI ETF	-	USD	2	0	-	NYSE Arca	-
-etf	AGIX	KraneShares Public-Private AI & Technology ETF	-	USD	2	0	-	NASDAQ	3
+etf	AGIX	KraneShares Public-Private AI & Technology ETF	-	USD	2	0	-	NASDAQ	4
 equity	AGL	agilon health, inc.	-	USD	2	0	-	NYSE	3
 equity	AGLT	Agility Robotics, Inc.	-	USD	2	0	-	NASDAQ	3
 equity	AGM	Federal Agricultural Mortgage Corporation	-	USD	2	0	-	NYSE	3
@@ -283,7 +282,7 @@ equity	AGRO	Adecoagro S.A. Common Shares	-	USD	2	0	-	NYSE	3
 etf	AGRW	Allspring LT Large Growth ETF	-	USD	2	0	-	NYSE Arca	-
 equity	AGRZ	Agroz Inc.	-	USD	2	0	-	NASDAQ	1
 equity	AGX	Argan, Inc.	-	USD	2	0	-	NYSE	4
-equity	AGXI	Ace Green Holdings, Inc.	-	USD	2	0	-	NASDAQ	2
+equity	AGXI	Ace Green Holdings, Inc.	-	USD	2	0	-	NASDAQ	3
 equity	AGYS	Agilysys, Inc.	-	USD	2	0	-	NASDAQ	4
 etf	AGZ	iShares  Agency Bond ETF	-	USD	2	0	-	NYSE Arca	3
 etf	AGZD	WisdomTree Interest Rate Hedged U.S. Aggregate Bond Fund	-	USD	2	0	-	NASDAQ	3
@@ -321,7 +320,7 @@ equity	AIG	American International Group, Inc. New	-	USD	2	0	-	NYSE	6
 etf	AIHY	Defiance AI Hyperscale Leaders ETF	-	USD	2	0	-	NYSE Arca	-
 equity	AII	American Integrity Insurance Group, Inc.	-	USD	2	0	-	NYSE	3
 equity	AIIA	AI Infrastructure Acquisition Corp. Class A	-	USD	2	0	-	NYSE	-
-equity	AIIO	Robo.ai Inc.	-	USD	2	0	-	NASDAQ	2
+equity	AIIO	Robo.ai Inc.	-	USD	2	0	-	NASDAQ	1
 equity	AIIR	Air Global PLC	-	USD	2	0	-	NASDAQ	3
 etf	AIL	GraniteShares 2x Long Anthropic Daily ETF	-	USD	2	0	-	NASDAQ	5
 equity	AIM	AIM ImmunoTech Inc.	-	USD	2	0	-	NYSE American	1
@@ -410,7 +409,7 @@ equity	ALLY	Ally Financial Inc.	-	USD	2	0	-	NYSE	5
 etf	ALLZ	Zacks All-Cap Core ETF	-	USD	2	0	-	Cboe BZX	-
 equity	ALM	Almonty Industries Inc.	-	USD	2	0	-	NASDAQ	3
 equity	ALMR	Alamar Biosciences, Inc.	-	USD	2	0	-	NASDAQ	3
-equity	ALMS	Alumis Inc.	-	USD	2	0	-	NASDAQ	3
+equity	ALMS	Alumis Inc.	-	USD	2	0	-	NASDAQ	2
 equity	ALMU	Aeluma, Inc.	-	USD	2	0	-	NASDAQ	2
 equity	ALNT	Allient Inc.	-	USD	2	0	-	NASDAQ	3
 equity	ALNY	Alnylam Pharmaceuticals, Inc.	-	USD	2	0	-	NASDAQ	6
@@ -543,7 +542,7 @@ equity	ANTA	Antalpha Platform Holding Company	-	USD	2	0	-	NASDAQ	1
 etf	ANTC	Defiance 2X ANT Long Daily ETF	-	USD	2	0	-	NASDAQ	4
 etf	ANTD	Direxion Daily Anthropic Bear 2X ETF	-	USD	2	0	-	NASDAQ	6
 etf	ANTO	Direxion Daily Anthropic Bull 2X ETF	-	USD	2	0	-	NASDAQ	6
-etf	ANTQ	Defiance 2X ANT Short Daily ETF	-	USD	2	0	-	NASDAQ	4
+etf	ANTQ	Defiance 2X ANT Short Daily ETF	-	USD	2	0	-	NASDAQ	5
 etf	ANTT	Tradr 2X Long Anthropic Daily ETF	-	USD	2	0	-	Cboe BZX	7
 etf	ANTU	ProShares Ultra Anthropic	-	USD	2	0	-	NASDAQ	5
 etf	ANTW	Anthropic AI Lab Ecosystem ETF	-	USD	2	0	-	NYSE Arca	3
@@ -695,13 +694,13 @@ equity	ARTNA	Artesian Resources Corporation	-	USD	2	0	-	NASDAQ	2
 equity	ARTV	Artiva Biotherapeutics, Inc.	-	USD	2	0	-	NASDAQ	2
 equity	ARTW	Art's-Way Manufacturing Co., Inc.	-	USD	2	0	-	NASDAQ	1
 etf	ARTY	iShares Future AI & Tech ETF	-	USD	2	0	-	NYSE Arca	5
-equity	ARVN	Arvinas, Inc.	-	USD	2	0	-	NASDAQ	2
+equity	ARVN	Arvinas, Inc.	-	USD	2	0	-	NASDAQ	3
 etf	ARVR	First Trust Indxx Metaverse ETF	-	USD	2	0	-	NASDAQ	-
 equity	ARW	Arrow Electronics, Inc.	-	USD	2	0	-	NYSE	5
 etf	ARWG	Archer Growth ETF	-	USD	2	0	-	Cboe BZX	1
 equity	ARWR	Arrowhead Pharmaceuticals, Inc.	-	USD	2	0	-	NASDAQ	4
 equity	ARX	Accelerant Holdings Class A Common Shares	-	USD	2	0	-	NYSE	4
-equity	ARXS	Arxis, Inc.	-	USD	2	0	-	NASDAQ	6
+equity	ARXS	Arxis, Inc.	-	USD	2	0	-	NASDAQ	5
 equity	AS	Amer Sports, Inc.	-	USD	2	0	-	NYSE	5
 equity	ASA	ASA  Gold and Precious Metals Limited	-	USD	2	0	-	NYSE	3
 equity	ASAN	Asana, Inc. Class A	-	USD	2	0	-	NYSE	3
@@ -795,7 +794,7 @@ equity	ATYR	aTyr Pharma, Inc.	-	USD	2	0	-	NASDAQ	1
 equity	AU	AngloGold Ashanti PLC	-	USD	2	0	-	NYSE	6
 etf	AUAU	Global X Gold Miners ETF	-	USD	2	0	-	NYSE Arca	1
 equity	AUB	Atlantic Union Bankshares Corporation	-	USD	2	0	-	NYSE	4
-equity	AUBN	Auburn National Bancorporation, Inc.	-	USD	2	0	-	NASDAQ	1
+equity	AUBN	Auburn National Bancorporation, Inc.	-	USD	2	0	-	NASDAQ	2
 equity	AUC	ATIF Holdings Limited	-	USD	2	0	-	NASDAQ	2
 equity	AUDC	AudioCodes Ltd.	-	USD	2	0	-	NASDAQ	2
 etf	AUGC	Corgi U.S. Equities 10% Structured Buffer ETF	-	USD	2	0	-	Cboe BZX	-
@@ -1140,7 +1139,6 @@ etf	BFIX	Build Bond Innovation ETF	-	USD	2	0	-	NYSE Arca	-
 etf	BFJA	FT Vest Bitcoin Strategy Floor15 ETF	-	USD	2	0	-	NYSE Arca	-
 etf	BFJL	FT Vest Bitcoin Strategy Floor15 ETF July	-	USD	2	0	-	NYSE Arca	-
 etf	BFLB	BufferLABS US Equity Dynamic Buffer ETF	-	USD	2	0	-	Cboe BZX	2
-equity	BFLR	BlueFlare, Inc.	-	USD	2	0	-	NASDAQ	1
 etf	BFLX	iShares Flexible Equity Active ETF	-	USD	2	0	-	NASDAQ	3
 equity	BFLY	Butterfly Network, Inc. Class A	-	USD	2	0	-	NYSE	3
 etf	BFOC	FT Vest Bitcoin Strategy Floor15 ETF	-	USD	2	0	-	NYSE Arca	-
@@ -1187,7 +1185,7 @@ equity	BHB	Bar Harbor Bankshares, Inc.	-	USD	2	0	-	NYSE American	3
 equity	BHC	Bausch Health Companies Inc.	-	USD	2	0	-	NYSE	4
 etf	BHDG	Nicholas Bitcoin Tail ETF	-	USD	2	0	-	NASDAQ	3
 equity	BHE	Benchmark Electronics, Inc.	-	USD	2	0	-	NYSE	3
-equity	BHF	Brighthouse Financial, Inc.	-	USD	2	0	-	NASDAQ	4
+equity	BHF	Brighthouse Financial, Inc.	-	USD	2	0	-	NASDAQ	3
 equity	BHK	Blackrock Core Bond Trust	-	USD	2	0	-	NYSE	-
 equity	BHM	Bluerock Homes Trust, Inc. Class A	-	USD	2	0	-	NYSE American	1
 equity	BHR	Braemar Hotels & Resorts Inc.	-	USD	2	0	-	NYSE	2
@@ -1519,7 +1517,7 @@ etf	BSTP	Innovator Buffer Step-Up Strategy ETF	-	USD	2	0	-	NYSE Arca	-
 etf	BSTS	Invesco BulletShares 2028 Treasury Bond ETF	-	USD	2	0	-	NASDAQ	-
 etf	BSTU	Invesco BulletShares 2030 Treasury Bond ETF	-	USD	2	0	-	NASDAQ	-
 etf	BSTV	Invesco BulletShares 2031 Treasury Bond ETF	-	USD	2	0	-	NASDAQ	-
-equity	BSTZ	BlackRock Science and Technology Term Trust Common Shares of Beneficial Interest	-	USD	2	0	-	NYSE	3
+equity	BSTZ	BlackRock Science and Technology Term Trust Common Shares of Beneficial Interest	-	USD	2	0	-	NYSE	2
 etf	BSV	Vanguard Short-Term Bond ETF	-	USD	2	0	-	NYSE Arca	6
 equity	BSVN	Bank7 Corp.	-	USD	2	0	-	NASDAQ	3
 etf	BSVO	EA Bridgeway Omni Small-Cap Value ETF	-	USD	2	0	-	NASDAQ	3
@@ -1608,7 +1606,7 @@ equity	BVN	Buenaventura Mining Company Inc.	-	USD	2	0	-	NYSE	4
 equity	BVS	Bioventus Inc.	-	USD	2	0	-	NASDAQ	3
 equity	BW	Babcock & Wilcox Enterprises, Inc.	-	USD	2	0	-	NYSE	3
 equity	BWA	BorgWarner Inc.	-	USD	2	0	-	NYSE	5
-equity	BWB	Bridgewater Bancshares, Inc.	-	USD	2	0	-	NASDAQ	3
+equity	BWB	Bridgewater Bancshares, Inc.	-	USD	2	0	-	NASDAQ	2
 equity	BWEN	Broadwind, Inc.	-	USD	2	0	-	NASDAQ	1
 etf	BWET	Breakwave Tanker Shipping ETF	-	USD	2	0	-	NYSE Arca	5
 equity	BWFG	Bankwell Financial Group, Inc.	-	USD	2	0	-	NASDAQ	2
@@ -1788,7 +1786,7 @@ equity	CCII	Cohen Circle Acquisition Corp. II	-	USD	2	0	-	NASDAQ	-
 equity	CCJ	Cameco Corporation	-	USD	2	0	-	NYSE	6
 equity	CCK	Crown Holdings, Inc.	-	USD	2	0	-	NYSE	5
 equity	CCL	Carnival Corporation Ltd. Common Shares	-	USD	2	0	-	NYSE	6
-equity	CCLD	CareCloud, Inc.	-	USD	2	0	-	NASDAQ	2
+equity	CCLD	CareCloud, Inc.	-	USD	2	0	-	NASDAQ	1
 etf	CCML	Roundhill MLCC & Electronic Components ETF	-	USD	2	0	-	NASDAQ	1
 equity	CCNE	CNB Financial Corporation	-	USD	2	0	-	NASDAQ	3
 etf	CCNR	ALPS/CoreCommodity Natural Resources ETF	-	USD	2	0	-	NASDAQ	-
@@ -1805,7 +1803,7 @@ equity	CCTG	CCSC Technology International Holdings Limited	-	USD	2	0	-	NASDAQ	1
 equity	CCU	Compania Cervecerias Unidas, S.A.	-	USD	2	0	-	NYSE	3
 etf	CCUP	T-REX 2X Long CRCL Daily Target ETF	-	USD	2	0	-	Cboe BZX	2
 equity	CCZ	Comcast Holdings ZONES	-	USD	2	0	-	NYSE	8
-equity	CD	Chaince Digital Holdings Inc.	-	USD	2	0	-	NASDAQ	2
+equity	CD	Chaince Digital Holdings Inc.	-	USD	2	0	-	NASDAQ	3
 etf	CDC	VictoryShares US EQ Income Enhanced Volatility Wtd ETF	-	USD	2	0	-	NASDAQ	1
 equity	CDE	Coeur Mining, Inc.	-	USD	2	0	-	NYSE	5
 etf	CDIG	City Different Investments Global Equity ETF	-	USD	2	0	-	NASDAQ	3
@@ -2108,7 +2106,7 @@ equity	CNS	Cohen & Steers Inc	-	USD	2	0	-	NYSE	4
 equity	CNSP	CNS Pharmaceuticals, Inc.	-	USD	2	0	-	NASDAQ	1
 equity	CNSY	Cerenome, Inc.	-	USD	2	0	-	NASDAQ	1
 equity	CNTB	Connect Biopharma Holdings Limited	-	USD	2	0	-	NASDAQ	1
-equity	CNTN	Canton Strategic Holdings, Inc.	-	USD	2	0	-	NASDAQ	2
+equity	CNTN	Canton Strategic Holdings, Inc.	-	USD	2	0	-	NASDAQ	1
 equity	CNTX	Context Therapeutics Inc.	-	USD	2	0	-	NASDAQ	1
 equity	CNTY	Century Casinos, Inc.	-	USD	2	0	-	NASDAQ	1
 equity	CNVS	Cineverse Corp.	-	USD	2	0	-	NASDAQ	1
@@ -2286,7 +2284,7 @@ equity	CRL	Charles River Laboratories International, Inc.	-	USD	2	0	-	NYSE	5
 equity	CRM	Salesforce, Inc.	-	USD	2	0	-	NYSE	7
 equity	CRMD	CorMedix Inc.	-	USD	2	0	-	NASDAQ	2
 etf	CRMG	Leverage Shares 2X Long CRM Daily ETF	-	USD	2	0	-	NASDAQ	4
-equity	CRML	Critical Metals Corp.	-	USD	2	0	-	NASDAQ	3
+equity	CRML	Critical Metals Corp.	-	USD	2	0	-	NASDAQ	2
 equity	CRMN	Skyline Builders Group Holding Limited	-	USD	2	0	-	NASDAQ	1
 etf	CRMX	Tradr 2X Long CRML Daily ETF	-	USD	2	0	-	Cboe BZX	3
 equity	CRNC	Cerence Inc.	-	USD	2	0	-	NASDAQ	2
@@ -2389,7 +2387,7 @@ equity	CTXR	Citius Pharmaceuticals, Inc.	-	USD	2	0	-	NASDAQ	1
 equity	CTY	City Therapeutics, Inc.	-	USD	2	0	-	NASDAQ	3
 equity	CUB	Lionheart Holdings	-	USD	2	0	-	NASDAQ	2
 equity	CUBE	CubeSmart Common Shares	-	USD	2	0	-	NYSE	5
-equity	CUBI	Customers Bancorp, Inc	-	USD	2	0	-	NYSE	3
+equity	CUBI	Customers Bancorp, Inc	-	USD	2	0	-	NYSE	4
 equity	CUE	Cue Biopharma, Inc.	-	USD	2	0	-	NASDAQ	1
 equity	CULP	Culp, Inc.	-	USD	2	0	-	NASDAQ	1
 equity	CUPR	Cuprina Holdings (Cayman) Limited	-	USD	2	0	-	NASDAQ	1
@@ -2415,7 +2413,7 @@ etf	CVIE	Calvert International Responsible Index ETF	-	USD	2	0	-	NYSE Arca	3
 equity	CVKD	Cadrenal Therapeutics, Inc.	-	USD	2	0	-	NASDAQ	1
 etf	CVLC	Calvert US Large-Cap Core Responsible Index ETF	-	USD	2	0	-	NYSE Arca	3
 equity	CVLG	Covenant Logistics Group, Inc. Class A	-	USD	2	0	-	NYSE	3
-equity	CVLT	Commvault Systems, Inc.	-	USD	2	0	-	NASDAQ	5
+equity	CVLT	Commvault Systems, Inc.	-	USD	2	0	-	NASDAQ	4
 equity	CVM	Cel-Sci Corporation	-	USD	2	0	-	NYSE American	1
 etf	CVMC	Calvert US Mid-Cap Core Responsible Index ETF	-	USD	2	0	-	NYSE Arca	3
 equity	CVNA	Carvana Co. Class A	-	USD	2	0	-	NYSE	7
@@ -2549,7 +2547,7 @@ etf	DDFM	Innovator Equity Dual Directional 15 Buffer ETF	-	USD	2	0	-	Cboe BZX	3
 etf	DDFN	Innovator Equity Dual Directional 15 Buffer ETF	-	USD	2	0	-	Cboe BZX	3
 etf	DDFO	Innovator Equity Dual Directional 15 Buffer ETF	-	USD	2	0	-	Cboe BZX	2
 etf	DDFS	Innovator Equity Dual Directional 15 Buffer ETF	-	USD	2	0	-	Cboe BZX	2
-etf	DDFY	Innovator Equity Dual Directional 15 Buffer ETF	-	USD	2	0	-	Cboe BZX	3
+etf	DDFY	Innovator Equity Dual Directional 15 Buffer ETF	-	USD	2	0	-	Cboe BZX	4
 etf	DDFZ	Innovator Equity Dual Directional 15 Buffer ETF	-	USD	2	0	-	Cboe BZX	2
 equity	DDI	DoubleDown Interactive Co., Ltd.	-	USD	2	0	-	NASDAQ	3
 etf	DDIV	First Trust Dorsey Wright Momentum & Dividend ETF	-	USD	2	0	-	NASDAQ	-
@@ -2600,7 +2598,7 @@ etf	DEM	WisdomTree Emerging Markets High Dividend Fund	-	USD	2	0	-	NYSE Arca	5
 etf	DEMZ	Democratic Large Cap Core ETF	-	USD	2	0	-	NASDAQ	-
 equity	DEO	Diageo plc	-	USD	2	0	-	NYSE	6
 etf	DEPW	Google DeepMind AI Lab Ecosystem ETF	-	USD	2	0	-	NYSE Arca	-
-equity	DERM	Journey Medical Corporation	-	USD	2	0	-	NASDAQ	2
+equity	DERM	Journey Medical Corporation	-	USD	2	0	-	NASDAQ	1
 etf	DES	WisdomTree U.S. SmallCap Dividend Fund	-	USD	2	0	-	NYSE Arca	2
 etf	DESK	VanEck Office and Commercial REIT ETF	-	USD	2	0	-	NYSE Arca	-
 equity	DETX	Liberty Defense Holdings, Ltd.	-	USD	2	0	-	NASDAQ	1
@@ -2784,7 +2782,7 @@ etf	DNOV	FT Vest U.S. Equity Deep Buffer ETF	-	USD	2	0	-	Cboe BZX	1
 equity	DNOW	DNOW Inc.	-	USD	2	0	-	NYSE	4
 equity	DNP	DNP Select Income Fund, Inc.	-	USD	2	0	-	NYSE	-
 equity	DNTH	Dianthus Therapeutics, Inc.	-	USD	2	0	-	NASDAQ	4
-equity	DNUT	Krispy Kreme, Inc.	-	USD	2	0	-	NASDAQ	3
+equity	DNUT	Krispy Kreme, Inc.	-	USD	2	0	-	NASDAQ	2
 equity	DOC	Healthpeak Properties, Inc.	-	USD	2	0	-	NYSE	5
 etf	DOCK	Corgi Ports, Rail & Freight ETF	-	USD	2	0	-	Cboe BZX	2
 equity	DOCN	DigitalOcean Holdings, Inc.	-	USD	2	0	-	NYSE	5
@@ -2926,7 +2924,7 @@ etf	DWUS	AdvisorShares Dorsey Wright FSM US Core ETF	-	USD	2	0	-	NASDAQ	-
 etf	DWWN	Principal Long Duration ETF	-	USD	2	0	-	Cboe BZX	1
 etf	DWX	State Street SPDR S&P International Dividend ETF	-	USD	2	0	-	NYSE Arca	2
 equity	DX	Dynex Capital, Inc.	-	USD	2	0	-	NYSE	4
-equity	DXC	DXC Technology Company	-	USD	2	0	-	NYSE	4
+equity	DXC	DXC Technology Company	-	USD	2	0	-	NYSE	3
 equity	DXCM	DexCom, Inc.	-	USD	2	0	-	NASDAQ	6
 etf	DXD	ProShares UltraShort Dow30	-	USD	2	0	-	NYSE Arca	4
 etf	DXIV	Dimensional International Vector Equity ETF	-	USD	2	0	-	NYSE Arca	1
@@ -3010,7 +3008,7 @@ etf	EDOW	First Trust Dow 30 Equal Weight ETF	-	USD	2	0	-	NYSE Arca	-
 equity	EDRY	EuroDry Ltd.	-	USD	2	0	-	NASDAQ	2
 equity	EDSA	Edesa Biotech, Inc.	-	USD	2	0	-	NASDAQ	1
 equity	EDTK	Skillful Craftsman Education Technology Limited	-	USD	2	0	-	NASDAQ	1
-equity	EDU	New Oriental Education & Technology Group, Inc. Sponsored ADR representing 10 Ordinary Share (Cayman Islands)	-	USD	2	0	-	NYSE	4
+equity	EDU	New Oriental Education & Technology Group, Inc. Sponsored ADR representing 10 Ordinary Share (Cayman Islands)	-	USD	2	0	-	NYSE	5
 equity	EDUC	Educational Development Corporation	-	USD	2	0	-	NASDAQ	1
 etf	EDV	Vanguard Extended Duration Treasury ETF	-	USD	2	0	-	NYSE Arca	5
 equity	EDVA	Endovia Health Sciences, Inc.	-	USD	2	0	-	NYSE American	1
@@ -3092,7 +3090,7 @@ etf	EIRL	iShares MSCI Ireland ETF	-	USD	2	0	-	NYSE Arca	3
 etf	EIS	iShares MSCI Israel ETF	-	USD	2	0	-	NYSE Arca	3
 equity	EIX	Edison International	-	USD	2	0	-	NYSE	6
 etf	EJAN	Innovator Emerging Markets Power Buffer ETF January	-	USD	2	0	-	NYSE Arca	-
-equity	EJH	E-Home Household Service Holdings Limited	-	USD	2	0	-	NASDAQ	2
+equity	EJH	E-Home Household Service Holdings Limited	-	USD	2	0	-	NASDAQ	1
 etf	EJUL	Innovator Emerging Markets Power Buffer ETF July	-	USD	2	0	-	NYSE Arca	-
 etf	EKG	First Trust Nasdaq Lux Digital Health Solutions ETF	-	USD	2	0	-	NASDAQ	-
 equity	EL	Estee Lauder Companies, Inc. (The)	-	USD	2	0	-	NYSE	6
@@ -3111,12 +3109,12 @@ etf	ELIL	Direxion Daily LLY Bull 2X ETF	-	USD	2	0	-	NASDAQ	3
 equity	ELLO	Ellomay Capital Ltd Ordinary Shares (Israel)	-	USD	2	0	-	NYSE American	2
 etf	ELM	Elm Market Navigator ETF	-	USD	2	0	-	NYSE Arca	2
 equity	ELMD	Electromed, Inc.	-	USD	2	0	-	NYSE American	2
-equity	ELMT	The Elmet Group Co.	-	USD	2	0	-	NASDAQ	3
+equity	ELMT	The Elmet Group Co.	-	USD	2	0	-	NASDAQ	2
 equity	ELOG	Eastern International Ltd.	-	USD	2	0	-	NASDAQ	1
 etf	ELOL	Leverage Shares 100% TSLA AND 100% SPCX Daily ETF	-	USD	2	0	-	NASDAQ	1
 equity	ELOX	Eloxx Pharmaceuticals, Inc.	-	USD	2	0	-	NASDAQ	1
 equity	ELPW	Elong Power Holding Limited	-	USD	2	0	-	NASDAQ	1
-equity	ELRY	Elroy Air, Inc.	-	USD	2	0	-	NASDAQ	2
+equity	ELRY	Elroy Air, Inc.	-	USD	2	0	-	NASDAQ	3
 equity	ELS	Equity Lifestyle Properties, Inc.	-	USD	2	0	-	NYSE	5
 equity	ELTK	Eltek Ltd.	-	USD	2	0	-	NASDAQ	1
 equity	ELTX	Elicio Therapeutics, Inc.	-	USD	2	0	-	NASDAQ	1
@@ -3128,7 +3126,7 @@ equity	ELVR	Elevra Lithium Limited	-	USD	2	0	-	NASDAQ	2
 equity	ELWT	Elauwit Connection, Inc.	-	USD	2	0	-	NASDAQ	1
 equity	EMA	Emera Incorporated Common Shares	-	USD	2	0	-	NYSE	5
 etf	EMAG	Emerging Markets AI Mag 3 ETF	-	USD	2	0	-	NASDAQ	-
-equity	EMAT	Evolution Metals & Technologies Corp.	-	USD	2	0	-	NASDAQ	3
+equity	EMAT	Evolution Metals & Technologies Corp.	-	USD	2	0	-	NASDAQ	2
 etf	EMAU	Corgi Emerging Markets Equities 15% Structured Buffer ETF	-	USD	2	0	-	Cboe BZX	1
 etf	EMB	iShares J.P. Morgan USD Emerging Markets Bond ETF	-	USD	2	0	-	NASDAQ	7
 equity	EMBC	Embecta Corp.	-	USD	2	0	-	NASDAQ	2
@@ -3342,7 +3340,7 @@ equity	ETV	Eaton Vance Corporation Eaton Vance Tax-Managed Buy-Write Opportuniti
 equity	ETW	Eaton Vance Corporation Eaton Vance Tax-Managed Global Buy-Write Opportunites Fund Common Shares of Beneficial Interest	-	USD	2	0	-	NYSE	3
 equity	ETX	Eaton Vance Municipal Income 2028 Term Trust Common Shares of Beneficial Interest	-	USD	2	0	-	NYSE	2
 equity	ETY	Eaton Vance Tax-Managed Diversified Equity Income Fund Common Shares of Beneficial Interest,	-	USD	2	0	-	NYSE	-
-equity	EU	enCore Energy Corp.	-	USD	2	0	-	NASDAQ	2
+equity	EU	enCore Energy Corp.	-	USD	2	0	-	NASDAQ	1
 etf	EUAD	Select STOXX Europe Aerospace & Defense ETF	-	USD	2	0	-	Cboe BZX	4
 equity	EUDA	Euda Health Holdings Limited	-	USD	2	0	-	NASDAQ	1
 etf	EUDG	WisdomTree Europe Quality Dividend Growth Fund	-	USD	2	0	-	NYSE Arca	2
@@ -3450,7 +3448,7 @@ etf	EYES	Corgi Data & Surveillance ETF	-	USD	2	0	-	Cboe BZX	1
 etf	EYLD	Cambria Emerging Shareholder Yield ETF	-	USD	2	0	-	Cboe BZX	4
 equity	EYPT	EyePoint, Inc.	-	USD	2	0	-	NASDAQ	1
 etf	EZA	iShares MSCI South Africa Index Fund	-	USD	2	0	-	NYSE Arca	3
-etf	EZBC	Franklin Templeton Digital Holdings Trust Shares of Franklin Bitcoin ETF	-	USD	2	0	-	Cboe BZX	7
+etf	EZBC	Franklin Templeton Digital Holdings Trust Shares of Franklin Bitcoin ETF	-	USD	2	0	-	Cboe BZX	6
 etf	EZET	Franklin Ethereum ETF	-	USD	2	0	-	Cboe BZX	4
 equity	EZGO	EZGO Technologies Ltd.	-	USD	2	0	-	NASDAQ	1
 etf	EZJ	ProShares Ultra MSCI Japan	-	USD	2	0	-	NYSE Arca	1
@@ -3772,7 +3770,7 @@ etf	FLN	First Trust Latin America AlphaDEX Fund	-	USD	2	0	-	NASDAQ	3
 equity	FLNA	Filana Therapeutics, Inc.	-	USD	2	0	-	NASDAQ	1
 equity	FLNC	Fluence Energy, Inc.	-	USD	2	0	-	NASDAQ	3
 equity	FLNG	FLEX LNG Ltd.	-	USD	2	0	-	NYSE	3
-equity	FLNT	Fluent, Inc.	-	USD	2	0	-	NASDAQ	1
+equity	FLNT	Fluent, Inc.	-	USD	2	0	-	NASDAQ	2
 equity	FLO	Flowers Foods, Inc.	-	USD	2	0	-	NYSE	3
 equity	FLOC	Flowco Holdings Inc. Class A	-	USD	2	0	-	NYSE	3
 etf	FLOT	iShares Floating Rate Bond ETF	-	USD	2	0	-	Cboe BZX	7
@@ -3875,7 +3873,7 @@ equity	FOR	Forestar Group Inc	-	USD	2	0	-	NYSE	3
 etf	FORH	Formidable ETF	-	USD	2	0	-	Cboe BZX	1
 equity	FORM	FormFactor, Inc.	-	USD	2	0	-	NASDAQ	4
 equity	FORR	Forrester Research, Inc.	-	USD	2	0	-	NASDAQ	2
-equity	FOSL	Fossil Group, Inc.	-	USD	2	0	-	NASDAQ	3
+equity	FOSL	Fossil Group, Inc.	-	USD	2	0	-	NASDAQ	2
 etf	FOTO	Tuttle Capital Pure Play Photonics ETF	-	USD	2	0	-	Cboe BZX	4
 equity	FOUR	Shift4 Payments, Inc. Class A	-	USD	2	0	-	NYSE	4
 etf	FOWF	Pacer Solactive Whitney Future of Warfare ETF	-	USD	2	0	-	Cboe BZX	1
@@ -4087,7 +4085,7 @@ equity	GABC	German American Bancorp, Inc.	-	USD	2	0	-	NASDAQ	3
 etf	GABF	Gabelli ETFs Trust Gabelli Financial Services Opportunities ETF	-	USD	2	0	-	NYSE Arca	-
 etf	GAEM	Simplify Gamma Emerging Market Bond ETF	-	USD	2	0	-	NYSE Arca	2
 equity	GAIA	Gaia, Inc.	-	USD	2	0	-	NASDAQ	1
-equity	GAIN	Gladstone Investment Corporation	-	USD	2	0	-	NASDAQ	3
+equity	GAIN	Gladstone Investment Corporation	-	USD	2	0	-	NASDAQ	2
 etf	GAIQ	Guinness Atkinson Global Innovators Fund: ETF Class Shares	-	USD	2	0	-	NYSE Arca	-
 etf	GAL	State Street Global Allocation ETF	-	USD	2	0	-	NYSE Arca	-
 equity	GALT	Galectin Therapeutics Inc.	-	USD	2	0	-	NASDAQ	2
@@ -4097,7 +4095,7 @@ equity	GAME	GameSquare Holdings, Inc.	-	USD	2	0	-	NASDAQ	1
 etf	GAMR	Amplify Video Game Leaders ETF	-	USD	2	0	-	NYSE Arca	2
 equity	GANX	Gain Therapeutics, Inc.	-	USD	2	0	-	NASDAQ	1
 etf	GANZ	Tuttle Capital Thematic ETF	-	USD	2	0	-	Cboe BZX	1
-equity	GAP	Gap, Inc. (The)	-	USD	2	0	-	NYSE	5
+equity	GAP	Gap, Inc. (The)	-	USD	2	0	-	NYSE	4
 etf	GAPR	FT Vest U.S. Equity Moderate Buffer ETF	-	USD	2	0	-	Cboe BZX	2
 etf	GARA	Guinness Atkinson Real Assets Income ETF	-	USD	2	0	-	NYSE Arca	-
 etf	GARP	iShares MSCI USA Quality GARP ETF	-	USD	2	0	-	Cboe BZX	6
@@ -4654,6 +4652,7 @@ equity	HESM	Hess Midstream LP Class A Representing Limited Partner Interests	-	U
 etf	HEWJ	iShares Currency Hedged MSCI Japan ETF	-	USD	2	0	-	NYSE Arca	4
 etf	HEZU	iShares Currency Hedged MSCI Eurozone ETF	-	USD	2	0	-	NYSE Arca	3
 etf	HF	DGA Core Plus Absolute Return ETF	-	USD	2	0	-	NYSE	-
+etf	HFA	NAA Allocation ETF	-	USD	2	0	-	Cboe BZX	3
 equity	HFBL	Home Federal Bancorp, Inc. of Louisiana	-	USD	2	0	-	NASDAQ	1
 etf	HFEQ	Unlimited HFEQ Equity Long/Short ETF	-	USD	2	0	-	NYSE	-
 equity	HFFG	HF Foods Group Inc.	-	USD	2	0	-	NASDAQ	1
@@ -4757,7 +4756,7 @@ equity	HOS	Hornbeck Offshore Services, Inc.	-	USD	2	0	-	NYSE	3
 equity	HOST	Host Digital Inc. Class A	-	USD	2	0	-	NYSE American	1
 equity	HOUR	Hour Loop, Inc.	-	USD	2	0	-	NASDAQ	1
 equity	HOV	Hovnanian Enterprises, Inc. Class A	-	USD	2	0	-	NYSE	2
-equity	HOVR	New Horizon Aircraft Ltd.	-	USD	2	0	-	NASDAQ	1
+equity	HOVR	New Horizon Aircraft Ltd.	-	USD	2	0	-	NASDAQ	2
 equity	HOWL	Werewolf Therapeutics, Inc.	-	USD	2	0	-	NASDAQ	1
 etf	HOYY	GraniteShares YieldBOOST HOOD ETF	-	USD	2	0	-	NASDAQ	1
 equity	HP	Helmerich & Payne, Inc.	-	USD	2	0	-	NYSE	4
@@ -4810,13 +4809,13 @@ equity	HTFL	Heartflow, Inc.	-	USD	2	0	-	NASDAQ	4
 equity	HTGC	Hercules Capital, Inc.	-	USD	2	0	-	NYSE	4
 equity	HTH	Hilltop Holdings Inc.	-	USD	2	0	-	NYSE	3
 equity	HTLD	Heartland Express, Inc.	-	USD	2	0	-	NASDAQ	3
-equity	HTLM	HomesToLife Ltd	-	USD	2	0	-	NASDAQ	2
+equity	HTLM	HomesToLife Ltd	-	USD	2	0	-	NASDAQ	1
 equity	HTO	H2O America	-	USD	2	0	-	NASDAQ	4
 equity	HTOO	Fusion Fuel Green PLC	-	USD	2	0	-	NASDAQ	1
 etf	HTRB	Hartford Total Return Bond ETF	-	USD	2	0	-	NYSE Arca	4
 etf	HTUS	Hull Tactical US ETF	-	USD	2	0	-	Cboe BZX	4
 equity	HTZ	Hertz Global Holdings, Inc	-	USD	2	0	-	NASDAQ	2
-equity	HUBB	Hubbell Inc	-	USD	2	0	-	NYSE	5
+equity	HUBB	Hubbell Inc	-	USD	2	0	-	NYSE	6
 equity	HUBC	Hub Cyber Security Ltd.	-	USD	2	0	-	NASDAQ	1
 equity	HUBG	Hub Group, Inc.	-	USD	2	0	-	NASDAQ	3
 equity	HUBS	HubSpot, Inc.	-	USD	2	0	-	NYSE	5
@@ -5199,7 +5198,7 @@ etf	INDH	WisdomTree India Hedged Equity Fund	-	USD	2	0	-	NASDAQ	-
 equity	INDI	indie Semiconductor, Inc.	-	USD	2	0	-	NASDAQ	2
 etf	INDL	Direxion Daily MSCI India Bull 2X ETF	-	USD	2	0	-	NYSE Arca	2
 equity	INDO	Indonesia Energy Corporation Limited	-	USD	2	0	-	NYSE American	1
-equity	INDP	Indaptus Therapeutics, Inc.	-	USD	2	0	-	NASDAQ	2
+equity	INDP	Indaptus Therapeutics, Inc.	-	USD	2	0	-	NASDAQ	3
 etf	INDQ	Pacer ActiveAlpha India Quality ETF	-	USD	2	0	-	NASDAQ	-
 etf	INDS	Pacer Industrial Real Estate ETF	-	USD	2	0	-	NYSE Arca	2
 etf	INDY	iShares India 50 ETF	-	USD	2	0	-	NASDAQ	3
@@ -5395,7 +5394,7 @@ equity	ITRG	Integra Resources Corp. Common Shares	-	USD	2	0	-	NYSE American	2
 equity	ITRI	Itron, Inc.	-	USD	2	0	-	NASDAQ	4
 equity	ITRN	Ituran Location and Control Ltd.	-	USD	2	0	-	NASDAQ	3
 equity	ITT	ITT Inc.	-	USD	2	0	-	NYSE	5
-equity	ITW	Illinois Tool Works Inc.	-	USD	2	0	-	NYSE	7
+equity	ITW	Illinois Tool Works Inc.	-	USD	2	0	-	NYSE	6
 etf	ITWO	ProShares Russell 2000 High Income ETF	-	USD	2	0	-	Cboe BZX	3
 etf	IUS	Invesco RAFI Strategic US ETF	-	USD	2	0	-	NASDAQ	3
 etf	IUSB	iShares Core Universal USD Bond ETF	-	USD	2	0	-	NASDAQ	6
@@ -5501,7 +5500,6 @@ equity	JATT	JATT II Acquisition Corp	-	USD	2	0	-	NASDAQ	-
 etf	JAVA	JPMorgan Active Value ETF	-	USD	2	0	-	NYSE Arca	5
 equity	JAZZ	Jazz Pharmaceuticals plc	-	USD	2	0	-	NASDAQ	5
 etf	JBBB	Janus Henderson B-BBB CLO ETF	-	USD	2	0	-	Cboe BZX	5
-equity	JBDI	JBDI Holdings Limited	-	USD	2	0	-	NASDAQ	1
 equity	JBGS	JBG SMITH Properties Common Shares	-	USD	2	0	-	NYSE	3
 equity	JBHT	J.B. Hunt Transport Services, Inc.	-	USD	2	0	-	NASDAQ	5
 equity	JBI	Janus International Group, Inc.	-	USD	2	0	-	NYSE	2
@@ -5773,7 +5771,7 @@ etf	KJAN	Innovator U.S. Small Cap Power Buffer ETF	-	USD	2	0	-	Cboe BZX	3
 etf	KJUL	Innovator U.S. Small Cap Power Buffer ETF	-	USD	2	0	-	Cboe BZX	3
 etf	KJUN	Innovator U.S. Small Cap Power Buffer ETF	-	USD	2	0	-	Cboe BZX	3
 equity	KKR	KKR & Co. Inc.	-	USD	2	0	-	NYSE	7
-equity	KLAC	KLA Corporation	-	USD	2	0	-	NASDAQ	8
+equity	KLAC	KLA Corporation	-	USD	2	0	-	NASDAQ	7
 etf	KLAG	Leverage Shares 2x Long KLAC Daily ETF	-	USD	2	0	-	NASDAQ	1
 equity	KLAR	Klarna Group plc	-	USD	2	0	-	NYSE	5
 equity	KLC	KinderCare Learning Companies, Inc.	-	USD	2	0	-	NYSE	2
@@ -5824,7 +5822,7 @@ etf	KOMP	State Street SPDR S&P Kensho New Economies Composite ETF	-	USD	2	0	-	NY
 etf	KONG	Formidable Fortress ETF	-	USD	2	0	-	Cboe BZX	1
 etf	KOOL	North Shore Equity Rotation ETF	-	USD	2	0	-	NYSE Arca	1
 equity	KOP	Koppers Holdings Inc.	-	USD	2	0	-	NYSE	3
-equity	KOPN	Kopin Corporation	-	USD	2	0	-	NASDAQ	3
+equity	KOPN	Kopin Corporation	-	USD	2	0	-	NASDAQ	2
 etf	KORP	American Century Diversified Corporate Bond ETF	-	USD	2	0	-	NYSE Arca	3
 etf	KORU	Direxion Daily South Korea Bull 3X ETF	-	USD	2	0	-	NYSE Arca	7
 equity	KOS	Kosmos Energy Ltd. Common Shares (DE)	-	USD	2	0	-	NYSE	3
@@ -5956,7 +5954,7 @@ etf	LCTD	iShares World ex U.S. Carbon Transition Readiness Aware Active ETF	-	US
 etf	LCTO	Kurv U.S. Large Cap TaxOptimized ETF	-	USD	2	0	-	Cboe BZX	1
 etf	LCTU	iShares U.S. Carbon Transition Readiness Aware Active ETF	-	USD	2	0	-	NYSE Arca	3
 equity	LCTX	Lineage Cell Therapeutics, Inc.	-	USD	2	0	-	NYSE American	2
-equity	LCU	Lion Copper Corp.	-	USD	2	0	-	NASDAQ	1
+equity	LCU	Lion Copper Corp.	-	USD	2	0	-	NASDAQ	2
 equity	LCUT	Lifetime Brands, Inc.	-	USD	2	0	-	NASDAQ	2
 etf	LDDR	LifeX 2035 Income Bucket ETF	-	USD	2	0	-	Cboe BZX	1
 etf	LDEM	iShares ESG MSCI EM Leaders ETF	-	USD	2	0	-	NASDAQ	1
@@ -5983,7 +5981,7 @@ equity	LEN	Lennar Corporation Class A	-	USD	2	0	-	NYSE	5
 equity	LEN.B	Lennar Corporation	-	USD	2	0	-	NYSE	5
 etf	LEND	SEI High Yield Bond & Alternative Credit ETF	-	USD	2	0	-	NASDAQ	2
 etf	LENS	Sarmaya Thematic ETF	-	USD	2	0	-	Cboe BZX	3
-equity	LENZ	LENZ Therapeutics, Inc.	-	USD	2	0	-	NASDAQ	2
+equity	LENZ	LENZ Therapeutics, Inc.	-	USD	2	0	-	NASDAQ	1
 equity	LEO	BNY Mellon Strategic Municipals, Inc.	-	USD	2	0	-	NYSE	2
 equity	LEU	Centrus Energy Corp. Class A	-	USD	2	0	-	NYSE	3
 etf	LEUX	Tradr 2X Long LEU Daily ETF	-	USD	2	0	-	Cboe BZX	3
@@ -6190,10 +6188,10 @@ etf	LTPZ	Pimco 15  Year U.S. TIPS Index Exchange-Traded Fund	-	USD	2	0	-	NYSE Ar
 equity	LTRN	Lantern Pharma Inc.	-	USD	2	0	-	NASDAQ	1
 equity	LTRX	Lantronix, Inc.	-	USD	2	0	-	NASDAQ	2
 etf	LTTI	FT Vest 20+ Year Treasury & Target Income ETF	-	USD	2	0	-	NYSE Arca	-
-equity	LUCD	Lucid Diagnostics Inc.	-	USD	2	0	-	NASDAQ	2
+equity	LUCD	Lucid Diagnostics Inc.	-	USD	2	0	-	NASDAQ	1
 equity	LUCK	Lucky Strike Entertainment Corporation Class A	-	USD	2	0	-	NYSE	2
 equity	LUCY	Innovative Eyewear, Inc.	-	USD	2	0	-	NASDAQ	1
-equity	LUD	Luda Technology Group Limited	-	USD	2	0	-	NYSE American	1
+equity	LUD	Luda Technology Group Limited	-	USD	2	0	-	NYSE American	2
 etf	LULG	Leverage Shares 2X Long LULU Daily ETF	-	USD	2	0	-	NASDAQ	2
 equity	LULU	lululemon athletica inc.	-	USD	2	0	-	NASDAQ	5
 etf	LUMA	KraneShares Photonic and Optical ETF	-	USD	2	0	-	NYSE Arca	-
@@ -6201,7 +6199,7 @@ equity	LUMN	Lumen Technologies, Inc.	-	USD	2	0	-	NASDAQ	4
 etf	LUNC	Longnook Uncommon Compounders ETF	-	USD	2	0	-	NYSE Arca	-
 equity	LUNG	Pulmonx Corporation	-	USD	2	0	-	NASDAQ	2
 etf	LUNL	Defiance Daily Target 2X Long LUNR ETF	-	USD	2	0	-	Cboe BZX	4
-equity	LUNR	Intuitive Machines, Inc.	-	USD	2	0	-	NASDAQ	4
+equity	LUNR	Intuitive Machines, Inc.	-	USD	2	0	-	NASDAQ	3
 equity	LUV	Southwest Airlines Company	-	USD	2	0	-	NYSE	5
 etf	LVDS	JPMorgan Fundamental Data Science Large Value ETF	-	USD	2	0	-	NASDAQ	2
 etf	LVHD	Franklin U.S. Low Volatility High Dividend Index ETF	-	USD	2	0	-	NASDAQ	-
@@ -6304,7 +6302,7 @@ etf	MBBB	VanEck Moody's Analytics BBB Corporate Bond ETF	-	USD	2	0	-	Cboe BZX	1
 equity	MBBC	Marathon Bancorp, Inc.	-	USD	2	0	-	NASDAQ	1
 equity	MBC	MasterBrand, Inc.	-	USD	2	0	-	NYSE	3
 etf	MBCE	Monarch Blue Chips Elite Index ETF	-	USD	2	0	-	Cboe BZX	3
-equity	MBGL	Mobility Global Inc.	-	USD	2	0	-	NYSE	4
+equity	MBGL	Mobility Global Inc.	-	USD	2	0	-	NYSE	5
 equity	MBI	MBIA Inc.	-	USD	2	0	-	NYSE	2
 equity	MBIN	Merchants Bancorp	-	USD	2	0	-	NASDAQ	3
 equity	MBIO	Mustang Bio, Inc.	-	USD	2	0	-	NASDAQ	1
@@ -6818,7 +6816,7 @@ etf	MYCO	State Street My2035 Corporate Bond ETF	-	USD	2	0	-	NASDAQ	2
 etf	MYCP	State Street My2036 Corporate Bond ETF	-	USD	2	0	-	NASDAQ	-
 equity	MYE	Myers Industries, Inc.	-	USD	2	0	-	NYSE	3
 equity	MYFW	First Western Financial, Inc.	-	USD	2	0	-	NASDAQ	2
-equity	MYGN	Myriad Genetics, Inc.	-	USD	2	0	-	NASDAQ	2
+equity	MYGN	Myriad Genetics, Inc.	-	USD	2	0	-	NASDAQ	3
 etf	MYHA	State Street My2027 High Yield Corporate Bond ETF	-	USD	2	0	-	NASDAQ	-
 etf	MYHB	State Street My2028 High Yield Corporate Bond ETF	-	USD	2	0	-	NASDAQ	-
 etf	MYHC	State Street My2029 High Yield Corporate Bond ETF	-	USD	2	0	-	NASDAQ	1
@@ -6906,7 +6904,7 @@ equity	NBTX	Nanobiotix S.A.	-	USD	2	0	-	NASDAQ	3
 equity	NBXG	Neuberger Next Generation Connectivity Fund Inc.	-	USD	2	0	-	NYSE	-
 equity	NC	NACCO Industries, Inc.	-	USD	2	0	-	NYSE	2
 equity	NCA	Nuveen California Municipal Income Fund	-	USD	2	0	-	NYSE	-
-equity	NCDL	Nuveen Churchill Direct Lending Corp.	-	USD	2	0	-	NYSE	3
+equity	NCDL	Nuveen Churchill Direct Lending Corp.	-	USD	2	0	-	NYSE	2
 equity	NCEL	NewcelX Ltd.	-	USD	2	0	-	NASDAQ	1
 equity	NCEW	New Century Logistics (BVI) Limited	-	USD	2	0	-	NASDAQ	1
 equity	NCI	Neo-Concept International Group Holdings Limited	-	USD	2	0	-	NASDAQ	1
@@ -7009,7 +7007,7 @@ etf	NIHI	NEOS MSCI EAFE High Income ETF	-	USD	2	0	-	Cboe BZX	4
 equity	NIKI	Niki BioSolutions, Inc.	-	USD	2	0	-	NASDAQ	1
 etf	NIKL	Sprott Nickel Miners ETF	-	USD	2	0	-	NASDAQ	2
 equity	NIM	Nuveen Select Maturities Municipal Fund	-	USD	2	0	-	NYSE	-
-equity	NINE	Nine Energy Service, Inc.	-	USD	2	0	-	NYSE American	2
+equity	NINE	Nine Energy Service, Inc.	-	USD	2	0	-	NYSE American	1
 etf	NIOG	Leverage Shares 2X Long NIO Daily ETF	-	USD	2	0	-	NASDAQ	3
 equity	NIQ	NIQ Global Intelligence plc	-	USD	2	0	-	NYSE	4
 etf	NISM	NYLIM International Small-Mid Cap Equity ETF	-	USD	2	0	-	NYSE Arca	2
@@ -7060,7 +7058,7 @@ equity	NNBR	NN, Inc.	-	USD	2	0	-	NASDAQ	2
 equity	NNE	Nano Nuclear Energy Inc.	-	USD	2	0	-	NASDAQ	2
 equity	NNI	Nelnet, Inc.	-	USD	2	0	-	NYSE	4
 equity	NNN	NNN REIT, Inc.	-	USD	2	0	-	NYSE	5
-equity	NNNN	Anbio Biotechnology	-	USD	2	0	-	NASDAQ	2
+equity	NNNN	Anbio Biotechnology	-	USD	2	0	-	NASDAQ	3
 etf	NNOV	Innovator Growth-100 Power Buffer ETF	-	USD	2	0	-	Cboe BZX	4
 equity	NNOX	NANO-X IMAGING LTD	-	USD	2	0	-	NASDAQ	1
 equity	NNVC	NanoViricides, Inc.	-	USD	2	0	-	NYSE American	1
@@ -7141,7 +7139,7 @@ equity	NTB	Bank of N.T. Butterfield & Son Limited (The) Voting	-	USD	2	0	-	NYSE	
 equity	NTCL	NETCLASS TECHNOLOGY INC	-	USD	2	0	-	NASDAQ	1
 etf	NTCR	Nuveen Technology & Infrastructure Credit ETF	-	USD	2	0	-	NASDAQ	-
 equity	NTCT	NetScout Systems, Inc.	-	USD	2	0	-	NASDAQ	4
-equity	NTGR	NETGEAR, Inc.	-	USD	2	0	-	NASDAQ	3
+equity	NTGR	NETGEAR, Inc.	-	USD	2	0	-	NASDAQ	2
 equity	NTH	Nth Cycle Holdings, Inc.	-	USD	2	0	-	NYSE	-
 equity	NTHI	NeOnc Technologies Holdings, Inc.	-	USD	2	0	-	NASDAQ	1
 equity	NTIC	Northern Technologies International Corporation	-	USD	2	0	-	NASDAQ	1
@@ -7407,8 +7405,8 @@ equity	OMEX	Odyssey Marine Exploration, Inc.	-	USD	2	0	-	NASDAQ	1
 equity	OMF	OneMain Holdings, Inc.	-	USD	2	0	-	NYSE	4
 etf	OMFL	Invesco Russell 1000 Dynamic Multifactor ETF	-	USD	2	0	-	Cboe BZX	5
 etf	OMFS	Invesco Russell 2000 Dynamic Multifactor ETF	-	USD	2	0	-	Cboe BZX	3
-equity	OMH	Ohmyhome Limited	-	USD	2	0	-	NASDAQ	1
 equity	OMSE	OMS Energy Technologies Inc.	-	USD	2	0	-	NASDAQ	2
+equity	OMSW	Ohmyswift Limited	-	USD	2	0	-	NASDAQ	-
 equity	ON	ON Semiconductor Corporation	-	USD	2	0	-	NASDAQ	6
 equity	ONB	Old National Bancorp	-	USD	2	0	-	NASDAQ	5
 equity	ONCH	1RT Acquisition Corp.	-	USD	2	0	-	NASDAQ	-
@@ -7440,7 +7438,7 @@ equity	ONT	Onterris, Inc.	-	USD	2	0	-	NYSE	3
 equity	ONTO	Onto Innovation Inc.	-	USD	2	0	-	NYSE	5
 etf	ONTX	Corgi ONTO 2x Daily ETF	-	USD	2	0	-	Cboe BZX	1
 etf	ONX	Tradr 2X Long ON Daily ETF	-	USD	2	0	-	Cboe BZX	1
-equity	OOMA	Ooma, Inc.	-	USD	2	0	-	NYSE	2
+equity	OOMA	Ooma, Inc.	-	USD	2	0	-	NYSE	3
 etf	OOSP	Obra Opportunistic Structured Products ETF	-	USD	2	0	-	NYSE Arca	-
 equity	OPAD	Offerpad Solutions Inc.	-	USD	2	0	-	NASDAQ	1
 equity	OPAL	OPAL Fuels Inc.	-	USD	2	0	-	NASDAQ	2
@@ -7628,7 +7626,7 @@ equity	PBF	PBF Energy Inc. Class A	-	USD	2	0	-	NYSE	5
 etf	PBFB	PGIM S&P 500 Buffer 20 ETF	-	USD	2	0	-	Cboe BZX	1
 etf	PBFR	PGIM Laddered S&P 500 Buffer 20 ETF	-	USD	2	0	-	Cboe BZX	3
 equity	PBFS	Pioneer Bancorp, Inc.	-	USD	2	0	-	NASDAQ	2
-equity	PBH	Prestige Consumer Healthcare Inc.	-	USD	2	0	-	NYSE	4
+equity	PBH	Prestige Consumer Healthcare Inc.	-	USD	2	0	-	NYSE	3
 equity	PBHC	Pathfinder Bancorp, Inc.	-	USD	2	0	-	NASDAQ	1
 equity	PBI	Pitney Bowes Inc.	-	USD	2	0	-	NYSE	3
 etf	PBJ	Invesco Food & Beverage ETF	-	USD	2	0	-	NYSE Arca	2
@@ -7912,7 +7910,7 @@ equity	PMT	PennyMac Mortgage Investment Trust Common Shares of Beneficial Intere
 etf	PMTL	First Trust Indxx Quality Precious Metals Miners ETF	-	USD	2	0	-	NYSE Arca	2
 equity	PMTR	Perimeter Acquisition Corp. I	-	USD	2	0	-	NASDAQ	-
 equity	PMTS	CPI Card Group Inc.	-	USD	2	0	-	NASDAQ	2
-equity	PMVP	PMV Pharmaceuticals, Inc.	-	USD	2	0	-	NASDAQ	1
+equity	PMVP	PMV Pharmaceuticals, Inc.	-	USD	2	0	-	NASDAQ	2
 equity	PN	PN Smart Energy Limited	-	USD	2	0	-	NASDAQ	1
 equity	PNAQ	Pinnacle Acquisition Corporation Class A	-	USD	2	0	-	NYSE	-
 equity	PNBK	Patriot National Bancorp Inc.	-	USD	2	0	-	NASDAQ	2
@@ -8024,7 +8022,7 @@ equity	PRU	Prudential Financial, Inc.	-	USD	2	0	-	NYSE	6
 equity	PRVA	Privia Health Group, Inc.	-	USD	2	0	-	NASDAQ	4
 etf	PRVS	Parnassus Value Select ETF	-	USD	2	0	-	NYSE	1
 etf	PRXG	Praxis Impact Large Cap Growth ETF	-	USD	2	0	-	NYSE Arca	3
-etf	PRXI	Praxis Impact International ETF	-	USD	2	0	-	NYSE Arca	2
+etf	PRXI	Praxis Impact International ETF	-	USD	2	0	-	NYSE Arca	3
 etf	PRXV	Praxis Impact Large Cap Value ETF	-	USD	2	0	-	NYSE Arca	3
 equity	PRZO	ParaZero Technologies Ltd.	-	USD	2	0	-	NASDAQ	1
 equity	PS	Pershing Square Inc.	-	USD	2	0	-	NYSE	5
@@ -8244,7 +8242,7 @@ etf	QLVE	Northern Trust Emerging Markets Quality Low Volatility ETF	-	USD	2	0	-	
 equity	QLYS	Qualys, Inc.	-	USD	2	0	-	NASDAQ	5
 etf	QMAG	FT Vest Nasdaq-100 Moderate Buffer ETF	-	USD	2	0	-	Cboe BZX	2
 etf	QMAR	FT Vest Nasdaq-100 Buffer ETF	-	USD	2	0	-	Cboe BZX	2
-equity	QMCO	Quantum Corporation	-	USD	2	0	-	NASDAQ	2
+equity	QMCO	Quantum Corporation	-	USD	2	0	-	NASDAQ	3
 etf	QMFE	FT Vest Nasdaq-100 Moderate Buffer ETF	-	USD	2	0	-	Cboe BZX	1
 etf	QMID	WisdomTree U.S. MidCap Quality Growth Fund	-	USD	2	0	-	NASDAQ	-
 equity	QMLS	QumulusAI, Inc.	-	USD	2	0	-	NASDAQ	1
@@ -8575,7 +8573,7 @@ etf	RKSG	Ruk Strategic Growth ETF	-	USD	2	0	-	NYSE Arca	-
 equity	RKT	Rocket Companies, Inc. Class A	-	USD	2	0	-	NYSE	6
 equity	RKTO	Rocket One Inc.	-	USD	2	0	-	NASDAQ	1
 etf	RKX	Corgi RKLB 2x Daily ETF	-	USD	2	0	-	Cboe BZX	1
-equity	RL	Ralph Lauren Corporation	-	USD	2	0	-	NYSE	6
+equity	RL	Ralph Lauren Corporation	-	USD	2	0	-	NYSE	5
 equity	RLAY	Relay Therapeutics, Inc.	-	USD	2	0	-	NASDAQ	4
 equity	RLGT	Radiant Logistics, Inc.	-	USD	2	0	-	NYSE American	2
 equity	RLI	RLI Corp. Common Stock (DE)	-	USD	2	0	-	NYSE	4
@@ -8764,7 +8762,7 @@ equity	RXT	Rackspace Technology, Inc.	-	USD	2	0	-	NASDAQ	2
 equity	RY	Royal Bank Of Canada	-	USD	2	0	-	NYSE	8
 equity	RYAM	Rayonier Advanced Materials Inc.	-	USD	2	0	-	NYSE	2
 equity	RYAN	Ryan Specialty Holdings, Inc. Class A	-	USD	2	0	-	NYSE	5
-equity	RYDE	Ryde Group Ltd. Class A	-	USD	2	0	-	NYSE American	1
+equity	RYDE	Ryde Group Ltd. Class A	-	USD	2	0	-	NYSE American	4
 equity	RYET	Ruanyun Edai Technology Inc.	-	USD	2	0	-	NASDAQ	1
 etf	RYLD	Global X Russell 2000 Covered Call ETF	-	USD	2	0	-	NYSE Arca	5
 etf	RYLG	Global X Russell 2000 Covered Call & Growth ETF	-	USD	2	0	-	NYSE Arca	1
@@ -8797,7 +8795,7 @@ equity	SAIA	Saia, Inc.	-	USD	2	0	-	NASDAQ	5
 equity	SAIC	Science Applications International Corporation	-	USD	2	0	-	NASDAQ	4
 equity	SAIH	SAIHEAT Limited	-	USD	2	0	-	NASDAQ	1
 equity	SAIL	SailPoint, Inc.	-	USD	2	0	-	NASDAQ	5
-equity	SAIQ	WISeSat.Space Holdings Corp.	-	USD	2	0	-	NASDAQ	1
+equity	SAIQ	WISeSat.Space Holdings Corp.	-	USD	2	0	-	NASDAQ	2
 etf	SALI	Schroders US Autocallable Ladder Income ETF	-	USD	2	0	-	NYSE Arca	-
 equity	SAM	Boston Beer Company, Inc. (The)	-	USD	2	0	-	NYSE	3
 equity	SAMG	Silvercrest Asset Management Group Inc.	-	USD	2	0	-	NASDAQ	2
@@ -8856,6 +8854,7 @@ etf	SCDS	JPMorgan Fundamental Data Science Small Core ETF	-	USD	2	0	-	NASDAQ	-
 etf	SCDV	Bahl & Gaynor Small Cap Dividend ETF	-	USD	2	0	-	NYSE Arca	2
 etf	SCEC	Sterling Capital Enhanced Core Bond ETF	-	USD	2	0	-	Cboe BZX	4
 etf	SCEP	Sterling Capital Hedged Equity Premium Income ETF	-	USD	2	0	-	Cboe BZX	1
+etf	SCFL	Sterling Capital Large Cap Value Focused Factor ETF	-	USD	2	0	-	Cboe BZX	2
 etf	SCHA	Schwab U.S. Small-Cap ETF	-	USD	2	0	-	NYSE Arca	5
 etf	SCHB	Schwab U.S. Broad Market ETF	-	USD	2	0	-	NYSE Arca	6
 etf	SCHC	Schwab International Small-Cap Equity ETF	-	USD	2	0	-	NYSE Arca	5
@@ -8892,6 +8891,7 @@ equity	SCM	Stellus Capital Investment Corporation	-	USD	2	0	-	NYSE	2
 etf	SCMB	Schwab Municipal Bond ETF	-	USD	2	0	-	NYSE Arca	5
 etf	SCMC	Sterling Capital Multi-Strategy Income ETF	-	USD	2	0	-	Cboe BZX	3
 etf	SCMY	Corgi U.S. Small-Cap 15% Structured Buffer ETF	-	USD	2	0	-	Cboe BZX	1
+etf	SCNC	Sterling Capital North Carolina Intermediate Tax-Free ETF	-	USD	2	0	-	Cboe BZX	1
 etf	SCNM	Sterling Capital National Municipal Bond ETF	-	USD	2	0	-	Cboe BZX	1
 equity	SCNX	Scienture Holdings, Inc.	-	USD	2	0	-	NASDAQ	1
 etf	SCO	ProShares UltraShort Bloomberg Crude Oil	-	USD	2	0	-	NYSE Arca	6
@@ -8902,9 +8902,11 @@ equity	SCQC	SPACCircle Acquisition Corp.	-	USD	2	0	-	NASDAQ	-
 etf	SCSB	Sterling Capital Short Duration Bond ETF	-	USD	2	0	-	Cboe BZX	2
 equity	SCSC	ScanSource, Inc.	-	USD	2	0	-	NASDAQ	3
 etf	SCSE	Corgi U.S. Small-Cap 15% Structured Buffer ETF	-	USD	2	0	-	Cboe BZX	-
+etf	SCSV	Sterling Capital Small Cap Value ETF	-	USD	2	0	-	Cboe BZX	2
 equity	SCTX	Scribe Therapeutics Inc.	-	USD	2	0	-	NASDAQ	2
 etf	SCUB	Sterling Capital Ultra Short Bond ETF	-	USD	2	0	-	Cboe BZX	1
 etf	SCUS	Schwab Ultra-Short Income ETF	-	USD	2	0	-	NYSE Arca	3
+etf	SCVA	Sterling Capital Virginia Intermediate Tax-Free ETF	-	USD	2	0	-	Cboe BZX	1
 equity	SCWO	374Water Inc.	-	USD	2	0	-	NASDAQ	1
 etf	SCYB	Schwab High Yield Bond ETF	-	USD	2	0	-	NYSE Arca	5
 equity	SCYX	SCYNEXIS, Inc.	-	USD	2	0	-	NASDAQ	1
@@ -9050,11 +9052,11 @@ etf	SHLD	Global X Defense Tech ETF	-	USD	2	0	-	NYSE Arca	5
 equity	SHLS	Shoals Technologies Group, Inc.	-	USD	2	0	-	NASDAQ	3
 etf	SHM	State Street SPDR Nuveen ICE Short Term Municipal Bond ETF	-	USD	2	0	-	NYSE Arca	5
 equity	SHMD	SCHMID Group N.V.	-	USD	2	0	-	NASDAQ	2
-equity	SHO	Sunstone Hotel Investors, Inc. Sunstone Hotel Investors, Inc. Common Shares	-	USD	2	0	-	NYSE	3
+equity	SHO	Sunstone Hotel Investors, Inc. Sunstone Hotel Investors, Inc. Common Shares	-	USD	2	0	-	NYSE	4
 etf	SHOC	Strive U.S. Semiconductor ETF	-	USD	2	0	-	NYSE	3
 equity	SHOE	Shoe Station Group, Inc.	-	USD	2	0	-	NASDAQ	2
 equity	SHOO	Steven Madden, Ltd.	-	USD	2	0	-	NASDAQ	4
-equity	SHOP	Shopify Inc.	-	USD	2	0	-	NASDAQ	7
+equity	SHOP	Shopify Inc.	-	USD	2	0	-	NASDAQ	8
 equity	SHOT	RMG ML Sports Holdings	-	USD	2	0	-	NASDAQ	-
 equity	SHPH	Shuttle Pharmaceuticals Holdings, Inc.	-	USD	2	0	-	NASDAQ	1
 etf	SHPP	Pacer Industrials and Logistics ETF	-	USD	2	0	-	NYSE Arca	-
@@ -9070,7 +9072,7 @@ etf	SHYD	VanEck Short High Yield Muni ETF	-	USD	2	0	-	Cboe BZX	5
 etf	SHYG	iShares 0-5 Year High Yield Corporate Bond ETF	-	USD	2	0	-	NYSE Arca	6
 etf	SHYL	Xtrackers Short Duration High Yield Bond ETF	-	USD	2	0	-	NYSE Arca	3
 etf	SHYM	iShares Short Duration High Yield Muni Active ETF	-	USD	2	0	-	Cboe BZX	5
-equity	SI	Shoulder Innovations, Inc.	-	USD	2	0	-	NYSE	3
+equity	SI	Shoulder Innovations, Inc.	-	USD	2	0	-	NYSE	2
 equity	SIBN	SI-BONE, Inc.	-	USD	2	0	-	NASDAQ	3
 equity	SID	Companhia Siderurgica Nacional S.A.	-	USD	2	0	-	NYSE	3
 equity	SIDU	Sidus Space, Inc.	-	USD	2	0	-	NASDAQ	2
@@ -9099,7 +9101,7 @@ equity	SION	Sionna Therapeutics, Inc.	-	USD	2	0	-	NASDAQ	2
 etf	SIOO	VistaShares Target 15 S&P 100 Distribution ETF	-	USD	2	0	-	NYSE Arca	1
 equity	SIRI	SiriusXM Holdings Inc.	-	USD	2	0	-	NASDAQ	5
 equity	SITE	SiteOne Landscape Supply, Inc.	-	USD	2	0	-	NYSE	4
-equity	SITM	SiTime Corporation	-	USD	2	0	-	NASDAQ	6
+equity	SITM	SiTime Corporation	-	USD	2	0	-	NASDAQ	5
 etf	SITX	Tradr 2X Long SITM Daily ETF	-	USD	2	0	-	Cboe BZX	3
 etf	SIVR	abrdn Physical Silver Shares ETF	-	USD	2	0	-	NYSE Arca	6
 etf	SIX	Global X Magnificent Six ETF	-	USD	2	0	-	Cboe BZX	4
@@ -9191,7 +9193,7 @@ etf	SLX	VanEck Steel ETF	-	USD	2	0	-	NYSE Arca	3
 equity	SLXN	Silexion Therapeutics Corp	-	USD	2	0	-	NASDAQ	1
 etf	SLYG	State Street SPDR S&P 600 Small Cap Growth ETF	-	USD	2	0	-	NYSE Arca	4
 etf	SLYV	State Street SPDR S&P 600 Small Cap Value ETF	-	USD	2	0	-	NYSE Arca	4
-equity	SM	SM Energy Company	-	USD	2	0	-	NYSE	4
+equity	SM	SM Energy Company	-	USD	2	0	-	NYSE	5
 equity	SMA	SmartStop Self Storage REIT, Inc.	-	USD	2	0	-	NYSE	3
 etf	SMAX	iShares Large Cap Max Buffer Sep ETF	-	USD	2	0	-	Cboe BZX	3
 etf	SMAY	FT Vest U.S. Small Cap Moderate Buffer ETF	-	USD	2	0	-	Cboe BZX	2
@@ -9236,7 +9238,7 @@ etf	SMN	ProShares UltraShort Materials	-	USD	2	0	-	NYSE Arca	-
 etf	SMNG	xETFs Samsung Group ETF	-	USD	2	0	-	NASDAQ	3
 etf	SMOG	VanEck Low Carbon Energy ETF	-	USD	2	0	-	NYSE Arca	1
 etf	SMOM	Symmetry Panoramic Sector Momentum ETF	-	USD	2	0	-	NASDAQ	2
-etf	SMOT	VanEck Morningstar SMID Moat ETF	-	USD	2	0	-	Cboe BZX	2
+etf	SMOT	VanEck Morningstar SMID Moat ETF	-	USD	2	0	-	Cboe BZX	3
 etf	SMOX	Horizon Small/Mid Cap Core Equity ETF	-	USD	2	0	-	NYSE Arca	3
 equity	SMP	Standard Motor Products, Inc.	-	USD	2	0	-	NYSE	3
 equity	SMPL	The Simply Good Foods Company	-	USD	2	0	-	NASDAQ	3
@@ -9322,7 +9324,7 @@ etf	SOLZ	Solana ETF	-	USD	2	0	-	NASDAQ	4
 equity	SON	Sonoco Products Company	-	USD	2	0	-	NYSE	4
 equity	SONM	DNA X, Inc.	-	USD	2	0	-	NASDAQ	1
 equity	SONO	Sonos, Inc.	-	USD	2	0	-	NASDAQ	3
-equity	SOPH	SOPHiA GENETICS SA	-	USD	2	0	-	NASDAQ	2
+equity	SOPH	SOPHiA GENETICS SA	-	USD	2	0	-	NASDAQ	3
 equity	SOR	Source Capital, Inc. Cmn Shs of BI	-	USD	2	0	-	NYSE	2
 equity	SORA	AsiaStrategy	-	USD	2	0	-	NASDAQ	1
 equity	SORN	Soren Acquisition Corp.	-	USD	2	0	-	NASDAQ	-
@@ -9552,7 +9554,7 @@ equity	STN	Stantec Inc	-	USD	2	0	-	NYSE	5
 etf	STNC	Hennessy Sustainable ETF	-	USD	2	0	-	NASDAQ	-
 equity	STNE	StoneCo Ltd.	-	USD	2	0	-	NASDAQ	3
 equity	STNG	Scorpio Tankers Inc. Common Shares	-	USD	2	0	-	NYSE	4
-equity	STOK	Stoke Therapeutics, Inc.	-	USD	2	0	-	NASDAQ	3
+equity	STOK	Stoke Therapeutics, Inc.	-	USD	2	0	-	NASDAQ	4
 etf	STOT	State Street DoubleLine Short Duration Total Return Tactical ETF	-	USD	2	0	-	Cboe BZX	4
 etf	STOX	Horizon Core Equity ETF	-	USD	2	0	-	Cboe BZX	3
 etf	STPZ	PIMCO 1-5 Year U.S. TIPS Index Exchange-Traded Fund	-	USD	2	0	-	NYSE Arca	3
@@ -9576,7 +9578,7 @@ etf	STXF	Strive 500 ETF	-	USD	2	0	-	NYSE	2
 etf	STXG	Strive 1000 Growth ETF	-	USD	2	0	-	NYSE	2
 etf	STXK	Strive Small-Cap ETF	-	USD	2	0	-	NYSE	2
 etf	STXL	Defiance Daily Target 2x Long STX ETF	-	USD	2	0	-	Cboe BZX	3
-equity	STXS	Stereotaxis, Inc.	-	USD	2	0	-	NYSE American	2
+equity	STXS	Stereotaxis, Inc.	-	USD	2	0	-	NYSE American	1
 etf	STXT	Strive Total Return Bond ETF	-	USD	2	0	-	NYSE	3
 etf	STXU	Leverage Shares 2X Long STX Daily ETF	-	USD	2	0	-	Cboe BZX	3
 etf	STXV	Strive 1000 Value ETF	-	USD	2	0	-	NYSE	3
@@ -9673,7 +9675,7 @@ etf	TAGG	T. Rowe Price QM U.S. Bond ETF	-	USD	2	0	-	NYSE Arca	1
 etf	TAGS	Teucrium Agricultural Fund ETV	-	USD	2	0	-	NYSE Arca	-
 etf	TAIL	Cambria Tail Risk ETF	-	USD	2	0	-	Cboe BZX	4
 etf	TAJX	Corgi India 2x Daily ETF	-	USD	2	0	-	Cboe BZX	1
-equity	TALO	Talos Energy, Inc.	-	USD	2	0	-	NYSE	3
+equity	TALO	Talos Energy, Inc.	-	USD	2	0	-	NYSE	4
 etf	TALV	Transamerica Large Value Active ETF	-	USD	2	0	-	NYSE Arca	3
 etf	TAN	Invesco Solar ETF	-	USD	2	0	-	NYSE Arca	5
 equity	TANH	Tantech Holdings Ltd.	-	USD	2	0	-	NASDAQ	1
@@ -9839,7 +9841,7 @@ etf	TGRT	T. Rowe Price Growth ETF	-	USD	2	0	-	NYSE Arca	3
 etf	TGRW	T. Rowe Price Growth Stock ETF	-	USD	2	0	-	NYSE Arca	3
 etf	TGRZ	China AI Tigers LLM ETF	-	USD	2	0	-	NASDAQ	-
 equity	TGS	Transportadora de Gas del Sur SA TGS	-	USD	2	0	-	NYSE	4
-equity	TGT	Target Corporation	-	USD	2	0	-	NYSE	6
+equity	TGT	Target Corporation	-	USD	2	0	-	NYSE	7
 equity	TGTX	TG Therapeutics, Inc.	-	USD	2	0	-	NASDAQ	5
 equity	TH	Target Hospitality Corp.	-	USD	2	0	-	NASDAQ	3
 equity	THC	Tenet Healthcare Corporation	-	USD	2	0	-	NYSE	5
@@ -9913,7 +9915,7 @@ etf	TKNQ	Amplify Tokenization Technology Leaders ETF	-	USD	2	0	-	NYSE Arca	-
 etf	TKNS	21Shares Active Crypto ETF	-	USD	2	0	-	NASDAQ	-
 etf	TKNZ	T. Rowe Price Active Crypto ETF	-	USD	2	0	-	NYSE Arca	2
 equity	TKO	TKO Group Holdings, Inc. Class A	-	USD	2	0	-	NYSE	6
-equity	TKR	Timken Company (The)	-	USD	2	0	-	NYSE	5
+equity	TKR	Timken Company (The)	-	USD	2	0	-	NYSE	4
 etf	TLA	GraniteShares Autocallable TSLA ETF	-	USD	2	0	-	NASDAQ	-
 equity	TLAC	Three Lions Acquisition Corp.	-	USD	2	0	-	NASDAQ	-
 etf	TLCE	Thrivent Large Cap Stock ETF	-	USD	2	0	-	NASDAQ	-
@@ -10056,7 +10058,7 @@ etf	TRBF	Angel Oak Total Return ETF	-	USD	2	0	-	NASDAQ	2
 equity	TRBG	TurboGen Ltd.	-	USD	2	0	-	NASDAQ	1
 equity	TRC	Tejon Ranch Co	-	USD	2	0	-	NYSE	2
 equity	TRDA	Entrada Therapeutics, Inc.	-	USD	2	0	-	NASDAQ	2
-equity	TREE	LendingTree, Inc.	-	USD	2	0	-	NASDAQ	2
+equity	TREE	LendingTree, Inc.	-	USD	2	0	-	NASDAQ	3
 equity	TREO	Tactical Resources Corp.	-	USD	2	0	-	NASDAQ	1
 equity	TREX	Trex Company, Inc.	-	USD	2	0	-	NYSE	4
 etf	TRFK	Pacer Data and Digital Revolution ETF	-	USD	2	0	-	NYSE Arca	4
@@ -10205,7 +10207,7 @@ equity	TVAI	Thayer Ventures Acquisition Corporation II	-	USD	2	0	-	NASDAQ	-
 etf	TVAL	T. Rowe Price Value ETF	-	USD	2	0	-	NYSE Arca	3
 equity	TVC	Tennessee Valley Authority	-	USD	2	0	-	NYSE	-
 equity	TVE	Tennessee Valley Authority	-	USD	2	0	-	NYSE	-
-equity	TVGN	Tevogen Inc.	-	USD	2	0	-	NASDAQ	3
+equity	TVGN	Tevogen Inc.	-	USD	2	0	-	NASDAQ	2
 equity	TVIV	Texas Ventures Acquisition IV Corp	-	USD	2	0	-	NASDAQ	-
 equity	TVRD	Tvardi Therapeutics, Inc.	-	USD	2	0	-	NASDAQ	1
 equity	TVTX	Travere Therapeutics, Inc.	-	USD	2	0	-	NASDAQ	4
@@ -10398,7 +10400,7 @@ etf	URNJ	Sprott Junior Uranium Miners ETF	-	USD	2	0	-	NASDAQ	4
 etf	URNM	Sprott Uranium Miners ETF	-	USD	2	0	-	NYSE Arca	5
 equity	UROY	Uranium Royalty Corp.	-	USD	2	0	-	NASDAQ	3
 etf	URSP	ProShares Ultra S&P 500 Equal Weight	-	USD	2	0	-	NYSE Arca	3
-etf	URTH	iShares MSCI World ETF	-	USD	2	0	-	NYSE Arca	6
+etf	URTH	iShares MSCI World ETF	-	USD	2	0	-	NYSE Arca	7
 etf	URTY	ProShares UltraPro Russell2000	-	USD	2	0	-	NYSE Arca	5
 equity	USA	Liberty All-Star Equity Fund	-	USD	2	0	-	NYSE	-
 etf	USAF	Atlas America Fund	-	USD	2	0	-	NASDAQ	-
@@ -10413,7 +10415,7 @@ etf	USCA	Xtrackers MSCI USA Climate Action Equity ETF	-	USD	2	0	-	NYSE Arca	-
 equity	USCB	USCB Financial Holdings, Inc.	-	USD	2	0	-	NASDAQ	2
 etf	USCI	United States Commodity Index Fund ETV	-	USD	2	0	-	NYSE Arca	4
 etf	USCL	iShares Climate Conscious & Transition MSCI USA ETF	-	USD	2	0	-	NASDAQ	-
-etf	USD	ProShares Ultra Semiconductors	-	USD	2	0	-	NYSE Arca	5
+etf	USD	ProShares Ultra Semiconductors	-	USD	2	0	-	NYSE Arca	6
 equity	USDE	StablecoinX Inc.	-	USD	2	0	-	NASDAQ	2
 etf	USDU	WisdomTree Bloomberg U.S. Dollar Bullish Fund	-	USD	2	0	-	NYSE Arca	4
 etf	USDX	SGI Enhanced Core ETF	-	USD	2	0	-	NASDAQ	-
@@ -10545,7 +10547,7 @@ etf	VCSH	Vanguard Short-Term Corporate Bond ETF	-	USD	2	0	-	NASDAQ	7
 equity	VCTR	Victory Capital Holdings, Inc.	-	USD	2	0	-	NASDAQ	5
 equity	VCV	Invesco California Value Municipal Income Trust	-	USD	2	0	-	NYSE	2
 equity	VCX	Fundrise Innovation Fund, LLC Common Shares of Limited Liability Company Interests	-	USD	2	0	-	NYSE	-
-equity	VCYT	Veracyte, Inc.	-	USD	2	0	-	NASDAQ	4
+equity	VCYT	Veracyte, Inc.	-	USD	2	0	-	NASDAQ	3
 etf	VDC	Vanguard Consumer Staples ETF	-	USD	2	0	-	NYSE Arca	5
 etf	VDE	Vanguard Energy ETF	-	USD	2	0	-	NYSE Arca	5
 etf	VDG	Vanguard Developed Markets ex-US Growth Index ETF	-	USD	2	0	-	Cboe BZX	4
@@ -10566,13 +10568,13 @@ etf	VEGN	US Vegan Climate ETF	-	USD	2	0	-	Cboe BZX	3
 etf	VEGX	International Vegan Climate ETF	-	USD	2	0	-	Cboe BZX	1
 equity	VEL	Velocity Financial, Inc.	-	USD	2	0	-	NYSE	3
 etf	VELL	Defiance Daily Target 2X Long VELO ETF	-	USD	2	0	-	Cboe BZX	1
-equity	VELO	Velo3D, Inc.	-	USD	2	0	-	NASDAQ	2
+equity	VELO	Velo3D, Inc.	-	USD	2	0	-	NASDAQ	1
 etf	VEM	Virtus Emerging Markets Dividend ETF	-	USD	2	0	-	NYSE Arca	-
 etf	VEMB	Vanguard Emerging Markets Bond Active ETF	-	USD	2	0	-	Cboe BZX	3
 etf	VEMY	Virtus Stone Harbor Emerging Markets High Yield Bond ETF	-	USD	2	0	-	NYSE Arca	-
 etf	VEN	Teucrium Venezuela Future Opportunities ETF	-	USD	2	0	-	NYSE Arca	1
 equity	VENU	Venu Holding Corporation	-	USD	2	0	-	NYSE American	1
-equity	VERA	Vera Therapeutics, Inc.	-	USD	2	0	-	NASDAQ	4
+equity	VERA	Vera Therapeutics, Inc.	-	USD	2	0	-	NASDAQ	3
 equity	VERI	Veritone, Inc.	-	USD	2	0	-	NASDAQ	1
 equity	VERU	Veru Inc.	-	USD	2	0	-	NASDAQ	1
 equity	VERX	Vertex, Inc.	-	USD	2	0	-	NASDAQ	4
@@ -10592,7 +10594,7 @@ etf	VFQY	Vanguard U.S. Quality Factor ETF	-	USD	2	0	-	Cboe BZX	5
 equity	VFS	VinFast Auto Ltd.	-	USD	2	0	-	NASDAQ	4
 etf	VFVA	Vanguard U.S. Value Factor ETF	-	USD	2	0	-	Cboe BZX	5
 equity	VG	Venture Global, Inc. Class A common stock	-	USD	2	0	-	NYSE	6
-equity	VGAS	Verde Clean Fuels, Inc.	-	USD	2	0	-	NASDAQ	2
+equity	VGAS	Verde Clean Fuels, Inc.	-	USD	2	0	-	NASDAQ	1
 etf	VGHY	Vanguard High-Yield Active ETF	-	USD	2	0	-	Cboe BZX	5
 equity	VGI	Virtus Global Multi-Sector Income Fund Common Shares of Beneficial Interest	-	USD	2	0	-	NYSE	-
 etf	VGIT	Vanguard Intermediate-Term Treasury ETF	-	USD	2	0	-	NASDAQ	7
@@ -10788,7 +10790,7 @@ equity	VVR	Invesco Senior Income Trust Common Stock (DE)	-	USD	2	0	-	NYSE	-
 equity	VVV	Valvoline Inc.	-	USD	2	0	-	NYSE	4
 equity	VVVV	vVARDIS Holding AG Class A	-	USD	2	0	-	NYSE	4
 equity	VVX	V2X, Inc.	-	USD	2	0	-	NYSE	4
-equity	VWAV	VisionWave Holdings, Inc.	-	USD	2	0	-	NASDAQ	1
+equity	VWAV	VisionWave Holdings, Inc.	-	USD	2	0	-	NASDAQ	2
 etf	VWO	Vanguard FTSE Emerging Markets ETF	-	USD	2	0	-	NYSE Arca	8
 etf	VWOB	Vanguard Emerging Markets Government Bond ETF	-	USD	2	0	-	NASDAQ	5
 etf	VXF	Vanguard Extended Market ETF	-	USD	2	0	-	NYSE Arca	6
@@ -10926,7 +10928,7 @@ equity	WLK	Westlake Corporation	-	USD	2	0	-	NYSE	5
 etf	WLTG	WealthTrust DBS Long Term Growth ETF	-	USD	2	0	-	NYSE	-
 equity	WLTH	Wealthfront Corporation	-	USD	2	0	-	NASDAQ	3
 equity	WLY	John Wiley & Sons, Inc.	-	USD	2	0	-	NYSE	3
-equity	WLYB	John Wiley & Sons, Inc.	-	USD	2	0	-	NYSE	3
+equity	WLYB	John Wiley & Sons, Inc.	-	USD	2	0	-	NYSE	4
 equity	WM	Waste Management, Inc.	-	USD	2	0	-	NYSE	7
 equity	WMB	Williams Companies, Inc. (The)	-	USD	2	0	-	NYSE	7
 equity	WMG	Warner Music Group Corp.	-	USD	2	0	-	NASDAQ	5
@@ -11034,7 +11036,7 @@ etf	XAR	State Street SPDR S&P Aerospace & Defense ETF	-	USD	2	0	-	NYSE Arca	5
 etf	XAUG	FT Vest U.S. Equity Enhance & Moderate Buffer ETF	-	USD	2	0	-	Cboe BZX	2
 etf	XB	BondBloxx B-Rated USD High Yield Corporate Bond ETF	-	USD	2	0	-	NYSE Arca	2
 etf	XBAP	Innovator U.S. Equity Accelerated 9 Buffer ETF	-	USD	2	0	-	Cboe BZX	3
-etf	XBB	BondBloxx BB-Rated USD High Yield Corporate Bond ETF	-	USD	2	0	-	NYSE Arca	1
+etf	XBB	BondBloxx BB-Rated USD High Yield Corporate Bond ETF	-	USD	2	0	-	NYSE Arca	2
 etf	XBCI	NEOS Boosted Bitcoin High Income ETF	-	USD	2	0	-	NASDAQ	4
 etf	XBFR	Innovator Equity Managed 10 Buffer ETF	-	USD	2	0	-	NYSE Arca	-
 etf	XBI	State Street SPDR S&P Biotech ETF	-	USD	2	0	-	NYSE Arca	8
@@ -11187,7 +11189,7 @@ equity	XPER	Xperi Inc.	-	USD	2	0	-	NYSE	2
 etf	XPH	State Street SPDR S&P Pharmaceuticals ETF	-	USD	2	0	-	NYSE Arca	5
 equity	XPL	Solitario Resources Corp.	-	USD	2	0	-	NYSE American	1
 etf	XPND	First Trust Expanded Technology ETF	-	USD	2	0	-	NYSE Arca	2
-equity	XPO	XPO, Inc.	-	USD	2	0	-	NYSE	5
+equity	XPO	XPO, Inc.	-	USD	2	0	-	NYSE	6
 equity	XPOF	Xponential Fitness, Inc. Class A	-	USD	2	0	-	NYSE	2
 equity	XPON	Expion Energy, Inc.	-	USD	2	0	-	NASDAQ	1
 etf	XPP	ProShares Ultra FTSE China 50	-	USD	2	0	-	NYSE Arca	2
@@ -11210,7 +11212,7 @@ etf	XRPT	Volatility Shares Trust XRP 2X ETF	-	USD	2	0	-	NASDAQ	3
 etf	XRPZ	Franklin XRP ETF	-	USD	2	0	-	NYSE Arca	5
 etf	XRT	State Street SPDR S&P Retail ETF	-	USD	2	0	-	NYSE Arca	7
 equity	XRTX	XORTX Therapeutics Inc.	-	USD	2	0	-	NASDAQ	1
-equity	XRX	Xerox Holdings Corporation	-	USD	2	0	-	NASDAQ	1
+equity	XRX	Xerox Holdings Corporation	-	USD	2	0	-	NASDAQ	2
 etf	XSD	State Street SPDR S&P Semiconductor ETF	-	USD	2	0	-	NYSE Arca	6
 etf	XSEM	Corgi U.S. Semiconductors 2x Daily ETF	-	USD	2	0	-	Cboe BZX	1
 etf	XSEP	FT Vest U.S. Equity Enhance & Moderate Buffer ETF	-	USD	2	0	-	Cboe BZX	3
@@ -11236,7 +11238,7 @@ etf	XTJA	Innovator U.S. Equity Accelerated Plus ETF	-	USD	2	0	-	Cboe BZX	1
 etf	XTJL	Innovator U.S. Equity Accelerated Plus ETF	-	USD	2	0	-	Cboe BZX	2
 etf	XTL	State Street SPDR S&P Telecom ETF	-	USD	2	0	-	NYSE Arca	3
 etf	XTN	State Street SPDR S&P Transportation ETF	-	USD	2	0	-	NYSE Arca	4
-equity	XTND	Xtend AI Robotics, Inc.	-	USD	2	0	-	NYSE	2
+equity	XTND	Xtend AI Robotics, Inc.	-	USD	2	0	-	NYSE	3
 equity	XTNT	Xtant Medical Holdings, Inc.	-	USD	2	0	-	NYSE American	1
 etf	XTOC	Innovator U.S. Equity Accelerated Plus ETF	-	USD	2	0	-	Cboe BZX	2
 etf	XTR	Global X S&P 500 Tail Risk ETF	-	USD	2	0	-	NYSE Arca	-
@@ -11335,7 +11337,7 @@ etf	YSEP	FT Vest International Equity Buffer ETF	-	USD	2	0	-	Cboe BZX	2
 etf	YSKH	YieldMax SKHY Option Income Strategy ETF	-	USD	2	0	-	NASDAQ	-
 etf	YSPC	YieldMax SPCX Option Income Strategy ETF	-	USD	2	0	-	NYSE Arca	3
 etf	YSPY	GraniteShares YieldBOOST SPY ETF	-	USD	2	0	-	NASDAQ	-
-equity	YSS	York Space Systems Inc.	-	USD	2	0	-	NYSE	3
+equity	YSS	York Space Systems Inc.	-	USD	2	0	-	NYSE	2
 equity	YSWY	Yesway, Inc.	-	USD	2	0	-	NASDAQ	3
 equity	YSXT	YSX Tech. Co., Ltd	-	USD	2	0	-	NASDAQ	1
 equity	YTRA	Yatra Online, Inc.	-	USD	2	0	-	NASDAQ	1
@@ -11373,7 +11375,7 @@ equity	ZDGE	Zedge, Inc. Class B	-	USD	2	0	-	NYSE American	1
 etf	ZDIS	Virtus Zevenbergen Discovery Growth ETF	-	USD	2	0	-	NYSE Arca	2
 etf	ZECP	Zacks Earnings Consistent Portfolio ETF	-	USD	2	0	-	Cboe BZX	3
 etf	ZECX	2x ZCSH ETF	-	USD	2	0	-	NYSE Arca	3
-equity	ZENA	ZenaTech, Inc.	-	USD	2	0	-	NASDAQ	1
+equity	ZENA	ZenaTech, Inc.	-	USD	2	0	-	NASDAQ	2
 equity	ZEO	Zeo Energy Corporation	-	USD	2	0	-	NASDAQ	1
 equity	ZETA	Zeta Global Holdings Corp. Class A	-	USD	2	0	-	NYSE	5
 etf	ZFEB	Innovator Equity Defined Protection ETF	-	USD	2	0	-	Cboe BZX	2
@@ -11420,11 +11422,12 @@ etf	ZTRE	F/m 3-Year Investment Grade Corporate Bond ETF	-	USD	2	0	-	NASDAQ	1
 equity	ZTS	Zoetis Inc. Class A	-	USD	2	0	-	NYSE	6
 etf	ZTWO	F/m 2-Year Investment Grade Corporate Bond ETF	-	USD	2	0	-	NASDAQ	-
 equity	ZUMZ	Zumiez Inc.	-	USD	2	0	-	NASDAQ	2
-equity	ZURA	Zura Bio Limited	-	USD	2	0	-	NASDAQ	2
+equity	ZURA	Zura Bio Limited	-	USD	2	0	-	NASDAQ	1
 equity	ZVIA	Zevia PBC Class A	-	USD	2	0	-	NYSE	1
 etf	ZVOL	Volatility Premium Plus ETF	-	USD	2	0	-	Cboe BZX	3
 equity	ZVRA	Zevra Therapeutics, Inc.	-	USD	2	0	-	NASDAQ	3
 equity	ZWS	Zurn Elkay Water Solutions Corporation	-	USD	2	0	-	NYSE	5
 equity	ZYBT	Zhengye Biotechnology Holding Limited	-	USD	2	0	-	NASDAQ	1
 equity	ZYME	Zymeworks Inc.	-	USD	2	0	-	NASDAQ	3
+equity	ZYMX	JBDI Holdings Limited	-	USD	2	0	-	NASDAQ	-
 equity	ZYN	PTL LTD	-	USD	2	0	-	NASDAQ	1
