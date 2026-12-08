@@ -11225,6 +11225,12 @@ impl Window {
         timeframe: Timeframe,
         bars: Vec<omacharts_engine::Bar>,
     ) {
+        // A chart at a volume or a range resolution draws bars built from
+        // trades, and none a provider sent: a reply or a snapshot still on
+        // its way from before the chart went there is not its to draw.
+        if pane.timeframe.get().is_built() {
+            return;
+        }
         let bars = drawable_bars(instrument, timeframe, bars);
         let latest = hidden_latest(&bars, pane.session.get(), instrument, timeframe);
         let bars = in_session(instrument, timeframe, pane.session.get(), &bars);
@@ -12438,6 +12444,9 @@ impl Window {
                     let instrument = pane.instrument.borrow().clone();
                     let Some(instrument) = instrument else { continue };
                     let timeframe = pane.timeframe.get();
+                    if timeframe.is_built() {
+                        continue;
+                    }
                     let (tail, latest) = live
                         .with_bars(&series, |native| {
                             let grid = Grid::new(&instrument, pane.session.get());

@@ -590,6 +590,28 @@ impl LargeOrders {
         entry.watchers.iter().filter(|(_, settings)| **settings == done.settings).map(|(pane, _)| *pane).collect()
     }
 
+    /// Chart `pane` no longer draws large orders. The bars built from its
+    /// trades, if it draws those, stay.
+    pub fn unwatch_orders(&self, pane: u32) {
+        let Some(key) = self.by_pane.borrow().get(&pane).cloned() else { return };
+        let mut entries = self.entries.borrow_mut();
+        let keeps_bars = entries.get_mut(&key).is_some_and(|entry| {
+            let keeps = entry.bar_watchers.contains_key(&pane);
+            if keeps {
+                entry.watchers.remove(&pane);
+                entry.before.remove(&pane);
+                entry.prune();
+                self.wants.set(&key, entry.wanted());
+            }
+            keeps
+        });
+        drop(entries);
+        if !keeps_bars {
+            self.unwatch(pane);
+        }
+    }
+
+    /// Chart `pane` no longer draws anything from its contract's trades.
     pub fn unwatch(&self, pane: u32) {
         let Some(key) = self.by_pane.borrow_mut().remove(&pane) else { return };
         let mut entries = self.entries.borrow_mut();
@@ -1292,7 +1314,7 @@ pub(crate) mod tests {
     #[derive(Default)]
     pub(crate) struct Asked {
         spans: Vec<(i64, i64)>,
-        sinks: Vec<PrintSink>,
+        pub(crate) sinks: Vec<PrintSink>,
         /// The feed has nothing from before here.
         depth: i64,
         /// Nor from here on, when set: a file no longer written.

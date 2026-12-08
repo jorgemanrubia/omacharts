@@ -66,7 +66,7 @@ impl LadderSource {
             })
             .collect();
         let (Some(settings), Some(first)) = (settings.first(), bars.first()) else {
-            large.unwatch(pane);
+            large.unwatch_orders(pane);
             return;
         };
         let waiting = self.at_price.loading(&self.key) || !self.at_price.watches(pane);
