@@ -1266,6 +1266,9 @@ fn shift_by_columns(
     }
     move_anchor(&mut drawing.from);
     move_anchor(&mut drawing.to);
+    if let Some(target) = drawing.target.as_mut() {
+        *target = scale.shift(*target, by_price);
+    }
     // The ends are the ends of the run, and were just moved the same way as
     // the corners, so they already agree; this is only in case a drawing
     // ever carries corners that do not reach them.
@@ -1812,6 +1815,11 @@ impl State {
         let ids = self.selected_ids();
         let before = self.ids();
         self.drawings = drawings;
+        // A risk/reward written before it kept its target takes the one
+        // its look gave it, so that reshaping it starts from what is drawn.
+        for drawing in &mut self.drawings {
+            drawing.settle_target(&self.configs);
+        }
         self.reselect(ids, &before);
         before
     }
@@ -1856,14 +1864,23 @@ impl State {
             true => self.on_position_tick(anchor),
             false => anchor,
         };
+        let ratio = self.placing.as_ref().map(|placing| placing.style(&self.configs).risk_reward.ratio());
+        let tick = self.position_tick();
         let Some(placing) = self.placing.as_mut() else { return };
         if placing.kind.is_path() {
             placing.move_last_corner(anchor);
         } else if position {
-            placing.aim_position(anchor);
+            placing.aim_position(anchor, ratio.unwrap_or(2.0));
+            placing.target = placing.target.map(|target| on_tick_of(target, tick));
         } else {
             placing.move_grip(Grip::To, anchor);
         }
+    }
+
+    /// The step a risk/reward's prices are on: the market's tick, where
+    /// the market has one that is known.
+    fn position_tick(&self) -> Option<f64> {
+        self.instrument.as_ref().and_then(Instrument::tick_size).filter(|tick| *tick > 0.0)
     }
 
     /// `anchor` with its price on the market's tick, where the market has
@@ -1906,8 +1923,9 @@ impl State {
     /// [`POSITION_WIDTH`] of the columns on screen.
     fn settle_position(&mut self, width: f64, height: f64) {
         let Some(placing) = self.placing.as_ref().filter(|placing| placing.kind.is_position()) else { return };
-        let (from, mut to) = (placing.from, placing.to);
+        let (mut from, mut to) = (placing.from, placing.to);
         let ratio = placing.style(&self.configs).risk_reward.ratio();
+        let clicked = to.price == from.price;
         if to.price == from.price {
             let (first, visible, _) = self.view();
             let plan = layout(self, width, height);
@@ -1933,8 +1951,18 @@ impl State {
             let columns = (self.columns() as f64 * POSITION_WIDTH).round().max(POSITION_MIN_COLUMNS);
             to.ts = ts_at(&self.bars, index_of_ts(&self.bars, from.ts) + columns);
         }
+        // It runs from the earlier moment to the later, whichever way the
+        // hand went.
+        if to.ts < from.ts {
+            (from.ts, to.ts) = (to.ts, from.ts);
+        }
+        let tick = self.position_tick();
         if let Some(placing) = self.placing.as_mut() {
-            placing.to = to;
+            (placing.from, placing.to) = (from, to);
+            if clicked || placing.target.is_none() {
+                placing.aim_at(to.price, ratio);
+            }
+            placing.target = placing.target.map(|target| on_tick_of(target, tick));
         }
     }
 
@@ -2356,6 +2384,7 @@ impl State {
             if let (true, Some(tick)) = (copy.kind.is_position(), tick) {
                 copy.from.price = omacharts_engine::on_tick(copy.from.price, tick).0;
                 copy.to.price = omacharts_engine::on_tick(copy.to.price, tick).0;
+                copy.target = copy.target.map(|target| omacharts_engine::on_tick(target, tick).0);
             }
             // A profile is not moved whole, but a copy put down exactly on
             // its original would be one nobody could see: its span moves.
@@ -2482,8 +2511,12 @@ impl State {
         let Some(drawing) = self.drawings.get(index) else { return "default" };
         let (from, to) = (drawing.from, drawing.to);
         match grip {
-            Grip::Top | Grip::Bottom => "ns-resize",
+            Grip::Top | Grip::Bottom | Grip::Entry => "ns-resize",
             Grip::Left | Grip::Right => "ew-resize",
+            // A risk/reward's corners are named for where they sit on
+            // screen: `From` and `To` the upper left and the lower right.
+            Grip::From | Grip::To if drawing.kind.is_position() => "nwse-resize",
+            Grip::FromTo | Grip::ToFrom if drawing.kind.is_position() => "nesw-resize",
             // Not moved whole, so nothing to take hold of; and its corners
             // move only sideways.
             Grip::Body if drawing.kind.reads_bars() => "default",
@@ -7210,7 +7243,8 @@ impl ChartView {
                                 true => s.on_position_tick(now),
                                 false => now,
                             };
-                            let State { bars, drawings, configs, .. } = &mut *s;
+                            let step = s.position_tick().unwrap_or(0.0);
+                            let State { bars, drawings, .. } = &mut *s;
                             let Some(drawing) = drawings.get_mut(index) else {
                                 return;
                             };
@@ -7221,11 +7255,9 @@ impl ChartView {
                                 _ => now,
                             };
                             // An edge pulled past its opposite is that side
-                            // from here on.
-                            // A risk/reward's target is its look's, so
-                            // its grips are moved with the configurations
-                            // in hand; every other kind's as ever.
-                            let held = drawing.drag_position_grip(configs, grip, now);
+                            // from here on. A risk/reward's edges stop a
+                            // tick short of its entry instead.
+                            let held = drawing.drag_position_grip(grip, now, step);
                             let moved = vec![drawing.clone()];
                             s.drag = Some(Drag::Grip { index, grip: held, origin });
                             moved
@@ -7417,8 +7449,10 @@ impl ChartView {
                                     continue;
                                 }
                                 let (from, to) = (s.on_position_tick(carried.from), s.on_position_tick(carried.to));
+                                let tick = s.position_tick();
                                 if let Some(carried) = s.drawings.get_mut(i) {
                                     (carried.from, carried.to) = (from, to);
+                                    carried.target = carried.target.map(|target| on_tick_of(target, tick));
                                 }
                             }
                         }
@@ -11976,7 +12010,8 @@ fn position_plan(
     }
     let terms = state.position_terms();
     let look = &drawing.style(&state.configs).risk_reward;
-    Some((omacharts_engine::risk_reward::Plan::of(drawing.from.price, drawing.to.price, look, &terms), terms))
+    let target = drawing.target_price(look);
+    Some((omacharts_engine::risk_reward::Plan::of(drawing.from.price, drawing.to.price, target, look, &terms), terms))
 }
 
 /// A risk/reward: the zone a trade makes money in and the zone it loses it
@@ -12058,7 +12093,8 @@ fn draw_position_labels(
     let theme = &state.theme;
     let bg = &theme.ui.background;
     let look = &style.risk_reward;
-    let (plot_left, _, plot_right, _) = cr.clip_extents().unwrap_or((f64::MIN, 0.0, f64::MAX, 0.0));
+    let (plot_left, plot_top, plot_right, plot_bottom) =
+        cr.clip_extents().unwrap_or((f64::MIN, f64::MIN, f64::MAX, f64::MAX));
     let (shown_left, shown_right) = (left.max(plot_left), right.min(plot_right));
     if shown_right <= shown_left {
         return;
@@ -12084,17 +12120,30 @@ fn draw_position_labels(
     // zone's own ground, not a hole cut in it. With a reward too thin to
     // hold them they are left out.
     let roomy = (target - entry).abs() >= size + 6.0;
+    // An edge's figure stands outside the box, unless that would put it
+    // past the top or the bottom of the pane: then just inside its edge,
+    // where it can still be read while that edge is pulled.
+    let outside = |y: f64, up: bool| {
+        let out = if up { above(y, 7.0) } else { below(y, 7.0) };
+        match out - size < plot_top || out > plot_bottom {
+            true if up => below(y, 5.0),
+            true => above(y, 5.0),
+            false => out,
+        }
+    };
     let lines = [
-        (&words.target, ink(&reward, 1.0), if long { above(target, 7.0) } else { below(target, 7.0) }, false),
+        (&words.target, ink(&reward, 1.0), outside(target, long), false),
         (&words.entry, ink(&style.colour.hex(theme), 1.0), if long { above(entry, 4.0) } else { below(entry, 4.0) }, true),
-        (&words.stop, ink(&look.risk_colour.hex(theme), 1.0), if long { below(stop, 7.0) } else { above(stop, 7.0) }, false),
+        (&words.stop, ink(&look.risk_colour.hex(theme), 1.0), outside(stop, !long), false),
     ];
     for (parts, ink, baseline, inside) in lines {
         if inside && !roomy {
             continue;
         }
         let Some(first) = parts.first() else { continue };
-        let x = shown_left + 4.0;
+        // Clear of the grips on its left edge, whatever the ratio puts
+        // where.
+        let x = shown_left + POSITION_LABEL_INSET;
         if let Ok(extents) = cr.text_extents(first)
             && x + extents.x_advance() + 2.0 > shown_right
         {
@@ -12120,6 +12169,18 @@ fn draw_position_labels(
         let _ = cr.show_text(&text);
     }
 }
+
+/// A price on `tick`, where there is one.
+fn on_tick_of(price: f64, tick: Option<f64>) -> f64 {
+    match tick {
+        Some(tick) => omacharts_engine::on_tick(price, tick).0,
+        None => price,
+    }
+}
+
+/// How far a risk/reward's figures stand in from its left edge: past the
+/// grips there, with a gap.
+const POSITION_LABEL_INSET: f64 = 16.0;
 
 /// What stands between two of a risk/reward's figures on one line.
 const POSITION_WORD_GAP: &str = "  ";
@@ -18006,8 +18067,8 @@ mod drawing_tests {
         let drawing = state.finish_placing().expect("a risk/reward");
         assert_eq!((drawing.from.ts, drawing.from.price), (at.ts, at.price), "entered where it was clicked");
         assert!(drawing.is_long() && drawing.to.price < drawing.from.price);
-        let look = drawing.style(&state.configs).risk_reward.clone();
-        let (risked, made) = (drawing.from.price - drawing.to.price, drawing.target_price(&look) - drawing.from.price);
+        let target = drawing.target.expect("a target of its own");
+        let (risked, made) = (drawing.from.price - drawing.to.price, target - drawing.from.price);
         assert!((made / risked - 2.0).abs() < 1e-9, "one to two");
         let (first, visible) = state.slice();
         let plan = layout(&state, w, h);
@@ -18019,15 +18080,28 @@ mod drawing_tests {
         assert_eq!(columns, (60.0 * POSITION_WIDTH).round());
         assert_eq!(state.selected, vec![0], "and selected, as anything laid down is");
 
-        // The fourth configuration stakes eight times as much on the same
-        // picture.
+        // The fourth configuration's 8:4 is the same shape.
         state.tool = Some(DrawingKind::RiskReward);
         state.next_config = 4;
         assert!(state.begin_placing(w, h, 200.0, 150.0, false));
         state.settle_position(w, h);
         let fourth = state.finish_placing().expect("a risk/reward");
         assert_eq!(fourth.config, Some(4));
-        assert_eq!((fourth.from, fourth.to), (drawing.from, drawing.to));
+        assert_eq!((fourth.from, fourth.to, fourth.target), (drawing.from, drawing.to, drawing.target));
+
+        // Its initial R:R changed, the next is put down in the new shape,
+        // and the one already down keeps its own.
+        let mut wider = state.configs.of(DrawingKind::RiskReward, 1).clone();
+        wider.risk_reward.reward = 3.0;
+        state.configs.set(DrawingKind::RiskReward, 1, wider);
+        state.tool = Some(DrawingKind::RiskReward);
+        state.next_config = 1;
+        assert!(state.begin_placing(w, h, 200.0, 150.0, false));
+        state.settle_position(w, h);
+        let third = state.finish_placing().unwrap();
+        let (risked, made) = (third.from.price - third.to.price, third.target.unwrap() - third.from.price);
+        assert!((made / risked - 3.0).abs() < 1e-9, "{made} for {risked}");
+        assert_eq!(state.drawings[0].target, drawing.target);
     }
 
     /// Dragged, the hand is on the stop: down is a long and up a short,
@@ -18046,10 +18120,9 @@ mod drawing_tests {
             state.settle_position(w, h);
             let drawing = state.finish_placing().expect("a risk/reward");
             assert_eq!(drawing.is_long(), long);
-            let look = drawing.style(&state.configs).risk_reward.clone();
             assert!((drawing.to.price - hand.price).abs() < 1e-9, "the stop is under the hand");
             let target = drawing.from.price + (drawing.from.price - hand.price) * 2.0;
-            assert!((drawing.target_price(&look) - target).abs() < 1e-9);
+            assert!((drawing.target.unwrap() - target).abs() < 1e-9);
             assert_eq!(drawing.to.ts, hand.ts, "as wide as the drag");
         }
         // Dragged straight down, with no travel sideways, it is given a width.
@@ -18116,15 +18189,14 @@ mod drawing_tests {
         state.move_placing(hand);
         state.settle_position(w, h);
         let placed = state.finish_placing().unwrap();
-        for price in [placed.from.price, placed.to.price] {
+        for price in [placed.from.price, placed.to.price, placed.target.unwrap()] {
             assert!(((price / 0.25).round() * 0.25 - price).abs() < 1e-9, "{price} is off the tick");
         }
     }
 
     /// It paints: two zones, an entry and three lines of figures; hidden
-    /// P&L paints less than shown; and its four grips are where the
-    /// pointer finds them, the stop's turning a long into a short when it
-    /// is pulled across the entry.
+    /// P&L paints less than shown; and its grips are where the pointer
+    /// finds them: an edge moves itself, the entry's grip the entry.
     #[test]
     fn a_risk_reward_paints_its_zones_and_is_reshaped_by_its_grips() {
         let mut state = charted(60);
@@ -18174,15 +18246,22 @@ mod drawing_tests {
         let middle = (projected.from.0 + projected.to.0) / 2.0;
         assert_eq!(projected.hit(middle, to_y(108.0)), Some(Grip::Top), "the target");
         assert_eq!(projected.hit(middle, to_y(102.0)), Some(Grip::Bottom), "the stop");
-        assert_eq!(projected.hit(projected.to.0, to_y(104.0)), Some(Grip::To), "the entry's end");
+        assert_eq!(projected.hit(projected.to.0, to_y(102.0)), Some(Grip::To), "the lower right corner");
+        assert_eq!(projected.hit(projected.to.0, to_y(105.0)), Some(Grip::Right));
+        assert_eq!(projected.hit(middle, to_y(104.0)), Some(Grip::Entry));
         assert_eq!(projected.hit(middle, to_y(106.0)), Some(Grip::Body));
+        assert_eq!(state.grip_cursor(0, Grip::Entry, false), "ns-resize");
+        assert_eq!(state.grip_cursor(0, Grip::To, false), "nwse-resize");
+        assert_eq!(state.grip_cursor(0, Grip::ToFrom, false), "nesw-resize");
 
+        // The entry moved up: a smaller reward for a larger risk, in the
+        // same box.
         let mut pulled = drawing.clone();
-        let held = pulled.drag_position_grip(&configs, Grip::Bottom, Anchor::new(0, 105.0));
-        assert_eq!((held, pulled.is_long()), (Grip::Top, false));
-        let short = state.project(&plan, &scale, &pulled);
-        assert_eq!(short.hit(middle, to_y(105.0)), Some(Grip::Top), "the stop is the upper edge now");
-        assert_eq!(short.hit(middle, to_y(102.0)), Some(Grip::Bottom), "and the target the lower");
+        pulled.settle_target(&configs);
+        assert_eq!(pulled.drag_position_grip(Grip::Entry, Anchor::new(0, 106.0), 0.25), Grip::Entry);
+        let moved = state.project(&plan, &scale, &pulled);
+        assert_eq!(moved.bounds(), projected.bounds());
+        assert_eq!(position_plan(&state, &pulled).unwrap().0.words(&pulled.style(&configs).risk_reward, &state.position_terms()).entry, ["0.5:1"]);
     }
 
     /// What the window does with a new drawing: gives it an id where it is

@@ -549,21 +549,22 @@ omacharts chart drawing configure fib --config 5 --levels 0,0.382,0.5,0.618,1 --
 
 **A risk/reward lays a trade out without placing it.** `rr` is entered at
 `--from`'s price and stopped at `--to`'s: a stop under the entry is a long,
-one over it a short. The target is worked out, `--reward` over `--risk` times
-as far from the entry as the stop (both in R, 1 and 2 unless set), or give it
-as a price with `--target`. Its loss and gain are for the quantity the
+one over it a short. A new one's target is where `--ratio REWARD:RISK` puts
+it (2:1 unless set, the reward first), or give it as a price with `--target`.
+Once drawn its entry, stop and target move on their own: `drawing set` with
+`--from`, `--to` and `--target`. Its loss and gain are for the quantity the
 chart trades next, and in R over the user's 1R
 (`config get pnl_r_amount`) unless `--r-amount` says otherwise.
 `--pnl money|r|ticks|hidden|default` says how they are written;
 `default` follows the user's `pnl_display`. Read one back from
 `drawing list --json`: `position` has its `side`, `entry`, `stop` and
-`target`. The nine configurations are the same look, 1R to make 2R, then 2R to
-make 4R, doubling. It takes no `--text`.
+`target`, and the `ratio` they make. The nine configurations are the same
+look, 2:1, then 4:2, doubling. It takes no `--text`.
 
 ```
 omacharts chart drawing add rr --from 2026-10-01,100 --to 2026-10-14,95
 omacharts chart drawing add rr --from 2026-10-01,100 --to 2026-10-14,103 --target 91 --pnl r
-omacharts chart drawing configure rr --config 1 --risk 1 --reward 3
+omacharts chart drawing configure rr --config 1 --ratio 3:1
 ```
 
 **Words go on the chart two ways.** `text` is a drawing that is nothing but

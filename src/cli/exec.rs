@@ -3560,9 +3560,14 @@ fn chart_drawing(
             "--target and --side are said of one risk/reward, with `drawing add rr` or `drawing set`".into(),
         ));
     }
-    if target.is_some() && style.position.reward.is_some() {
+    if target.is_some() && style.position.ratio.is_some() {
         return Err(Fault::usage(
-            "--target and --reward both say where a risk/reward's target is; give one".into(),
+            "--target and --ratio both say where a risk/reward's target is; give one".into(),
+        ));
+    }
+    if action == "set" && style.position.ratio.is_some() {
+        return Err(Fault::usage(
+            "--ratio is the shape a risk/reward is put down in; one already drawn keeps its own prices: move its target with --target, its entry with --from or its stop with --to".into(),
         ));
     }
     let scope = match arg(m, "scope") {
@@ -3697,6 +3702,9 @@ fn chart_drawing(
             }
             let mut drawing = find_drawing(store, &symbol, suffix.as_deref(), &locals, id)?;
             drawing_is(&drawing, kind)?;
+            // One written before it kept its target keeps the one it was
+            // drawn with while its entry or its stop moves.
+            drawing.settle_target(&configs);
             let was_local = drawing.is_local();
             if !drawing.kind.takes_text() && !words.is_empty() {
                 return Err(takes_no_text(drawing.kind));
@@ -3704,8 +3712,8 @@ fn chart_drawing(
             // Through `move_grip` rather than straight onto the field, so a
             // text drawing's two anchors stay the one point they are. A
             // risk/reward's are its entry and its stop, said outright: a
-            // hand cannot pull the entry past the stop, and a command that
-            // gives both may put them anywhere.
+            // hand cannot pull the entry past the stop or the target, and
+            // a command may put each anywhere that leaves a trade.
             if drawing.kind.is_position() {
                 drawing.from = from.unwrap_or(drawing.from);
                 drawing.to = to.unwrap_or(drawing.to);
@@ -3979,11 +3987,13 @@ fn find_drawing(
 }
 
 /// What `--target` and `--side` say of a risk/reward, done to it, and the
-/// one thing every risk/reward is checked for: a stop that is not its
-/// entry. Any other kind is refused the two flags and otherwise left alone.
+/// two things every risk/reward is checked for: a stop that is not its
+/// entry, and a target past the entry from the stop. Any other kind is
+/// refused the two flags and otherwise left alone.
 ///
-/// The side first, since it moves the stop and the target is counted from
-/// there; a target on the stop's side of the entry is no target.
+/// One with no target yet, a new one given none, takes the one its look's
+/// initial R:R puts it at. The side next, which mirrors the stop and the
+/// target; then the target said outright.
 fn aim_position(
     drawing: &mut omacharts_engine::Drawing,
     configs: &omacharts_engine::Configurations,
@@ -4005,22 +4015,21 @@ fn aim_position(
             "a risk/reward's stop is --to's price and cannot be its entry, --from's: there would be nothing at risk".into(),
         ));
     }
+    drawing.settle_target(configs);
     if let Some(long) = side {
         drawing.set_long(long);
     }
     if let Some(target) = target {
-        let (entry, stop) = (drawing.from.price, drawing.to.price);
-        if (target - entry) * (entry - stop) <= 0.0 {
-            return Err(Fault::usage(format!(
-                "--target {target} is not past the entry, {entry}, from the stop, {stop}: a {} makes money {} its entry",
-                if drawing.is_long() { "long" } else { "short" },
-                if drawing.is_long() { "above" } else { "below" },
-            )));
-        }
-        let staked = drawing.style(configs).risk_reward.staked();
-        if let Some(reward) = omacharts_engine::risk_reward::reward_reaching(entry, stop, target, staked) {
-            drawing.edit_style(configs, |style| style.risk_reward.reward = reward);
-        }
+        drawing.target = Some(target);
+    }
+    let (entry, stop) = (drawing.from.price, drawing.to.price);
+    let target = drawing.target_price(&drawing.style(configs).risk_reward);
+    if (target - entry) * (entry - stop) <= 0.0 || !target.is_finite() {
+        return Err(Fault::usage(format!(
+            "the target, {target}, is not past the entry, {entry}, from the stop, {stop}: a {} makes money {} its entry",
+            if drawing.is_long() { "long" } else { "short" },
+            if drawing.is_long() { "above" } else { "below" },
+        )));
     }
     Ok(())
 }
@@ -4028,14 +4037,16 @@ fn aim_position(
 fn drawing_json(d: &omacharts_engine::Drawing, configs: &omacharts_engine::Configurations, zone: Tz) -> Value {
     let mut out = drawing_json_of(d, configs, zone);
     // Only a risk/reward is a trade, so only a risk/reward says one: the
-    // side and the three prices, the target's worked out as the chart
-    // draws it.
+    // side, the three prices and the reward over the risk they make.
     if d.kind.is_position() {
+        let target = d.target_price(&d.style(configs).risk_reward);
+        let ratio = omacharts_engine::risk_reward::ratio_of(d.from.price, d.to.price, target);
         out["position"] = json!({
             "side": if d.is_long() { "long" } else { "short" },
             "entry": d.from.price,
             "stop": d.to.price,
-            "target": d.target_price(&d.style(configs).risk_reward),
+            "target": target,
+            "ratio": omacharts_engine::risk_reward::ratio_text(ratio),
         });
     }
     out
@@ -4152,8 +4163,9 @@ fn style_json(kind: omacharts_engine::DrawingKind, style: &omacharts_engine::Sty
     if kind == omacharts_engine::DrawingKind::RiskReward {
         let look = &style.risk_reward;
         out["rr"] = json!({
-            "risk": look.risk,
-            "reward": look.reward,
+            // The initial R:R, reward first: the shape a new one is put
+            // down in.
+            "ratio": format!("{}:{}", omacharts_engine::risk_reward::trimmed(look.reward), omacharts_engine::risk_reward::trimmed(look.risk)),
             // Null while it is Preferences' to say.
             "r_amount": look.r_amount,
             // Null while it follows how the charts write P&L.
@@ -4331,9 +4343,9 @@ fn describe_style(kind: omacharts_engine::DrawingKind, style: &omacharts_engine:
                 None => String::new(),
             };
             format!(
-                "{}R to make {}R{own}{pnl}, reward {}, risk {}",
-                trimmed(look.risk),
+                "{}:{}{own}{pnl}, reward {}, risk {}",
                 trimmed(look.reward),
+                trimmed(look.risk),
                 look.reward_colour.spell(),
                 look.risk_colour.spell()
             )
@@ -4452,8 +4464,8 @@ struct StyleEdits {
 /// A risk/reward's own properties as a command offers them.
 #[derive(Default)]
 struct PositionEdits {
-    risk: Option<f64>,
-    reward: Option<f64>,
+    /// Its initial R:R, the reward and the risk.
+    ratio: Option<(f64, f64)>,
     /// What 1R is worth to it; `Some(None)` for Preferences' own.
     r_amount: Option<Option<f64>>,
     /// How its P&L is written; `Some(None)` for the charts' way.
@@ -4492,9 +4504,23 @@ impl PositionEdits {
                 Fault::usage(format!("{text:?} is not a way to show a risk/reward's P&L; use default, money, r, ticks or hidden"))
             })?)),
         };
+        let ratio = match arg(m, "ratio") {
+            None => None,
+            Some(text) => {
+                let read = text.split_once(':').and_then(|(reward, risk)| {
+                    let (reward, risk) = (reward.trim().parse::<f64>().ok()?, risk.trim().parse::<f64>().ok()?);
+                    let fits = |n: f64| (MIN_R_MULTIPLE..=MAX_R_MULTIPLE).contains(&n);
+                    (fits(reward) && fits(risk)).then_some((reward, risk))
+                });
+                Some(read.ok_or_else(|| {
+                    Fault::usage(format!(
+                        "{text:?} is not an R:R; give the reward and the risk with a colon between, such as 2:1 or 3:1.5"
+                    ))
+                })?)
+            }
+        };
         Ok(PositionEdits {
-            risk: bounded(m, "risk", MIN_R_MULTIPLE, MAX_R_MULTIPLE)?,
-            reward: bounded(m, "reward", MIN_R_MULTIPLE, MAX_R_MULTIPLE)?,
+            ratio,
             r_amount,
             pnl,
             reward_colour: paint("reward-color")?,
@@ -4505,8 +4531,7 @@ impl PositionEdits {
     }
 
     fn is_empty(&self) -> bool {
-        self.risk.is_none()
-            && self.reward.is_none()
+        self.ratio.is_none()
             && self.r_amount.is_none()
             && self.pnl.is_none()
             && self.reward_colour.is_none()
@@ -4516,11 +4541,8 @@ impl PositionEdits {
     }
 
     fn apply(&self, look: &mut omacharts_engine::drawings::RiskRewardLook) {
-        if let Some(risk) = self.risk {
-            look.risk = risk;
-        }
-        if let Some(reward) = self.reward {
-            look.reward = reward;
+        if let Some((reward, risk)) = self.ratio {
+            (look.reward, look.risk) = (reward, risk);
         }
         if let Some(r_amount) = self.r_amount {
             look.r_amount = r_amount;
@@ -4889,7 +4911,7 @@ impl StyleEdits {
         use omacharts_engine::DrawingKind as K;
         if !self.position.is_empty() && kind != K::RiskReward {
             return Err(Fault::usage(format!(
-                "--risk, --reward, --r-amount, --pnl and the --reward- and --risk- colour flags are a risk/reward's; a {} has none",
+                "--ratio, --r-amount, --pnl and the --reward- and --risk- colour flags are a risk/reward's; a {} has none",
                 kind.label().to_lowercase()
             )));
         }
@@ -13249,11 +13271,11 @@ mod tests {
         }
     }
 
-    /// A risk/reward is an entry and a stop, with a target the reward gives
-    /// or a price does; its stake, what 1R is worth to it, how its P&L is
-    /// written and its two colours are set from a command as its properties
-    /// set them, on a drawing and on a configuration, and refused on any
-    /// other kind.
+    /// A risk/reward is an entry, a stop and a target, the target where an
+    /// initial R:R or a price puts it; once drawn each moves on its own.
+    /// What 1R is worth to it, how its P&L is written and its two colours
+    /// are set from a command as its properties set them, on a drawing and
+    /// on a configuration, and refused on any other kind.
     #[test]
     fn a_risk_reward_is_set_up_from_a_command() {
         let store = bare();
@@ -13264,29 +13286,28 @@ mod tests {
         let first = || json_of(&run("chart drawing list --book Macro --json", &store))["drawings"][0].clone();
         let drawing = first();
         assert_eq!(drawing["kind"], "rr");
-        assert_eq!(drawing["position"], json!({"side": "long", "entry": 100.0, "stop": 95.0, "target": 110.0}));
+        assert_eq!(drawing["position"], json!({"side": "long", "entry": 100.0, "stop": 95.0, "target": 110.0, "ratio": "2:1"}));
         let look = &drawing["style"]["rr"];
-        assert_eq!((&look["risk"], &look["reward"]), (&json!(1.0), &json!(2.0)));
+        assert_eq!(look["ratio"], "2:1", "the reward first");
         assert_eq!((&look["r_amount"], &look["pnl"]), (&serde_json::Value::Null, &serde_json::Value::Null), "Preferences' until said");
         assert_eq!((&look["reward_color"], &look["risk_color"]), (&json!("up"), &json!("down")));
         let id = drawing["id"].as_i64().unwrap();
         let set = |flags: &str| run(&format!("chart drawing set --book Macro --id {id} {flags}"), &store);
 
-        // The second configuration is twice the stake at the same shape.
+        // Another configuration's look, and the same prices: it is drawn.
         assert_eq!(set("--config 2").code, 0);
-        let look = first()["style"]["rr"].clone();
-        assert_eq!((&look["risk"], &look["reward"]), (&json!(2.0), &json!(4.0)));
+        assert_eq!(first()["style"]["rr"]["ratio"], "4:2");
         assert_eq!(first()["position"]["target"], 110.0);
 
-        // Its own stake, value of 1R and way of writing P&L.
-        let out = set("--risk 1 --reward 3 --r-amount 250 --pnl r --reward-color teal --risk-transparency 0.5");
+        // Its own value of 1R and way of writing P&L.
+        let out = set("--r-amount 250 --pnl r --reward-color teal --risk-transparency 0.5");
         assert_eq!(out.code, 0, "{}", out.err);
-        assert!(out.out.contains("1R to make 3R, 1R = 250, P&L r, reward teal, risk down"), "{}", out.out);
+        assert!(out.out.contains("4:2, 1R = 250, P&L r, reward teal, risk down"), "{}", out.out);
         let drawing = first();
         let look = &drawing["style"]["rr"];
         assert_eq!((&look["r_amount"], &look["pnl"]), (&json!(250.0), &json!("r")));
         assert_eq!((&look["reward_color"], &look["risk_transparency"]), (&json!("teal"), &json!(0.5)));
-        assert_eq!(drawing["position"]["target"], 115.0);
+        assert_eq!(drawing["position"]["target"], 110.0);
         assert_eq!(drawing["config"], serde_json::Value::Null, "a look of its own");
         for (flag, shown) in [("hidden", json!("hidden")), ("money", json!("money")), ("default", serde_json::Value::Null)] {
             assert_eq!(set(&format!("--pnl {flag}")).code, 0);
@@ -13295,12 +13316,15 @@ mod tests {
         assert_eq!(set("--r-amount settings").code, 0);
         assert_eq!(first()["style"]["rr"]["r_amount"], serde_json::Value::Null);
 
-        // A target as a price is whatever reward reaches it; a side mirrors
-        // the stop, and the target goes over with it.
+        // The target and the entry move on their own, and the ratio is what
+        // they make; a side mirrors the stop and the target.
         assert_eq!(set("--target 120").code, 0);
-        assert_eq!(first()["style"]["rr"]["reward"], 4.0);
+        assert_eq!(first()["position"]["ratio"], "4:1");
+        assert_eq!(set("--from 2026-10-01,105").code, 0);
+        assert_eq!(first()["position"], json!({"side": "long", "entry": 105.0, "stop": 95.0, "target": 120.0, "ratio": "1.5:1"}));
+        assert_eq!(set("--from 2026-10-01,100").code, 0);
         assert_eq!(set("--side short").code, 0);
-        assert_eq!(first()["position"], json!({"side": "short", "entry": 100.0, "stop": 105.0, "target": 80.0}));
+        assert_eq!(first()["position"], json!({"side": "short", "entry": 100.0, "stop": 105.0, "target": 80.0, "ratio": "4:1"}));
         assert_eq!(set("--to 2026-10-20,104 --color amber --line-style dashed --width 2").code, 0);
         assert_eq!(first()["position"]["stop"], 104.0);
         assert_eq!(first()["style"]["line_style"], "dashed");
@@ -13310,14 +13334,21 @@ mod tests {
         assert_eq!(short.code, 0, "{}", short.err);
         let listed = json_of(&run("chart drawing list --book Macro --json", &store));
         let short = listed["drawings"].as_array().unwrap().iter().find(|d| d["from"]["price"] == 50.0).unwrap().clone();
-        assert_eq!(short["position"], json!({"side": "short", "entry": 50.0, "stop": 52.0, "target": 45.0}));
-        assert_eq!(short["style"]["rr"]["reward"], 2.5);
+        assert_eq!(short["position"], json!({"side": "short", "entry": 50.0, "stop": 52.0, "target": 45.0, "ratio": "2.5:1"}));
+        assert_eq!(short["style"]["rr"]["ratio"], "2:1", "its look's as it was");
+        // And one put down at an R:R of its own.
+        let wide = run("chart drawing add rr --book Macro --from 2026-10-01,30 --to 2026-10-14,28 --ratio 3:1 --json", &store);
+        assert_eq!(wide.code, 0, "{}", wide.err);
+        let listed = json_of(&run("chart drawing list --book Macro --json", &store));
+        let wide = listed["drawings"].as_array().unwrap().iter().find(|d| d["from"]["price"] == 30.0).unwrap().clone();
+        assert_eq!(wide["position"]["target"], 36.0);
+        assert_eq!(wide["style"]["rr"]["ratio"], "3:1");
 
         for bad in [
             "--target 110",
-            "--target 120 --reward 2",
+            "--ratio 2:1",
             "--side sideways",
-            "--risk 0",
+            "--from 2026-10-01,70",
             "--r-amount -5",
             "--r-amount nothing",
             "--pnl loud",
@@ -13330,17 +13361,24 @@ mod tests {
         }
         let no_stop = run("chart drawing add rr --book Macro --from 2026-10-01,100 --to 2026-10-14,100", &store);
         assert_eq!(no_stop.code, EXIT_USAGE, "{}", no_stop.out);
-        for flags in ["--risk 2", "--pnl hidden", "--target 300", "--side long", "--reward-color teal"] {
+        for flags in ["--ratio 2:1", "--pnl hidden", "--target 300", "--side long", "--reward-color teal"] {
             let other = run(&format!("chart drawing add line --book Macro --from 2026-10-01,100 --to 2026-10-14,200 {flags}"), &store);
             assert_eq!(other.code, EXIT_USAGE, "{flags}: {}", other.out);
             assert!(other.err.contains("risk/reward"), "{}", other.err);
         }
 
-        // The nine: one look, the stake doubling; one of them reset.
+        let both = run("chart drawing add rr --book Macro --from 2026-10-01,30 --to 2026-10-14,28 --ratio 3:1 --target 40", &store);
+        assert_eq!(both.code, EXIT_USAGE, "{}", both.out);
+        for bad in ["3", "3:0", "a:1", "3:1:1", "-2:1"] {
+            let out = run(&format!("chart drawing add rr --book Macro --from 2026-10-01,30 --to 2026-10-14,28 --ratio {bad}"), &store);
+            assert_eq!(out.code, EXIT_USAGE, "--ratio {bad}: {}", out.out);
+        }
+
+        // The nine: one look, the initial R:R doubling; one of them set.
         let configs = run("chart drawing configs rr", &store);
         assert_eq!(configs.code, 0, "{}", configs.err);
-        assert!(configs.out.contains("1R to make 2R") && configs.out.contains("256R to make 512R"), "{}", configs.out);
-        let out = run("chart drawing configure rr --config 3 --risk 1 --reward 5 --pnl hidden --r-amount 100", &store);
+        assert!(configs.out.contains("2:1") && configs.out.contains("512:256"), "{}", configs.out);
+        let out = run("chart drawing configure rr --config 3 --ratio 5:1 --pnl hidden --r-amount 100", &store);
         assert_eq!(out.code, 0, "{}", out.err);
         let third = store.drawing_configurations().of(omacharts_engine::DrawingKind::RiskReward, 3).risk_reward.clone();
         assert_eq!((third.risk, third.reward, third.r_amount), (1.0, 5.0, Some(100.0)));

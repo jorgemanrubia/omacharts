@@ -652,7 +652,7 @@ fn describe(kind: Kind, style: &Style) -> String {
     }
 }
 
-/// A risk/reward in words: what it stakes to make what, then whatever it
+/// A risk/reward in words: the R:R it is put down in, then whatever it
 /// says for itself rather than leaving to the settings.
 fn risk_reward_summary(style: &Style) -> String {
     use omacharts_engine::risk_reward::trimmed;
@@ -668,7 +668,7 @@ fn risk_reward_summary(style: &Style) -> String {
         Some(drawings::PnlDisplay::Hidden) => ", P&L hidden",
         None => "",
     };
-    format!("{}R to make {}R{own}{pnl}", trimmed(look.risk), trimmed(look.reward))
+    format!("{}:{}{own}{pnl}", trimmed(look.reward), trimmed(look.risk))
 }
 
 /// A pattern in a summary: nothing for solid, which is what a line is
@@ -1440,35 +1440,42 @@ fn style_editor(
                 shows.extend(band_shows);
             }
         }
-        // The trade first — what it stakes, what it makes, what 1R is
-        // worth to it and how its P&L is written — then the two zones'
-        // colours, then the entry's line.
+        // The trade first — the shape it is put down in, what 1R is worth
+        // to it and how its P&L is written — then the two zones' colours,
+        // then the entry's line.
         Kind::RiskReward => {
+            // The initial R:R, reward first as the drawing writes its own,
+            // in two boxes on one row with the colon between them.
             type Get = fn(&drawings::RiskRewardLook) -> f64;
             type Set = fn(&mut drawings::RiskRewardLook, f64);
-            let multiples: [(&str, Get, Set); 2] = [
-                (RISK_ROW, |look| look.risk, |look, value| look.risk = value),
-                (REWARD_ROW, |look| look.reward, |look, value| look.reward = value),
-            ];
-            for (title, get, set) in multiples {
-                // The box an order template's risk is typed into: hundredths
-                // of an R, a quarter at a step.
-                let row = adw::SpinRow::with_range(drawings::MIN_R_MULTIPLE, drawings::MAX_R_MULTIPLE, 0.25);
-                row.set_title(title);
-                row.set_digits(2);
-                row.set_numeric(true);
-                row.set_value(get(&style.borrow().risk_reward));
+            let row = adw::ActionRow::new();
+            row.set_title(RATIO_ROW);
+            let boxes = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+            boxes.set_valign(gtk::Align::Center);
+            let sides: [(Get, Set); 2] =
+                [(|look| look.reward, |look, value| look.reward = value), (|look| look.risk, |look, value| look.risk = value)];
+            for (n, (get, set)) in sides.into_iter().enumerate() {
+                if n == 1 {
+                    boxes.append(&gtk::Label::new(Some(":")));
+                }
+                let spin = gtk::SpinButton::with_range(drawings::MIN_R_MULTIPLE, drawings::MAX_R_MULTIPLE, 0.25);
+                spin.set_digits(2);
+                spin.set_numeric(true);
+                spin.set_width_chars(5);
+                spin.set_value(get(&style.borrow().risk_reward));
                 {
                     let style = style.clone();
                     let emit = emit.clone();
-                    row.connect_value_notify(move |row| {
-                        set(&mut style.borrow_mut().risk_reward, row.value());
+                    spin.connect_value_changed(move |spin| {
+                        set(&mut style.borrow_mut().risk_reward, spin.value());
                         emit();
                     });
                 }
-                group.add(&row);
-                shows.push(Rc::new(move |s: &Style| row.set_value(get(&s.risk_reward))));
+                boxes.append(&spin);
+                shows.push(Rc::new(move |s: &Style| spin.set_value(get(&s.risk_reward))));
             }
+            row.add_suffix(&boxes);
+            group.add(&row);
 
             // What 1R is worth: the settings' unless it says its own. The
             // value is a row only while it has one, as a colour is a row
@@ -2795,10 +2802,9 @@ fn fib_level_row(
     (row, ink, shows)
 }
 
-/// The titles of a risk/reward's rows. The risk's and the value of 1R's
-/// are the ones Preferences and an order template give the same things.
-pub const RISK_ROW: &str = "Risk (R)";
-pub const REWARD_ROW: &str = "Reward (R)";
+/// The titles of a risk/reward's rows. The value of 1R's is the one
+/// Preferences gives the same thing.
+pub const RATIO_ROW: &str = "Initial R:R";
 pub const R_FROM_SETTINGS_ROW: &str = "Custom R value";
 pub const R_AMOUNT_ROW: &str = "Value of 1R";
 pub const PNL_ROW: &str = "Show P&L";
@@ -3752,10 +3758,10 @@ mod tests {
         });
     }
 
-    /// A risk/reward's rows: what it stakes and makes, what 1R is worth
-    /// under the title Preferences gives it, greyed on the settings' value
-    /// until it is taken over, and how its P&L is written, in the charts'
-    /// own two words and Hidden. Each zone's colour carries its
+    /// A risk/reward's rows: the R:R it is put down in, reward first in two
+    /// boxes on one row, what 1R is worth under the title Preferences gives
+    /// it, hidden on the settings' value until it is taken over, and how
+    /// its P&L is written. Each zone's colour carries its
     /// transparency on the same row, and the entry is set as a line is.
     #[test]
     fn a_risk_reward_s_rows_are_the_risk_rows_the_app_already_has() {
@@ -3775,16 +3781,35 @@ mod tests {
             };
             let rows = rows_of(&editor.group);
             let titles: Vec<String> = rows.iter().map(title_of).collect();
-            assert_eq!(titles, [RISK_ROW, REWARD_ROW, R_FROM_SETTINGS_ROW, R_AMOUNT_ROW, PNL_ROW]);
-            assert_eq!((RISK_ROW, R_AMOUNT_ROW), ("Risk (R)", "Value of 1R"), "the words Preferences uses");
+            assert_eq!(titles, [RATIO_ROW, R_FROM_SETTINGS_ROW, R_AMOUNT_ROW, PNL_ROW]);
+            assert_eq!(R_AMOUNT_ROW, "Value of 1R", "the words Preferences uses");
             for row in &rows {
                 if let Some(row) = row.downcast_ref::<adw::ActionRow>() {
                     assert!(row.subtitle().is_none_or(|s| s.is_empty()), "no hint under {}", row.title());
                 }
             }
-            let spin = |at: usize| rows[at].clone().downcast::<adw::SpinRow>().expect("a spin row");
-            assert_eq!((spin(0).value(), spin(1).value()), (1.0, 2.0));
-            let (switch, amount) = (rows[2].clone().downcast::<adw::SwitchRow>().unwrap(), spin(3));
+            let at = |title: &str| rows[titles.iter().position(|t| t == title).unwrap()].clone();
+            let mut ratio = vec![at(RATIO_ROW)];
+            let (mut spins, mut colon) = (Vec::new(), None);
+            while let Some(widget) = ratio.pop() {
+                if let Some(spin) = widget.downcast_ref::<gtk::SpinButton>() {
+                    spins.push(spin.clone());
+                    continue;
+                }
+                if let Some(label) = widget.downcast_ref::<gtk::Label>().filter(|l| l.label() == ":") {
+                    colon = Some(label.clone());
+                }
+                let mut next = widget.last_child();
+                while let Some(c) = next {
+                    next = c.prev_sibling();
+                    ratio.push(c);
+                }
+            }
+            assert!(colon.is_some(), "a colon between the two");
+            let (reward, risk) = (spins[0].clone(), spins[1].clone());
+            assert_eq!((reward.value(), risk.value()), (2.0, 1.0), "2:1, the reward first");
+            let switch = at(R_FROM_SETTINGS_ROW).downcast::<adw::SwitchRow>().unwrap();
+            let amount = at(R_AMOUNT_ROW).downcast::<adw::SpinRow>().unwrap();
             assert!(!switch.is_active() && !amount.is_visible(), "the settings' until taken over");
             assert_eq!(amount.value(), 750.0, "starting from what the settings say");
             switch.set_active(true);
@@ -3795,19 +3820,24 @@ mod tests {
             assert_eq!(now().r_amount, Some(200.0));
             switch.set_active(false);
             assert_eq!((now().r_amount, amount.value()), (None, 750.0), "and given back");
-            spin(1).set_value(3.0);
-            assert_eq!((now().risk, now().reward), (1.0, 3.0));
+            reward.set_value(3.0);
+            assert_eq!((now().reward, now().risk), (3.0, 1.0));
+            risk.set_value(1.5);
+            assert_eq!((now().reward, now().risk), (3.0, 1.5));
 
-            let pnl = rows[4].clone().downcast::<adw::ComboRow>().unwrap();
+            let pnl = at(PNL_ROW).downcast::<adw::ComboRow>().unwrap();
             let model = pnl.model().unwrap().downcast::<gtk::StringList>().unwrap();
             let names: Vec<String> = (0..model.n_items()).filter_map(|n| model.string(n)).map(Into::into).collect();
             assert_eq!(names, ["As in Preferences", "Money", "Risk (R)", "Ticks", "Hidden"]);
+            let pick = |name: &str| pnl.set_selected(names.iter().position(|n| n == name).unwrap() as u32);
             assert_eq!(pnl.selected(), 0);
-            pnl.set_selected(2);
+            pick("Risk (R)");
             assert_eq!(now().pnl, Some(drawings::PnlDisplay::Risk));
-            pnl.set_selected(3);
+            pick("Ticks");
+            assert_eq!(now().pnl, Some(drawings::PnlDisplay::Ticks));
+            pick("Hidden");
             assert_eq!(now().pnl, Some(drawings::PnlDisplay::Hidden));
-            pnl.set_selected(0);
+            pick("As in Preferences");
             assert_eq!(now().pnl, None);
 
             let carries = |row: &gtk::Widget, pick: &dyn Fn(&gtk::Widget) -> bool| {
@@ -3836,7 +3866,7 @@ mod tests {
             let entry: Vec<String> = rows_of(&editor.more[1]).iter().map(title_of).collect();
             assert_eq!(entry, [property_rows::COLOUR, property_rows::THICKNESS, property_rows::LINE_STYLE]);
 
-            assert_eq!(describe(Kind::RiskReward, &Style::risk_reward(2)), "2R to make 4R");
+            assert_eq!(describe(Kind::RiskReward, &Style::risk_reward(2)), "4:2");
             let own = Style {
                 risk_reward: drawings::RiskRewardLook {
                     r_amount: Some(250.0),
@@ -3845,7 +3875,7 @@ mod tests {
                 },
                 ..Style::risk_reward(1)
             };
-            assert_eq!(describe(Kind::RiskReward, &own), "1R to make 2R, 1R = 250, P&L in R");
+            assert_eq!(describe(Kind::RiskReward, &own), "2:1, 1R = 250, P&L in R");
         });
     }
 }
