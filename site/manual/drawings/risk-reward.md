@@ -35,13 +35,13 @@ The tool is last in the drawing tools, under a rule of its own.
 
 ## What it says
 
-Three lines of figures, at its left:
+Three lines of figures, at its left. The prices are on the price axis, and the zones' colours say which side is the stop and which the target, so the figures are only what neither says:
 
 | Line | Says |
 |---|---|
-| Target | The target's price, how far it is from the entry, and what the trade makes there |
-| Entry | **Long** or **Short**, the entry's price, the ratio of risk to reward as 1:2, and on a futures contract how many contracts the risk buys |
-| Stop | The stop's price, how far it is from the entry, and what the trade loses there |
+| Target | How far the target is from the entry, and what the trade makes there |
+| Entry | The ratio of risk to reward as 1:2, and on a futures contract how many contracts the risk buys |
+| Stop | How far the stop is from the entry, and what the trade loses there |
 
 A trade too narrow on screen for a line's first figure leaves that line out, and one too flat leaves out all three, so a chart zoomed far out shows where its trades are and no more.
 
@@ -76,7 +76,7 @@ Drag either zone to move the whole trade, or nudge it with the arrow keys. It ta
 | **Reward (R)** | What it makes at its target, in R. The target stands **Reward (R)** ÷ **Risk (R)** times as far from the entry as the stop | 2 |
 | **Custom value of 1R** | Off, 1R is worth what Preferences says and changes with it. On, the drawing has the value below | Off |
 | **Value of 1R** | What 1R is worth to this drawing, in the account's currency. Shown while the switch above is on, starting from Preferences' value | Preferences' |
-| **Show P&L as** | How the loss and the gain are written: **Money**, **Risk (R)** as −1.00R and +2.00R, **Hidden** for the prices and distances alone, or **As in Preferences** for the way the charts show P&L | As in Preferences |
+| **Show P&L** | How the loss and the gain are written: **Money**, **Risk (R)** as −1.00R and +2.00R, **Hidden** for the distances alone, or **As in Preferences** for the way the charts show P&L | As in Preferences |
 
 ### Zones
 
@@ -104,7 +104,7 @@ state:
 capture: bin/headless-window shot /tmp/rrprops.png
 crop: the dialog, 16px round it
 -->
-{% include figure.html src="/assets/manual/drawings/risk-reward-properties.png" alt="A risk/reward's properties: Risk (R) 1, Reward (R) 2, Custom value of 1R off, Show P&L as As in Preferences, then the two zones' colours and the entry line's rows" caption="A risk/reward's properties, on configuration 1." %}
+{% include figure.html src="/assets/manual/drawings/risk-reward-properties.png" alt="A risk/reward's properties: Risk (R) 1, Reward (R) 2, Custom value of 1R off, Show P&L As in Preferences, then the two zones' colours and the entry line's rows" caption="A risk/reward's properties, on configuration 1." %}
 
 ## Configurations
 

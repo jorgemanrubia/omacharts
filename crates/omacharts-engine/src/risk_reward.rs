@@ -115,7 +115,6 @@ impl Plan {
     /// The figures it writes: a line for the entry, one for the stop and
     /// one for the target, each a few figures a painter sets a gap apart.
     pub fn words(&self, look: &RiskRewardLook, terms: &Terms) -> Words {
-        let price = |price: f64| grouped_decimals(price, terms.places);
         let shown = match look.pnl {
             Some(PnlDisplay::Hidden) => None,
             Some(PnlDisplay::Money) => Some(Shown::Money),
@@ -133,20 +132,21 @@ impl Plan {
             Some((lost, made)) => (pnl(-lost), pnl(made)),
             None => (None, None),
         };
-        let side = if self.long { "Long" } else { "Short" };
-        let mut entry = vec![format!("{side} {}", price(self.entry)), ratio_text(look.ratio())];
+        // The box says which side is which, and the price axis what the
+        // prices are: the words are only what neither can.
+        let mut entry = vec![ratio_text(look.ratio())];
         if let Some(size) = self.size.filter(|size| *size > 0) {
             entry.push(match size {
                 1 => "1 contract".to_string(),
                 size => format!("{} contracts", grouped_decimals(size as f64, 0)),
             });
         }
-        let line = |name: &str, at: f64, pnl: Option<String>| {
-            let mut parts = vec![format!("{name} {}", price(at)), self.distance(at, terms)];
+        let line = |at: f64, pnl: Option<String>| {
+            let mut parts = vec![self.distance(at, terms)];
             parts.extend(pnl);
             parts
         };
-        Words { entry, stop: line("Stop", self.stop, lost), target: line("Target", self.target, made) }
+        Words { entry, stop: line(self.stop, lost), target: line(self.target, made) }
     }
 
     /// How far a price is from the entry: in ticks where the market's tick
@@ -262,9 +262,9 @@ mod tests {
         let plan = Plan::of(200.0, 190.0, &look, &Terms::default());
         assert_eq!((plan.size, plan.money), (None, Some((500.0, 1500.0))));
         let words = plan.words(&look, &Terms::default());
-        assert_eq!(words.entry, ["Long 200.00", "1:3"]);
-        assert_eq!(words.stop, ["Stop 190.00", "5.00%", "-$500.00"]);
-        assert_eq!(words.target, ["Target 230.00", "15.00%", "+$1,500.00"]);
+        assert_eq!(words.entry, ["1:3"]);
+        assert_eq!(words.stop, ["5.00%", "-$500.00"]);
+        assert_eq!(words.target, ["15.00%", "+$1,500.00"]);
     }
 
     #[test]
@@ -272,32 +272,32 @@ mod tests {
         let look = RiskRewardLook::default();
         let plan = Plan::of(5000.0, 4996.0, &look, &es());
         let words = plan.words(&look, &es());
-        assert_eq!(words.entry, ["Long 5,000.00", "1:2", "2 contracts"]);
-        assert_eq!(words.stop, ["Stop 4,996.00", "16 ticks", "-$400.00"]);
-        assert_eq!(words.target, ["Target 5,008.00", "32 ticks", "+$800.00"]);
+        assert_eq!(words.entry, ["1:2", "2 contracts"]);
+        assert_eq!(words.stop, ["16 ticks", "-$400.00"]);
+        assert_eq!(words.target, ["32 ticks", "+$800.00"]);
 
         // As the app's setting says, until the drawing says otherwise.
         let in_r = Terms { shown: Shown::Risk, ..es() };
-        assert_eq!(plan.words(&look, &in_r).stop[2], "-0.80R");
-        assert_eq!(plan.words(&look, &in_r).target[2], "+1.60R");
+        assert_eq!(plan.words(&look, &in_r).stop[1], "-0.80R");
+        assert_eq!(plan.words(&look, &in_r).target[1], "+1.60R");
         let money = RiskRewardLook { pnl: Some(PnlDisplay::Money), ..look.clone() };
-        assert_eq!(plan.words(&money, &in_r).stop[2], "-$400.00");
+        assert_eq!(plan.words(&money, &in_r).stop[1], "-$400.00");
         let risk = RiskRewardLook { pnl: Some(PnlDisplay::Risk), ..look.clone() };
-        assert_eq!(plan.words(&risk, &es()).target[2], "+1.60R");
+        assert_eq!(plan.words(&risk, &es()).target[1], "+1.60R");
         let hidden = RiskRewardLook { pnl: Some(PnlDisplay::Hidden), ..look.clone() };
-        assert_eq!(plan.words(&hidden, &es()).stop, ["Stop 4,996.00", "16 ticks"]);
-        assert_eq!(plan.words(&hidden, &es()).target, ["Target 5,008.00", "32 ticks"]);
+        assert_eq!(plan.words(&hidden, &es()).stop, ["16 ticks"]);
+        assert_eq!(plan.words(&hidden, &es()).target, ["32 ticks"]);
 
         // No contract fits: no size to write, and what one would lose,
         // which is why.
         let wide = Plan::of(5000.0, 4980.0, &look, &es());
         let words = wide.words(&look, &es());
         assert_eq!(wide.size, Some(0));
-        assert_eq!(words.entry, ["Long 5,000.00", "1:2"]);
-        assert_eq!(words.stop, ["Stop 4,980.00", "80 ticks", "-$1,000.00 for 1 contract"]);
-        assert_eq!(wide.words(&risk, &es()).target[2], "+4.00R for 1 contract");
+        assert_eq!(words.entry, ["1:2"]);
+        assert_eq!(words.stop, ["80 ticks", "-$1,000.00 for 1 contract"]);
+        assert_eq!(wide.words(&risk, &es()).target[1], "+4.00R for 1 contract");
         // One contract is one contract.
-        assert_eq!(Plan::of(5000.0, 4990.0, &look, &es()).words(&look, &es()).entry[2], "1 contract");
+        assert_eq!(Plan::of(5000.0, 4990.0, &look, &es()).words(&look, &es()).entry[1], "1 contract");
     }
 
     #[test]

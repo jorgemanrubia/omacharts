@@ -18061,28 +18061,28 @@ mod drawing_tests {
         assert_eq!(look.reward, 2.0);
         let said = words(&state, &drawing);
         // To the place the bars' own prices are written to.
-        assert_eq!(said.entry, ["Long 104.0", "1:2"]);
-        assert_eq!(said.stop, ["Stop 102.0", "1.92%", "-$500.00"]);
-        assert_eq!(said.target, ["Target 108.0", "3.85%", "+$1,000.00"]);
+        assert_eq!(said.entry, ["1:2"]);
+        assert_eq!(said.stop, ["1.92%", "-$500.00"]);
+        assert_eq!(said.target, ["3.85%", "+$1,000.00"]);
 
         state.instrument = Some(es());
         // 2 points on ES is $100 a contract: five fit $500.
         let said = words(&state, &drawing);
-        assert_eq!(said.entry, ["Long 104.00", "1:2", "5 contracts"]);
-        assert_eq!(said.stop, ["Stop 102.00", "8 ticks", "-$500.00"]);
-        assert_eq!(said.target, ["Target 108.00", "16 ticks", "+$1,000.00"]);
+        assert_eq!(said.entry, ["1:2", "5 contracts"]);
+        assert_eq!(said.stop, ["8 ticks", "-$500.00"]);
+        assert_eq!(said.target, ["16 ticks", "+$1,000.00"]);
         state.r_amount = 250.0;
-        assert_eq!(words(&state, &drawing).entry[2], "2 contracts");
-        assert_eq!(words(&state, &drawing).stop[2], "-$200.00", "what two contracts lose, not the whole 1R");
+        assert_eq!(words(&state, &drawing).entry[1], "2 contracts");
+        assert_eq!(words(&state, &drawing).stop[1], "-$200.00", "what two contracts lose, not the whole 1R");
         state.pnl_shown = Shown::Risk;
-        assert_eq!(words(&state, &drawing).stop[2], "-0.80R");
+        assert_eq!(words(&state, &drawing).stop[1], "-0.80R");
         let mut own = drawing.clone();
         own.edit_style(&state.configs.clone(), |style| {
             style.risk_reward.pnl = Some(drawings::PnlDisplay::Hidden);
             style.risk_reward.r_amount = Some(1000.0);
         });
-        assert_eq!(words(&state, &own).entry[2], "10 contracts", "its own 1R");
-        assert_eq!(words(&state, &own).stop, ["Stop 102.00", "8 ticks"], "and no P&L");
+        assert_eq!(words(&state, &own).entry[1], "10 contracts", "its own 1R");
+        assert_eq!(words(&state, &own).stop, ["8 ticks"], "and no P&L");
 
         // Placed and pulled, its prices are on the tick.
         state.tool = Some(DrawingKind::RiskReward);
