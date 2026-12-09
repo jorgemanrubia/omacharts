@@ -8084,6 +8084,7 @@ impl Window {
                 _ => *pane.trading_symbol.borrow_mut() = Some(traded),
             }
             pane.write_readout();
+            self.write_trade_terms(&pane);
             self.apply_marks_to(&pane);
             charted = true;
         }
@@ -10623,6 +10624,7 @@ impl Window {
         pane.view.set_configurations(self.store.drawing_configurations());
         let (r_amount, shown) = self.risk_terms();
         pane.view.set_risk_terms(r_amount, shown);
+        self.write_trade_terms(pane);
         let shared = self.store.drawings(&instrument.symbol, instrument.suffix.as_deref());
         pane.view.set_drawings(self.drawings_for(pane, &shared));
 
@@ -10905,6 +10907,7 @@ impl Window {
         pane.view.set_configurations(self.store.drawing_configurations());
         let (r_amount, shown) = self.risk_terms();
         pane.view.set_risk_terms(r_amount, shown);
+        self.write_trade_terms(pane);
         let shared = self.store.drawings(&instrument.symbol, instrument.suffix.as_deref());
         pane.view.set_drawings(self.drawings_for(pane, &shared));
     }
@@ -12150,6 +12153,7 @@ impl Window {
         Self::own_size(&pane);
         pane.trading_symbol.replace(traded);
         pane.write_readout();
+        self.write_trade_terms(&pane);
         self.apply_marks_to(&pane);
         self.mark_to_market();
         self.save_workspace();

@@ -11,7 +11,7 @@ A trade laid out before it is taken: an entry, a risk zone from the entry to a s
 
 | Key | Placing it | CLI |
 |---|---|---|
-| <kbd>Alt</kbd> + <kbd>K</kbd> | Click for a long, or press at the entry and drag up for a long or down for a short | `rr`, `risk-reward`, `position` |
+| <kbd>Alt</kbd> + <kbd>K</kbd> | Click for a long, or press at the entry and drag down to the stop for a long or up for a short | `rr`, `risk-reward`, `position` |
 
 <!-- regenerate:
 theme: tokyo-night
@@ -22,37 +22,40 @@ state:
   key ctrl+shift+b   (until a chart screenshot is the window's full width: the sidebar hidden)
   omacharts config set pnl_r_amount 1000
   omacharts chart drawing add rr --from 2026-12-07T09:00,7232 --to 2026-12-08T12:00,7222   (a long: the dates and prices are the synthetic feed's on the day it was taken, so pick a swing of your own)
-  omacharts chart drawing add rr --from 2026-12-03T06:00,7400 --to 2026-12-04T10:00,7412 --config 2   (a short at twice the risk)
+  omacharts chart drawing add rr --from 2026-12-03T06:00,7400 --to 2026-12-04T10:00,7412   (a short)
   move 400 900
 capture: bin/headless-window cli chart screenshot --output /tmp/rr.png; magick /tmp/rr.png -quality 88 site/assets/manual/drawings/risk-reward.jpg
 crop: none
 -->
-{% include figure.html src="/assets/manual/drawings/risk-reward.jpg" alt="An hourly futures chart with two risk/reward drawings: a long with a green reward zone above its entry and a red risk zone below, and a short the other way up, each labelled with its target, entry and stop" caption="A long on configuration 1 and a short on configuration 2, which stakes twice as much on the same shape." %}
+{% include figure.html src="/assets/manual/drawings/risk-reward.jpg" alt="An hourly futures chart with two risk/reward drawings: a long with a green reward zone above its entry and a red risk zone below, and a short the other way up, each with its ratio and what it makes and loses" caption="A long and a short." %}
 
-A click lays down a long at the price and bar you clicked, with its two zones sized to the chart and split as its configuration says. A drag sets the trade yourself: the pointer is the target, so dragging up from the entry makes a long and dragging down a short, with the stop on the other side of the entry at the configuration's ratio. The drag's width is the trade's.
+A click lays down a long at the price and bar you clicked, with its two zones sized to the chart and split as its configuration says. A drag draws the risk, as you would on paper: the pointer is the stop, so dragging down from the entry makes a long and dragging up a short, with the target on the other side of the entry at the configuration's ratio. The drag's width is the trade's.
 
 The tool is last in the drawing tools, under a rule of its own.
 
 ## What it says
 
-Three lines of figures, at its left. The prices are on the price axis, and the zones' colours say which side is the stop and which the target, so the figures are only what neither says:
+Three short lines of figures, at its left. The prices are on the price axis, and the zones' colours say which side is the stop and which the target, so the figures are only what neither says:
 
 | Line | Says |
 |---|---|
-| Target | How far the target is from the entry, and what the trade makes there |
-| Entry | The ratio of risk to reward as 1:2, and on a futures contract how many contracts the risk buys |
-| Stop | How far the stop is from the entry, and what the trade loses there |
+| Target | What the trade makes there |
+| Entry | The ratio of reward to risk, the reward first: **2:1** makes twice what it risks |
+| Stop | What the trade loses there |
 
-A trade too narrow on screen for a line's first figure leaves that line out, and one too flat leaves out all three, so a chart zoomed far out shows where its trades are and no more.
+A trade too narrow on screen for a line's figure leaves that line out, and one too flat leaves out all three, so a chart zoomed far out shows where its trades are and no more.
 
-How much is known depends on the market:
+The trade is for the quantity the chart trades next, the one <kbd>Ctrl</kbd> + <kbd>1</kbd> to <kbd>9</kbd> pick in [trading on a chart](/manual/trading-on-a-chart/), one while there is none. On a futures contract, whose point value Omacharts knows, the money is that many contracts'; on anything else, that many shares'. **Show P&L** says how it is written:
 
-| On | Distance | Size | What it loses and makes |
-|---|---|---|---|
-| A futures contract, whose tick and point value Omacharts knows | In ticks | As many whole contracts as the risk covers at the stop's distance, never one more | What that many contracts lose at the stop and make at the target. Usually a little under the risk, since contracts come whole. With a stop too far for one contract no size is written, and the loss and the gain are one contract's, marked **for 1 contract** |
-| Anything else | As a percentage of the entry | Not written: what a share or a coin is worth to your account is not known | The risk itself and the reward in proportion: the plan, not a fill |
+| Show P&L | The stop and the target say |
+|---|---|
+| **Money** | −$500.00 and +$1,000.00 |
+| **Risk (R)** | The money in R, −1.00R and +2.00R, from the **Value of 1R** in [Preferences](/manual/preferences/) unless the drawing has a value of its own |
+| **Ticks** | How far each is from the entry: in ticks on a futures contract, as a percentage of the entry on anything else, whose tick Omacharts does not know |
+| **Hidden** | Nothing |
+| **As in Preferences** | Money or R, as the charts show P&L |
 
-The risk is **Risk (R)** times what 1R is worth. 1R is the **Value of 1R** in [Preferences](/manual/preferences/) unless the drawing has a value of its own. On a futures contract its prices land on the tick.
+On a futures contract its prices land on the tick.
 
 ## Reshaping it
 
@@ -72,11 +75,11 @@ Drag either zone to move the whole trade, or nudge it with the arrow keys. It ta
 
 | Property | What it does | Default |
 |---|---|---|
-| **Risk (R)** | What the trade loses at its stop, in R, from 0.01 | 1 |
-| **Reward (R)** | What it makes at its target, in R. The target stands **Reward (R)** ÷ **Risk (R)** times as far from the entry as the stop | 2 |
-| **Custom value of 1R** | Off, 1R is worth what Preferences says and changes with it. On, the drawing has the value below | Off |
-| **Value of 1R** | What 1R is worth to this drawing, in the account's currency. Shown while the switch above is on, starting from Preferences' value | Preferences' |
-| **Show P&L** | How the loss and the gain are written: **Money**, **Risk (R)** as −1.00R and +2.00R, **Hidden** for the distances alone, or **As in Preferences** for the way the charts show P&L | As in Preferences |
+| **Risk (R)** | The risk side of the ratio, from 0.01 | 1 |
+| **Reward (R)** | The reward side: the target stands **Reward (R)** ÷ **Risk (R)** times as far from the entry as the stop | 2 |
+| **Custom R value** | Off, 1R is worth what Preferences says and changes with it. On, the drawing has the value below | Off |
+| **Value of 1R** | What 1R is worth to this drawing, in the account's currency, for its P&L in R. Shown while the switch above is on, starting from Preferences' value | Preferences' |
+| **Show P&L** | **Money**, **Risk (R)**, **Ticks**, **Hidden**, or **As in Preferences** (see [What it says](#what-it-says)) | As in Preferences |
 
 ### Zones
 
@@ -104,11 +107,11 @@ state:
 capture: bin/headless-window shot /tmp/rrprops.png
 crop: the dialog, 16px round it
 -->
-{% include figure.html src="/assets/manual/drawings/risk-reward-properties.png" alt="A risk/reward's properties: Risk (R) 1, Reward (R) 2, Custom value of 1R off, Show P&L As in Preferences, then the two zones' colours and the entry line's rows" caption="A risk/reward's properties, on configuration 1." %}
+{% include figure.html src="/assets/manual/drawings/risk-reward-properties.png" alt="A risk/reward's properties: Risk (R) 1, Reward (R) 2, Custom R value off, Show P&L As in Preferences, then the two zones' colours and the entry line's rows" caption="A risk/reward's properties, on configuration 1." %}
 
 ## Configurations
 
-Its nine configurations are one look at nine sizes. All of them have the same colours and the same shape, one of risk to two of reward, and each stakes twice the one before:
+Its nine configurations share one look. As shipped they are one of risk to two of reward, then two to four, doubling:
 
 | Configuration | Risk (R) | Reward (R) |
 |---|---|---|
@@ -117,7 +120,7 @@ Its nine configurations are one look at nine sizes. All of them have the same co
 | 3 | 4 | 8 |
 | 4 to 9 | 8, 16, 32, 64, 128, 256 | 16, 32, 64, 128, 256, 512 |
 
-So <kbd>Alt</kbd> + <kbd>2</kbd> on a trade keeps its entry, stop and target where they are and doubles its size. Every property is part of the configuration, so **Save as…** keeps the risk and reward, the value of 1R, how P&L is shown and the colours ([Configurations](/manual/drawings/#configurations)).
+Every property is part of the configuration, so **Save as…** keeps the risk and reward, the value of 1R, how P&L is shown and the colours ([Configurations](/manual/drawings/#configurations)).
 
 ## See also
 

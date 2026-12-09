@@ -551,14 +551,14 @@ omacharts chart drawing configure fib --config 5 --levels 0,0.382,0.5,0.618,1 --
 `--from`'s price and stopped at `--to`'s: a stop under the entry is a long,
 one over it a short. The target is worked out, `--reward` over `--risk` times
 as far from the entry as the stop (both in R, 1 and 2 unless set), or give it
-as a price with `--target`. 1R is worth the user's own setting
-(`config get pnl_r_amount`) unless `--r-amount` says otherwise, and on a
-futures contract the chart sizes the trade from it in whole contracts.
-`--pnl money|r|hidden|default` says how the loss and the gain are written;
+as a price with `--target`. Its loss and gain are for the quantity the
+chart trades next, and in R over the user's 1R
+(`config get pnl_r_amount`) unless `--r-amount` says otherwise.
+`--pnl money|r|ticks|hidden|default` says how they are written;
 `default` follows the user's `pnl_display`. Read one back from
 `drawing list --json`: `position` has its `side`, `entry`, `stop` and
-`target`. The nine configurations are the same look at doubling sizes, 1R to
-make 2R, then 2R to make 4R. It takes no `--text`.
+`target`. The nine configurations are the same look, 1R to make 2R, then 2R to
+make 4R, doubling. It takes no `--text`.
 
 ```
 omacharts chart drawing add rr --from 2026-10-01,100 --to 2026-10-14,95

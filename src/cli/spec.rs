@@ -471,7 +471,7 @@ const DRAWING_KINDS: &[&str] =
 const SIDES: &[&str] = &["long", "short"];
 /// How a risk/reward writes its P&L: the charts' two ways, neither, or
 /// whichever of the two the charts are set to.
-const POSITION_PNL: &[&str] = &["default", "money", "r", "hidden"];
+const POSITION_PNL: &[&str] = &["default", "money", "r", "ticks", "hidden"];
 /// Where a figure's label sits in it.
 const PLACES: &[&str] = &[
     "center", "top", "bottom", "left", "right", "top-left", "top-right", "bottom-left",
@@ -1444,7 +1444,7 @@ pub const SURFACE: &[Noun] = &[
                     Flag::valued("target", "PRICE", "a risk/reward's target as a price, in place of --reward, which becomes whatever reaches it"),
                     Flag::valued("side", "SIDE", "a risk/reward long or short: its stop is mirrored across the entry when it is on the wrong side").of(SIDES),
                     Flag::valued("r-amount", "AMOUNT", "what 1R is worth to a risk/reward, or `settings` for the value of 1R in Preferences (the default)"),
-                    Flag::valued("pnl", "HOW", "how a risk/reward writes what it loses and makes: as money, in R, hidden, or `default` for the way the charts show P&L").of(POSITION_PNL),
+                    Flag::valued("pnl", "HOW", "how a risk/reward writes what it loses and makes: as money, in R, as the ticks to its stop and target, hidden, or `default` for the way the charts show P&L").of(POSITION_PNL),
                     Flag::valued("reward-color", "COLOUR", "a risk/reward's reward zone: a preset name or #rrggbb (up unless set)"),
                     Flag::valued("risk-color", "COLOUR", "a risk/reward's risk zone: a preset name or #rrggbb (down unless set)"),
                     Flag::valued("reward-transparency", "F", "how much of the chart shows through a risk/reward's reward zone, 0-1 (default 0.84)"),

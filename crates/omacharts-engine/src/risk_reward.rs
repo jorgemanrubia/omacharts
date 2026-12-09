@@ -3,13 +3,11 @@
 //! The drawing keeps an entry and a stop; everything else is worked out
 //! here, where it can be tested without a chart. The target is as far past
 //! the entry as the stop is short of it, times the reward over the risk.
-//! What the trade stakes is its risk in R times what 1R is worth, and on a
-//! market whose point value is known that settles a size: as many whole
-//! contracts as the stake covers at the stop's distance, never one more.
-//! The money it then loses and makes is that size's, which is a little
-//! under the stake unless the stake happens to divide. On a market with no
-//! point value nothing can be said about size, and the figures are the
-//! plan's own: the stake, and the reward in the same proportion.
+//! The trade is for the quantity the chart would trade next, the one
+//! Ctrl+1 to 9 pick: what it loses at the stop and makes at the target is
+//! that many contracts', at the market's point value, or that many
+//! shares' where a point is worth a point. In R, that money over what 1R
+//! is worth.
 
 use crate::bars::grouped_decimals;
 use crate::drawings::{PnlDisplay, RiskRewardLook, MAX_R_MULTIPLE, MIN_R_MULTIPLE};
@@ -65,11 +63,21 @@ pub struct Terms {
     pub currency: Option<String>,
     /// How many decimal places a price is written to.
     pub places: usize,
+    /// How many contracts or shares the chart trades next.
+    pub quantity: u32,
 }
 
 impl Default for Terms {
     fn default() -> Terms {
-        Terms { r_amount: DEFAULT_R_AMOUNT, shown: Shown::Money, tick: None, point: None, currency: None, places: 2 }
+        Terms {
+            r_amount: DEFAULT_R_AMOUNT,
+            shown: Shown::Money,
+            tick: None,
+            point: None,
+            currency: None,
+            places: 2,
+            quantity: 1,
+        }
     }
 }
 
@@ -83,13 +91,10 @@ pub struct Plan {
     pub entry: f64,
     pub stop: f64,
     pub target: f64,
-    /// The whole contracts the stake covers, on a market whose point value
-    /// is known. Nought when the stop is too far for one.
-    pub size: Option<u64>,
+    /// The contracts or shares it is for: the chart's next quantity.
+    pub size: u64,
     /// What the stop loses and the target makes, in money, both positive.
-    /// When no whole contract fits the stake it is one contract's, which
-    /// is the least anybody could trade and more than they meant to risk.
-    pub money: Option<(f64, f64)>,
+    pub money: (f64, f64),
     /// What 1R is worth to it.
     pub r_amount: f64,
 }
@@ -98,17 +103,11 @@ impl Plan {
     pub fn of(entry: f64, stop: f64, look: &RiskRewardLook, terms: &Terms) -> Plan {
         let target = target(entry, stop, look.ratio());
         let r_amount = look.r_amount.filter(|r| r.is_finite() && *r > 0.0).unwrap_or(terms.r_amount);
-        let stake = look.staked() * r_amount;
-        let (risked, reached) = ((entry - stop).abs(), (target - entry).abs());
-        let each = terms.point.filter(|point| *point > 0.0).map(|point| risked * point).filter(|each| *each > 0.0);
-        let size = each.map(|each| ((stake / each) + 1e-9).floor() as u64);
-        let money = match (size, terms.point) {
-            (Some(size), Some(point)) => {
-                let held = size.max(1) as f64;
-                Some((held * risked * point, held * reached * point))
-            },
-            _ => Some((stake, look.made() * r_amount)),
-        };
+        let size = u64::from(terms.quantity.max(1));
+        // A market with no point value known is priced per share.
+        let point = terms.point.filter(|point| *point > 0.0).unwrap_or(1.0);
+        let each = size as f64 * point;
+        let money = ((entry - stop).abs() * each, (target - entry).abs() * each);
         Plan { long: stop <= entry, entry, stop, target, size, money, r_amount }
     }
 
@@ -116,35 +115,25 @@ impl Plan {
     /// one for the target, each a few figures a painter sets a gap apart.
     pub fn words(&self, look: &RiskRewardLook, terms: &Terms) -> Words {
         let shown = match look.pnl {
-            Some(PnlDisplay::Hidden) => None,
+            Some(PnlDisplay::Hidden | PnlDisplay::Ticks) => None,
             Some(PnlDisplay::Money) => Some(Shown::Money),
             Some(PnlDisplay::Risk) => Some(Shown::Risk),
             None => Some(terms.shown),
         };
-        // A stop too far for the stake to buy one contract says what one
-        // would cost, which is the figure that says the stop is too far.
-        let for_one = if self.size == Some(0) { " for 1 contract" } else { "" };
+        let ticks = look.pnl == Some(PnlDisplay::Ticks);
         let pnl = |money: f64| match shown? {
-            Shown::Money => Some(format!("{}{for_one}", money_text(money, terms.currency.as_deref()))),
-            Shown::Risk => Some(format!("{}{for_one}", r_text(money, self.r_amount))),
+            Shown::Money => Some(money_text(money, terms.currency.as_deref())),
+            Shown::Risk => Some(r_text(money, self.r_amount)),
         };
-        let (lost, made) = match self.money {
-            Some((lost, made)) => (pnl(-lost), pnl(made)),
-            None => (None, None),
-        };
+        let (lost, made) = (pnl(-self.money.0), pnl(self.money.1));
         // The box says which side is which, and the price axis what the
         // prices are: the words are only what neither can.
-        let mut entry = vec![ratio_text(look.ratio())];
-        if let Some(size) = self.size.filter(|size| *size > 0) {
-            entry.push(match size {
-                1 => "1 contract".to_string(),
-                size => format!("{} contracts", grouped_decimals(size as f64, 0)),
-            });
-        }
-        let line = |at: f64, pnl: Option<String>| {
-            let mut parts = vec![self.distance(at, terms)];
-            parts.extend(pnl);
-            parts
+        let entry = vec![ratio_text(look.ratio())];
+        // Each of the stop's and the target's lines is one figure: the P&L,
+        // or how far it is from the entry when that is what is shown.
+        let line = |at: f64, pnl: Option<String>| match ticks {
+            true => vec![self.distance(at, terms)],
+            false => pnl.into_iter().collect(),
         };
         Words { entry, stop: line(self.stop, lost), target: line(self.target, made) }
     }
@@ -173,9 +162,9 @@ pub struct Words {
     pub target: Vec<String>,
 }
 
-/// Reward to risk as a ratio from one: "1:2", "1:1.5", "1:0.33".
+/// Reward to risk, the reward first: "2:1", "1.5:1", "0.33:1".
 pub fn ratio_text(ratio: f64) -> String {
-    format!("1:{}", trimmed(ratio))
+    format!("{}:1", trimmed(ratio))
 }
 
 /// A multiple of R as it is typed: "1", "0.5", "2.25".
@@ -231,80 +220,64 @@ mod tests {
     }
 
     #[test]
-    fn a_futures_trade_is_sized_in_whole_contracts_the_stake_covers() {
+    fn a_trade_is_for_the_quantity_the_chart_trades_next() {
         let look = RiskRewardLook::default();
-        // 10 points on ES is $500 a contract: one covers 1R of $500 exactly.
+        // 10 points on ES is $500 a contract, and the target twice as far.
         let plan = Plan::of(5000.0, 4990.0, &look, &es());
-        assert_eq!((plan.size, plan.money), (Some(1), Some((500.0, 1000.0))));
-        assert_eq!(plan.target, 5020.0);
-        // 4 points is $200 a contract: two fit, and lose $400, not $500.
-        let plan = Plan::of(5000.0, 4996.0, &look, &es());
-        assert_eq!((plan.size, plan.money), (Some(2), Some((400.0, 800.0))));
-        // 12 points is $600: none fits, and the money is the one
-        // contract's that would have to be traded.
-        let plan = Plan::of(5000.0, 4988.0, &look, &es());
-        assert_eq!((plan.size, plan.money), (Some(0), Some((600.0, 1200.0))));
-        // Twice the risk, twice the size, the same picture.
-        let double = RiskRewardLook { risk: 2.0, reward: 4.0, ..RiskRewardLook::default() };
-        let plan = Plan::of(5000.0, 4990.0, &double, &es());
-        assert_eq!((plan.size, plan.money, plan.target), (Some(2), Some((1000.0, 2000.0)), 5020.0));
-        // Its own 1R, over the setting's.
-        let own = RiskRewardLook { r_amount: Some(1000.0), ..RiskRewardLook::default() };
-        assert_eq!(Plan::of(5000.0, 4990.0, &own, &es()).size, Some(2));
+        assert_eq!((plan.size, plan.money, plan.target), (1, (500.0, 1000.0), 5020.0));
+        // Three contracts, three times the money, the same picture.
+        let three = Terms { quantity: 3, ..es() };
+        let plan = Plan::of(5000.0, 4990.0, &look, &three);
+        assert_eq!((plan.size, plan.money, plan.target), (3, (1500.0, 3000.0), 5020.0));
         // A short is the same sum the other way up.
         let short = Plan::of(5000.0, 5010.0, &look, &es());
-        assert_eq!((short.long, short.target, short.size), (false, 4980.0, Some(1)));
-    }
-
-    #[test]
-    fn a_market_with_no_point_value_says_the_plan_and_no_size() {
+        assert_eq!((short.long, short.target, short.money), (false, 4980.0, (500.0, 1000.0)));
+        // A stock is priced per share: 100 shares, $10 down, $1,000.
+        let shares = Terms { quantity: 100, ..Terms::default() };
         let look = RiskRewardLook { risk: 1.0, reward: 3.0, ..RiskRewardLook::default() };
-        let plan = Plan::of(200.0, 190.0, &look, &Terms::default());
-        assert_eq!((plan.size, plan.money), (None, Some((500.0, 1500.0))));
-        let words = plan.words(&look, &Terms::default());
-        assert_eq!(words.entry, ["1:3"]);
-        assert_eq!(words.stop, ["5.00%", "-$500.00"]);
-        assert_eq!(words.target, ["15.00%", "+$1,500.00"]);
+        assert_eq!(Plan::of(200.0, 190.0, &look, &shares).money, (1000.0, 3000.0));
     }
 
     #[test]
-    fn the_figures_are_money_or_r_or_left_out() {
+    fn the_figures_are_money_or_r_or_ticks_or_left_out() {
         let look = RiskRewardLook::default();
-        let plan = Plan::of(5000.0, 4996.0, &look, &es());
-        let words = plan.words(&look, &es());
-        assert_eq!(words.entry, ["1:2", "2 contracts"]);
-        assert_eq!(words.stop, ["16 ticks", "-$400.00"]);
-        assert_eq!(words.target, ["32 ticks", "+$800.00"]);
+        let terms = Terms { quantity: 2, ..es() };
+        let plan = Plan::of(5000.0, 4996.0, &look, &terms);
+        let words = plan.words(&look, &terms);
+        assert_eq!(words.entry, ["2:1"], "the ratio alone, the reward first");
+        assert_eq!(words.stop, ["-$400.00"]);
+        assert_eq!(words.target, ["+$800.00"]);
 
         // As the app's setting says, until the drawing says otherwise.
-        let in_r = Terms { shown: Shown::Risk, ..es() };
-        assert_eq!(plan.words(&look, &in_r).stop[1], "-0.80R");
-        assert_eq!(plan.words(&look, &in_r).target[1], "+1.60R");
+        let in_r = Terms { shown: Shown::Risk, ..terms.clone() };
+        assert_eq!(plan.words(&look, &in_r).stop, ["-0.80R"]);
+        assert_eq!(plan.words(&look, &in_r).target, ["+1.60R"]);
         let money = RiskRewardLook { pnl: Some(PnlDisplay::Money), ..look.clone() };
-        assert_eq!(plan.words(&money, &in_r).stop[1], "-$400.00");
+        assert_eq!(plan.words(&money, &in_r).stop, ["-$400.00"]);
         let risk = RiskRewardLook { pnl: Some(PnlDisplay::Risk), ..look.clone() };
-        assert_eq!(plan.words(&risk, &es()).target[1], "+1.60R");
+        assert_eq!(plan.words(&risk, &terms).target, ["+1.60R"]);
+        // Its own 1R, over the setting's.
+        let own = RiskRewardLook { r_amount: Some(200.0), ..risk.clone() };
+        assert_eq!(Plan::of(5000.0, 4996.0, &own, &terms).words(&own, &terms).stop, ["-2.00R"]);
+        let ticks = RiskRewardLook { pnl: Some(PnlDisplay::Ticks), ..look.clone() };
+        assert_eq!(plan.words(&ticks, &in_r).stop, ["16 ticks"]);
+        assert_eq!(plan.words(&ticks, &in_r).target, ["32 ticks"]);
         let hidden = RiskRewardLook { pnl: Some(PnlDisplay::Hidden), ..look.clone() };
-        assert_eq!(plan.words(&hidden, &es()).stop, ["16 ticks"]);
-        assert_eq!(plan.words(&hidden, &es()).target, ["32 ticks"]);
+        assert!(plan.words(&hidden, &terms).stop.is_empty());
+        assert!(plan.words(&hidden, &terms).target.is_empty());
 
-        // No contract fits: no size to write, and what one would lose,
-        // which is why.
-        let wide = Plan::of(5000.0, 4980.0, &look, &es());
-        let words = wide.words(&look, &es());
-        assert_eq!(wide.size, Some(0));
-        assert_eq!(words.entry, ["1:2"]);
-        assert_eq!(words.stop, ["80 ticks", "-$1,000.00 for 1 contract"]);
-        assert_eq!(wide.words(&risk, &es()).target[1], "+4.00R for 1 contract");
-        // One contract is one contract.
-        assert_eq!(Plan::of(5000.0, 4990.0, &look, &es()).words(&look, &es()).entry[1], "1 contract");
+        // With no tick to count, the distance is a percent of the entry.
+        let stock = RiskRewardLook { reward: 3.0, ..ticks };
+        let plan = Plan::of(200.0, 190.0, &stock, &Terms::default());
+        assert_eq!(plan.words(&stock, &Terms::default()).stop, ["5.00%"]);
+        assert_eq!(plan.words(&stock, &Terms::default()).target, ["15.00%"]);
     }
 
     #[test]
     fn ratios_and_money_read_as_they_do_elsewhere() {
-        assert_eq!(ratio_text(2.0), "1:2");
-        assert_eq!(ratio_text(1.5), "1:1.5");
-        assert_eq!(ratio_text(1.0 / 3.0), "1:0.33");
+        assert_eq!(ratio_text(2.0), "2:1");
+        assert_eq!(ratio_text(1.5), "1.5:1");
+        assert_eq!(ratio_text(1.0 / 3.0), "0.33:1");
         assert_eq!(money_text(1250.0, None), "+$1,250.00");
         assert_eq!(money_text(-3.94, Some("USD")), "-$3.94");
         assert_eq!(money_text(12.5, Some("EUR")), "+12.50 EUR");

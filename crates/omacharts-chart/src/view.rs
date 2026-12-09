@@ -521,6 +521,12 @@ struct State {
     /// have them.
     r_amount: f64,
     pnl_shown: omacharts_engine::risk_reward::Shown,
+    /// How many contracts or shares the chart trades next, which a
+    /// risk/reward's money is counted for.
+    trade_quantity: u32,
+    /// What a point is worth, and in what currency, on what the chart
+    /// trades when that is not what it charts: MES on an ES chart.
+    trade_point: Option<(f64, Option<String>)>,
     /// What this chart shares its drawings with, which is also the scope a
     /// drawing made on it gets.
     /// Whether a drawing made here goes to the symbol or stays on this
@@ -1702,6 +1708,8 @@ impl State {
             configs: Configurations::default(),
             r_amount: omacharts_engine::risk_reward::DEFAULT_R_AMOUNT,
             pnl_shown: omacharts_engine::risk_reward::Shown::Money,
+            trade_quantity: 1,
+            trade_point: None,
             sends: true,
             undo: Vec::new(),
             redo: Vec::new(),
@@ -1840,7 +1848,7 @@ impl State {
     }
 
     /// The drawing in hand follows the hand to `anchor`: a path by its last
-    /// corner, a risk/reward by its target, anything else by its second
+    /// corner, a risk/reward by its stop, anything else by its second
     /// anchor.
     fn move_placing(&mut self, anchor: Anchor) {
         let position = self.placing.as_ref().is_some_and(|placing| placing.kind.is_position());
@@ -1848,21 +1856,11 @@ impl State {
             true => self.on_position_tick(anchor),
             false => anchor,
         };
-        let tick = self.instrument.as_ref().and_then(Instrument::tick_size).filter(|tick| *tick > 0.0);
-        let State { placing, configs, .. } = self;
-        let Some(placing) = placing.as_mut() else { return };
+        let Some(placing) = self.placing.as_mut() else { return };
         if placing.kind.is_path() {
             placing.move_last_corner(anchor);
         } else if position {
-            placing.aim_position(configs, anchor);
-            // The stop the ratio gives is on a tick too, unless that would
-            // put it on the entry.
-            if let Some(tick) = tick {
-                let stop = omacharts_engine::on_tick(placing.to.price, tick).0;
-                if stop != placing.from.price {
-                    placing.to.price = stop;
-                }
-            }
+            placing.aim_position(anchor);
         } else {
             placing.move_grip(Grip::To, anchor);
         }
@@ -1887,9 +1885,16 @@ impl State {
             r_amount: self.r_amount,
             shown: self.pnl_shown,
             tick: spec.as_ref().map(|spec| spec.tick),
-            point: spec.as_ref().and_then(|spec| spec.point),
-            currency: spec.as_ref().and_then(|spec| spec.currency.clone()),
+            point: match &self.trade_point {
+                Some((point, _)) => Some(*point),
+                None => spec.as_ref().and_then(|spec| spec.point),
+            },
+            currency: match &self.trade_point {
+                Some((_, currency)) => currency.clone(),
+                None => spec.as_ref().and_then(|spec| spec.currency.clone()),
+            },
             places: self.tick().map(|tick| omacharts_engine::on_tick(0.0, tick).1).unwrap_or(2),
+            quantity: self.trade_quantity,
         }
     }
 
@@ -4703,6 +4708,21 @@ impl ChartView {
 
     pub fn configurations(&self) -> Configurations {
         self.state.borrow().configs.clone()
+    }
+
+    /// How many contracts or shares the chart trades next, and what a
+    /// point of what it trades is worth and in what currency when that is
+    /// not what it charts: what a risk/reward on it counts its money in.
+    pub fn set_trade(&self, quantity: u32, point: Option<(f64, Option<String>)>) {
+        {
+            let mut state = self.state.borrow_mut();
+            if state.trade_quantity == quantity && state.trade_point == point {
+                return;
+            }
+            state.trade_quantity = quantity;
+            state.trade_point = point;
+        }
+        self.redraw();
     }
 
     /// What 1R is worth and how the charts write P&L, as the settings have
@@ -18010,15 +18030,15 @@ mod drawing_tests {
         assert_eq!((fourth.from, fourth.to), (drawing.from, drawing.to));
     }
 
-    /// Dragged, the hand is on the target: up is a long and down a short,
-    /// the stop the other side at the configuration's ratio, and the trade
-    /// as wide as the drag.
+    /// Dragged, the hand is on the stop: down is a long and up a short,
+    /// the target the other side at the configuration's ratio, and the
+    /// trade as wide as the drag.
     #[test]
-    fn a_drag_up_is_a_long_and_a_drag_down_is_a_short() {
+    fn a_drag_down_is_a_long_and_a_drag_up_is_a_short() {
         let mut state = charted(60);
         state.visible = 60;
         let (w, h) = (800.0, 400.0);
-        for (y, long) in [(90.0, true), (230.0, false)] {
+        for (y, long) in [(230.0, true), (90.0, false)] {
             state.tool = Some(DrawingKind::RiskReward);
             assert!(state.begin_placing(w, h, 200.0, 150.0, false));
             let hand = state.locate(w, h, 420.0, y).unwrap();
@@ -18027,24 +18047,24 @@ mod drawing_tests {
             let drawing = state.finish_placing().expect("a risk/reward");
             assert_eq!(drawing.is_long(), long);
             let look = drawing.style(&state.configs).risk_reward.clone();
-            assert!((drawing.target_price(&look) - hand.price).abs() < 1e-9, "the target is under the hand");
-            assert!((drawing.to.price - (drawing.from.price - (hand.price - drawing.from.price) / 2.0)).abs() < 1e-9);
+            assert!((drawing.to.price - hand.price).abs() < 1e-9, "the stop is under the hand");
+            let target = drawing.from.price + (drawing.from.price - hand.price) * 2.0;
+            assert!((drawing.target_price(&look) - target).abs() < 1e-9);
             assert_eq!(drawing.to.ts, hand.ts, "as wide as the drag");
         }
-        // Dragged straight up, with no travel sideways, it is given a width.
+        // Dragged straight down, with no travel sideways, it is given a width.
         state.tool = Some(DrawingKind::RiskReward);
         assert!(state.begin_placing(w, h, 200.0, 150.0, false));
-        let hand = state.locate(w, h, 200.0, 90.0).unwrap();
+        let hand = state.locate(w, h, 200.0, 230.0).unwrap();
         state.move_placing(hand);
         state.settle_position(w, h);
         let drawing = state.finish_placing().unwrap();
         assert!(drawing.to.ts > drawing.from.ts && drawing.is_long());
     }
 
-    /// On a futures contract a trade is entered and stopped on the tick,
-    /// counted in ticks and sized in whole contracts from what 1R is worth;
-    /// on anything else it says the plan, in percent, with no size. Its
-    /// P&L is the charts' way until the drawing says its own.
+    /// A trade is for the quantity the chart trades next: on a futures
+    /// contract at its point value, on anything else per share. Its P&L
+    /// is the charts' way until the drawing says its own.
     #[test]
     fn a_risk_reward_says_what_the_market_lets_it_know() {
         use omacharts_engine::risk_reward::Shown;
@@ -18061,28 +18081,33 @@ mod drawing_tests {
         assert_eq!(look.reward, 2.0);
         let said = words(&state, &drawing);
         // To the place the bars' own prices are written to.
-        assert_eq!(said.entry, ["1:2"]);
-        assert_eq!(said.stop, ["1.92%", "-$500.00"]);
-        assert_eq!(said.target, ["3.85%", "+$1,000.00"]);
+        assert_eq!(said.entry, ["2:1"]);
+        assert_eq!(said.stop, ["-$2.00"], "one share's");
+        assert_eq!(said.target, ["+$4.00"]);
 
         state.instrument = Some(es());
-        // 2 points on ES is $100 a contract: five fit $500.
+        // 2 points on ES is $100 a contract, for the quantity it trades next.
         let said = words(&state, &drawing);
-        assert_eq!(said.entry, ["1:2", "5 contracts"]);
-        assert_eq!(said.stop, ["8 ticks", "-$500.00"]);
-        assert_eq!(said.target, ["16 ticks", "+$1,000.00"]);
-        state.r_amount = 250.0;
-        assert_eq!(words(&state, &drawing).entry[1], "2 contracts");
-        assert_eq!(words(&state, &drawing).stop[1], "-$200.00", "what two contracts lose, not the whole 1R");
+        assert_eq!(said.entry, ["2:1"]);
+        assert_eq!(said.stop, ["-$100.00"]);
+        assert_eq!(said.target, ["+$200.00"]);
+        state.trade_quantity = 3;
+        assert_eq!(words(&state, &drawing).stop, ["-$300.00"], "what three contracts lose");
+        // Charting ES and trading MES, at $5 a point.
+        state.trade_point = Some((5.0, Some("USD".into())));
+        assert_eq!(words(&state, &drawing).stop, ["-$30.00"], "what three of what it trades lose");
+        state.trade_point = None;
+        state.r_amount = 150.0;
         state.pnl_shown = Shown::Risk;
-        assert_eq!(words(&state, &drawing).stop[1], "-0.80R");
+        assert_eq!(words(&state, &drawing).stop, ["-2.00R"]);
         let mut own = drawing.clone();
         own.edit_style(&state.configs.clone(), |style| {
             style.risk_reward.pnl = Some(drawings::PnlDisplay::Hidden);
             style.risk_reward.r_amount = Some(1000.0);
         });
-        assert_eq!(words(&state, &own).entry[1], "10 contracts", "its own 1R");
-        assert_eq!(words(&state, &own).stop, ["8 ticks"], "and no P&L");
+        assert!(words(&state, &own).stop.is_empty(), "and no P&L");
+        own.edit_style(&state.configs.clone(), |style| style.risk_reward.pnl = Some(drawings::PnlDisplay::Ticks));
+        assert_eq!(words(&state, &own).stop, ["8 ticks"], "or the ticks to the stop");
 
         // Placed and pulled, its prices are on the tick.
         state.tool = Some(DrawingKind::RiskReward);

@@ -1768,13 +1768,17 @@ pub enum PnlDisplay {
     /// "-1.00R", the money divided by what 1R is worth.
     #[serde(rename = "r")]
     Risk,
-    /// Not at all: the prices and the distances alone.
+    /// "16 ticks", how far the stop and the target are from the entry:
+    /// in ticks where a tick is known, as a percent of the entry where not.
+    #[serde(rename = "ticks")]
+    Ticks,
+    /// Not at all.
     #[serde(rename = "hidden")]
     Hidden,
 }
 
 impl PnlDisplay {
-    pub const ALL: [PnlDisplay; 3] = [PnlDisplay::Money, PnlDisplay::Risk, PnlDisplay::Hidden];
+    pub const ALL: [PnlDisplay; 4] = [PnlDisplay::Money, PnlDisplay::Risk, PnlDisplay::Ticks, PnlDisplay::Hidden];
 
     /// The two the charts' own P&L setting has, under the names it gives
     /// them, and the one only a drawing has.
@@ -1782,6 +1786,7 @@ impl PnlDisplay {
         match self {
             PnlDisplay::Money => "money",
             PnlDisplay::Risk => "r",
+            PnlDisplay::Ticks => "ticks",
             PnlDisplay::Hidden => "hidden",
         }
     }
@@ -1790,6 +1795,7 @@ impl PnlDisplay {
         match self {
             PnlDisplay::Money => "Money",
             PnlDisplay::Risk => "Risk (R)",
+            PnlDisplay::Ticks => "Ticks",
             PnlDisplay::Hidden => "Hidden",
         }
     }
@@ -3045,14 +3051,13 @@ impl Drawing {
     }
 
     /// Where a risk/reward being dragged out is aimed: the hand is on its
-    /// target, so the side of the entry it is on says long or short, the
-    /// stop stands the other side at the distance the look's ratio gives,
-    /// and the trade runs to the hand's moment.
-    pub fn aim_position(&mut self, configs: &Configurations, at: Anchor) {
+    /// stop, as a trader draws the risk first, so below the entry is a long
+    /// and above it a short; the target follows from the look's ratio, and
+    /// the trade runs to the hand's moment.
+    pub fn aim_position(&mut self, at: Anchor) {
         self.to.ts = at.ts;
-        let ratio = self.style(configs).risk_reward.ratio();
         if at.price != self.from.price {
-            self.to.price = crate::risk_reward::stop_for(self.from.price, at.price, ratio);
+            self.to.price = at.price;
         }
     }
 
@@ -5197,21 +5202,21 @@ mod edge_grip_tests {
         assert_eq!(serde_json::to_string(&Kind::RiskReward).unwrap(), "\"rr\"", "stored under the name it is typed by");
     }
 
-    /// Dragged out, the hand is on the target: above the entry is a long,
-    /// below it a short, and the stop stands the other side at the look's
-    /// ratio. A side given outright mirrors the stop.
+    /// Dragged out, the hand is on the stop: below the entry is a long,
+    /// above it a short, and the target stands the other side at the
+    /// look's ratio. A side given outright mirrors the stop.
     #[test]
-    fn a_risk_reward_dragged_up_is_long_and_dragged_down_is_short() {
+    fn a_risk_reward_dragged_down_is_long_and_dragged_up_is_short() {
         let configs = Configurations::default();
         let at = Anchor::new(100, 50.0);
         let mut drawing = Drawing::new(Kind::RiskReward, at, at);
-        drawing.aim_position(&configs, Anchor::new(250, 60.0));
-        assert_eq!((drawing.is_long(), drawing.to), (true, Anchor::new(250, 45.0)));
-        assert_eq!(drawing.target_price(&drawing.style(&configs).risk_reward), 60.0, "where the hand is");
-        drawing.aim_position(&configs, Anchor::new(260, 44.0));
+        drawing.aim_position(Anchor::new(250, 45.0));
+        assert_eq!((drawing.is_long(), drawing.to), (true, Anchor::new(250, 45.0)), "the stop where the hand is");
+        assert_eq!(drawing.target_price(&drawing.style(&configs).risk_reward), 60.0);
+        drawing.aim_position(Anchor::new(260, 53.0));
         assert_eq!((drawing.is_long(), drawing.to), (false, Anchor::new(260, 53.0)));
         // Level with the entry says neither: it stays as it was.
-        drawing.aim_position(&configs, Anchor::new(270, 50.0));
+        drawing.aim_position(Anchor::new(270, 50.0));
         assert_eq!(drawing.to, Anchor::new(270, 53.0));
         drawing.set_long(true);
         assert_eq!(drawing.to.price, 47.0);
@@ -5285,7 +5290,9 @@ mod edge_grip_tests {
         let written = serde_json::to_string(&own).unwrap();
         assert!(written.contains("\"pnl\":\"hidden\"") && written.contains("\"r_amount\":250.0"), "{written}");
         assert_eq!(serde_json::from_str::<Style>(&written).unwrap(), own);
-        for (key, display) in [("money", PnlDisplay::Money), ("r", PnlDisplay::Risk), ("hidden", PnlDisplay::Hidden)] {
+        for (key, display) in
+            [("money", PnlDisplay::Money), ("r", PnlDisplay::Risk), ("ticks", PnlDisplay::Ticks), ("hidden", PnlDisplay::Hidden)]
+        {
             assert_eq!(PnlDisplay::from_key(key), Some(display));
             assert_eq!(display.key(), key);
         }

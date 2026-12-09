@@ -4489,7 +4489,7 @@ impl PositionEdits {
             None => None,
             Some(text) if text.eq_ignore_ascii_case("default") => Some(None),
             Some(text) => Some(Some(PnlDisplay::from_key(text).ok_or_else(|| {
-                Fault::usage(format!("{text:?} is not a way to show a risk/reward's P&L; use default, money, r or hidden"))
+                Fault::usage(format!("{text:?} is not a way to show a risk/reward's P&L; use default, money, r, ticks or hidden"))
             })?)),
         };
         Ok(PositionEdits {

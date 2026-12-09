@@ -664,6 +664,7 @@ fn risk_reward_summary(style: &Style) -> String {
     let pnl = match look.pnl {
         Some(drawings::PnlDisplay::Money) => ", P&L as money",
         Some(drawings::PnlDisplay::Risk) => ", P&L in R",
+        Some(drawings::PnlDisplay::Ticks) => ", P&L in ticks",
         Some(drawings::PnlDisplay::Hidden) => ", P&L hidden",
         None => "",
     };
@@ -2798,7 +2799,7 @@ fn fib_level_row(
 /// are the ones Preferences and an order template give the same things.
 pub const RISK_ROW: &str = "Risk (R)";
 pub const REWARD_ROW: &str = "Reward (R)";
-pub const R_FROM_SETTINGS_ROW: &str = "Custom value of 1R";
+pub const R_FROM_SETTINGS_ROW: &str = "Custom R value";
 pub const R_AMOUNT_ROW: &str = "Value of 1R";
 pub const PNL_ROW: &str = "Show P&L";
 pub const PNL_DEFAULT: &str = "As in Preferences";
@@ -3800,7 +3801,7 @@ mod tests {
             let pnl = rows[4].clone().downcast::<adw::ComboRow>().unwrap();
             let model = pnl.model().unwrap().downcast::<gtk::StringList>().unwrap();
             let names: Vec<String> = (0..model.n_items()).filter_map(|n| model.string(n)).map(Into::into).collect();
-            assert_eq!(names, ["As in Preferences", "Money", "Risk (R)", "Hidden"]);
+            assert_eq!(names, ["As in Preferences", "Money", "Risk (R)", "Ticks", "Hidden"]);
             assert_eq!(pnl.selected(), 0);
             pnl.set_selected(2);
             assert_eq!(now().pnl, Some(drawings::PnlDisplay::Risk));

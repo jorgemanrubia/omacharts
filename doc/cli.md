@@ -977,18 +977,18 @@ entry as the stop, on the other side. Both are in R, 1 and 2 unless set, and
 `--target PRICE` says the target as a price instead, which sets `--reward` to
 whatever reaches it. 1R is worth the app's own setting, `pnl_r_amount`, until
 `--r-amount AMOUNT` gives the drawing a value of its own; `--r-amount settings`
-gives it back. On a futures contract the chart sizes the trade from that:
-as many whole contracts as `--risk` times 1R covers at the stop's distance,
-and what that size loses and makes. On anything else it writes the plan, the
-risk and the reward in proportion, and no size. `--pnl money|r|hidden` says
-how those two figures are written, and `--pnl default`, which is where it
+gives it back. What the trade loses and makes is for the quantity the chart
+trades next: contracts at the point value on a futures contract, shares on
+anything else, and in R that money over 1R. `--pnl money|r|ticks|hidden`
+says how those two figures are written, `ticks` being the distance from the
+entry (a percentage where no tick is known), and `--pnl default`, which is where it
 starts, follows `pnl_display`. `--reward-color` and `--risk-color` are the two
 zones', `up` and `down` unless set, with `--reward-transparency` and
 `--risk-transparency`; `--color`, `--color-transparency`, `--width` and
 `--line-style` are the entry line's. All of it is part of the style, so
 `configure rr --config N` takes everything but `--target` and `--side`. The
-nine configurations as shipped are one look at nine sizes: 1R to make 2R,
-2R to make 4R, 4R to make 8R, doubling to 256R to make 512R. It takes no
+nine configurations as shipped are one look: 1R to make 2R, 2R to make 4R,
+4R to make 8R, doubling to 256R to make 512R. It takes no
 words, and places no order. `list --json` gives each one's `position`: its
 `side`, `entry`, `stop` and `target`.
 
