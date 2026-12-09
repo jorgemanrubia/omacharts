@@ -436,6 +436,16 @@ pub enum Kind {
     /// back. Moved whole, since unlike the two above it is drawn through
     /// its anchors' prices.
     Fib,
+    /// A trade laid out before it is taken: an entry, a stop on one side of
+    /// it and a target on the other, across a span of bars. The first
+    /// anchor is where it starts and the entry's price; the second where it
+    /// ends and the stop's. The target is not kept: it is as far past the
+    /// entry as the stop is short of it, times the reward over the risk its
+    /// look carries, so a stop moved takes the target with it and the trade
+    /// keeps its shape. Long with the stop under the entry, short with it
+    /// over. See [`RiskRewardLook`].
+    #[serde(rename = "rr")]
+    RiskReward,
 }
 
 impl Kind {
@@ -443,8 +453,9 @@ impl Kind {
     /// first, then the two that are a line with one thing added, then the
     /// shapes, then the words, then the two that are read off the bars: the
     /// profile, and the anchored VWAP under it; then the retracement, under
-    /// the VWAP.
-    pub const ALL: [Kind; 10] = [
+    /// the VWAP; and last, apart from the rest, the one that lays out a
+    /// trade rather than marking the chart.
+    pub const ALL: [Kind; 11] = [
         Kind::Line,
         Kind::Horizontal,
         Kind::Arrow,
@@ -455,6 +466,7 @@ impl Kind {
         Kind::Profile,
         Kind::Vwap,
         Kind::Fib,
+        Kind::RiskReward,
     ];
 
     /// The kinds that are a shape, which is every kind that can carry text
@@ -484,6 +496,7 @@ impl Kind {
             Kind::Profile => "Volume profile",
             Kind::Vwap => "Anchored VWAP",
             Kind::Fib => "Fib retracement",
+            Kind::RiskReward => "Risk/reward",
         }
     }
 
@@ -499,6 +512,7 @@ impl Kind {
             Kind::Profile => "profile",
             Kind::Vwap => "avwap",
             Kind::Fib => "fib",
+            Kind::RiskReward => "rr",
         }
     }
 
@@ -534,6 +548,12 @@ impl Kind {
                     .any(|name| key.eq_ignore_ascii_case(name))
                     .then_some(Kind::Fib)
             })
+            .or_else(|| {
+                ["risk-reward", "riskreward", "risk/reward", "position"]
+                    .iter()
+                    .any(|name| key.eq_ignore_ascii_case(name))
+                    .then_some(Kind::RiskReward)
+            })
     }
 
     /// Whether this kind has an inside: a fill, and room for text in it.
@@ -551,9 +571,14 @@ impl Kind {
 
     /// Whether it can carry words: the text itself, and every figure. A
     /// profile cannot, since it is read for its rows and has no inside free
-    /// of them.
+    /// of them. Nor a retracement or a risk/reward, which write their own.
     pub fn takes_text(self) -> bool {
-        !self.reads_bars() && self != Kind::Fib
+        !self.reads_bars() && !matches!(self, Kind::Fib | Kind::RiskReward)
+    }
+
+    /// Whether it lays out a trade: an entry, a stop and a target.
+    pub fn is_position(self) -> bool {
+        self == Kind::RiskReward
     }
 
     /// Whether what it draws is worked out from the bars it covers rather
@@ -1143,6 +1168,10 @@ pub struct Style {
     /// What only a Fibonacci retracement has: its levels and their labels.
     #[serde(default, skip_serializing_if = "FibLook::is_default")]
     pub fib: FibLook,
+    /// What only a risk/reward has: its risk and its reward, what 1R is
+    /// worth to it, how it writes its P&L, and its two zones' colours.
+    #[serde(default, skip_serializing_if = "RiskRewardLook::is_default")]
+    pub risk_reward: RiskRewardLook,
 }
 
 /// An anchored VWAP's own properties: the study's, as one drawing carries
@@ -1702,6 +1731,158 @@ impl TextStyle {
     }
 }
 
+/// How solid a risk/reward's zones are filled until told otherwise: enough
+/// to say which is which at a glance, and little enough that the candles the
+/// trade is laid over still read through both.
+pub const RISK_REWARD_FILL_ALPHA: f64 = 0.16;
+
+/// How solid a risk/reward's entry line is drawn until told otherwise.
+pub const RISK_REWARD_LINE_ALPHA: f64 = 1.0;
+
+/// How solid the stop's and the target's edges are drawn, against the fills
+/// they close: the zone's own colour, strong enough to be a line.
+pub const RISK_REWARD_EDGE_ALPHA: f64 = 0.45;
+
+/// A risk/reward's entry line, in pixels, until told otherwise.
+pub const RISK_REWARD_WIDTH: f64 = 1.5;
+
+/// The size a risk/reward's figures are set at, in pixels.
+pub const RISK_REWARD_LABEL_SIZE: f64 = 11.0;
+
+/// The least and the most a risk/reward stakes or makes, in R. The least is
+/// a hundredth, which is also the step a target dragged by hand lands on.
+pub const MIN_R_MULTIPLE: f64 = 0.01;
+pub const MAX_R_MULTIPLE: f64 = 10_000.0;
+
+/// The least and the most 1R is worth to a risk/reward that says so itself:
+/// the bounds Preferences keeps for everybody's.
+pub const MIN_R_AMOUNT: f64 = 0.01;
+pub const MAX_R_AMOUNT: f64 = 1_000_000_000.0;
+
+/// How a risk/reward writes what its stop loses and its target makes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum PnlDisplay {
+    /// "-$500.00", as the account's books would say it.
+    #[serde(rename = "money")]
+    Money,
+    /// "-1.00R", the money divided by what 1R is worth.
+    #[serde(rename = "r")]
+    Risk,
+    /// "16 ticks", how far the stop and the target are from the entry:
+    /// in ticks where a tick is known, as a percent of the entry where not.
+    #[serde(rename = "ticks")]
+    Ticks,
+    /// Not at all.
+    #[serde(rename = "hidden")]
+    Hidden,
+}
+
+impl PnlDisplay {
+    pub const ALL: [PnlDisplay; 4] = [PnlDisplay::Money, PnlDisplay::Risk, PnlDisplay::Ticks, PnlDisplay::Hidden];
+
+    /// The two the charts' own P&L setting has, under the names it gives
+    /// them, and the one only a drawing has.
+    pub fn key(self) -> &'static str {
+        match self {
+            PnlDisplay::Money => "money",
+            PnlDisplay::Risk => "r",
+            PnlDisplay::Ticks => "ticks",
+            PnlDisplay::Hidden => "hidden",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            PnlDisplay::Money => "Money",
+            PnlDisplay::Risk => "Risk (R)",
+            PnlDisplay::Ticks => "Ticks",
+            PnlDisplay::Hidden => "Hidden",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<PnlDisplay> {
+        PnlDisplay::ALL.into_iter().find(|display| display.key().eq_ignore_ascii_case(key))
+    }
+}
+
+/// A risk/reward's own properties.
+///
+/// `reward` and `risk` are its initial R:R, written reward first as the
+/// drawing's own figure is: the shape a new one is put down in, its target
+/// `reward / risk` times as far from the entry as its stop. Once down a
+/// drawing's prices are its own, so a change to them here moves nothing
+/// already drawn.
+///
+/// All of it is part of the style, so all of it is part of a configuration.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RiskRewardLook {
+    /// The initial R:R's risk.
+    pub risk: f64,
+    /// The initial R:R's reward.
+    pub reward: f64,
+    /// What 1R is worth to this drawing, in the account's currency. `None`
+    /// for what the app's own setting says, which is where it starts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub r_amount: Option<f64>,
+    /// How its P&L is written. `None` for the way the charts write theirs,
+    /// money or R as the app's setting says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pnl: Option<PnlDisplay>,
+    /// The reward zone's colour, and the target's.
+    pub reward_colour: Paint,
+    /// The risk zone's colour, and the stop's.
+    pub risk_colour: Paint,
+    /// How solid each zone is filled: 0 is nothing, 1 the colour itself.
+    pub reward_alpha: f64,
+    pub risk_alpha: f64,
+}
+
+impl Default for RiskRewardLook {
+    fn default() -> RiskRewardLook {
+        RiskRewardLook {
+            risk: 1.0,
+            reward: 2.0,
+            r_amount: None,
+            pnl: None,
+            reward_colour: Paint::preset(Preset::Up),
+            risk_colour: Paint::preset(Preset::Down),
+            reward_alpha: RISK_REWARD_FILL_ALPHA,
+            risk_alpha: RISK_REWARD_FILL_ALPHA,
+        }
+    }
+}
+
+impl RiskRewardLook {
+    fn is_default(&self) -> bool {
+        *self == RiskRewardLook::default()
+    }
+
+    /// What it stakes, held to what can be drawn: never nought, which would
+    /// put the target nowhere.
+    pub fn staked(&self) -> f64 {
+        held_multiple(self.risk)
+    }
+
+    /// What it makes, held the same way.
+    pub fn made(&self) -> f64 {
+        held_multiple(self.reward)
+    }
+
+    /// How many times further than the stop the target stands from the
+    /// entry: 2 for 2:1.
+    pub fn ratio(&self) -> f64 {
+        self.made() / self.staked()
+    }
+}
+
+fn held_multiple(multiple: f64) -> f64 {
+    match multiple.is_finite() {
+        true => multiple.clamp(MIN_R_MULTIPLE, MAX_R_MULTIPLE),
+        false => 1.0,
+    }
+}
+
 impl Style {
     /// The configuration a line starts from: a preset's colour at the
     /// chart's default stroke, no arrow.
@@ -1724,6 +1905,7 @@ impl Style {
             profile: ProfileLook::default(),
             vwap: VwapLook::default(),
             fib: FibLook::default(),
+            risk_reward: RiskRewardLook::default(),
         }
     }
 
@@ -1746,6 +1928,7 @@ impl Style {
             profile: ProfileLook::default(),
             vwap: VwapLook::default(),
             fib: FibLook::default(),
+            risk_reward: RiskRewardLook::default(),
         }
     }
 
@@ -1795,6 +1978,7 @@ impl Style {
         let designed = match kind {
             Kind::Rect | Kind::Ellipse => BORDER_ALPHA,
             Kind::Fib => FIB_ALPHA,
+            Kind::RiskReward => RISK_REWARD_LINE_ALPHA,
             _ => 1.0,
         };
         strength_or(self.colour_alpha, designed)
@@ -1960,6 +2144,23 @@ impl Style {
         nine
     }
 
+    /// Risk/reward configuration `n`, 1 to 9, as shipped.
+    ///
+    /// Not the nine presets in order, as most kinds are: its colours say
+    /// which zone is the reward and which the risk, and a risk/reward in
+    /// amber would say neither. So all nine look alike — the reward in the
+    /// theme's up colour, the risk in its down colour, the entry in Ink —
+    /// and differ in their initial R:R, reward first: the first is 2:1, and
+    /// each one after doubles both, 4:2, 8:4, up to 512:256.
+    pub fn risk_reward(n: u8) -> Style {
+        let risk = f64::from(1u32 << (n.clamp(1, CONFIGURATIONS) - 1));
+        Style {
+            width: RISK_REWARD_WIDTH,
+            risk_reward: RiskRewardLook { risk, reward: risk * 2.0, ..RiskRewardLook::default() },
+            ..Style::line(Preset::Ink)
+        }
+    }
+
     /// The configuration this kind starts from.
     pub fn of(kind: Kind, preset: Preset) -> Style {
         match kind {
@@ -1973,6 +2174,8 @@ impl Style {
             Kind::Profile => Style::profile(preset),
             Kind::Vwap => Style::vwap(preset),
             Kind::Fib => Style::fib(preset),
+            // Its nine are its own, and none of them is a preset's.
+            Kind::RiskReward => Style::risk_reward(1),
         }
     }
 
@@ -2025,6 +2228,8 @@ pub struct Configurations {
     pub vwap: Vec<Style>,
     #[serde(default)]
     pub fib: Vec<Style>,
+    #[serde(default)]
+    pub risk_reward: Vec<Style>,
 }
 
 /// How many configurations each kind has.
@@ -2079,6 +2284,7 @@ impl Default for Configurations {
             profile: (1..=CONFIGURATIONS).map(Style::profile_configuration).collect(),
             vwap: nine(Style::vwap),
             fib: Style::fib_configurations(),
+            risk_reward: (1..=CONFIGURATIONS).map(Style::risk_reward).collect(),
         }
     }
 }
@@ -2142,6 +2348,7 @@ impl Configurations {
             Kind::Profile => &self.profile,
             Kind::Vwap => &self.vwap,
             Kind::Fib => &self.fib,
+            Kind::RiskReward => &self.risk_reward,
         }
     }
 
@@ -2157,6 +2364,7 @@ impl Configurations {
             Kind::Profile => &mut self.profile,
             Kind::Vwap => &mut self.vwap,
             Kind::Fib => &mut self.fib,
+            Kind::RiskReward => &mut self.risk_reward,
         }
     }
 
@@ -2295,6 +2503,14 @@ pub struct Drawing {
     /// here beside the anchors rather than in [`Style`].
     #[serde(default, skip_serializing_if = "Text::is_empty")]
     pub text: Text,
+    /// A risk/reward's target price. Its entry and its stop are its two
+    /// anchors' prices, and once it is down the three are each its own:
+    /// the ratio it shows is whatever they make. `None` on every other
+    /// kind, and on a risk/reward written before it kept its target,
+    /// which stands where its look's ratio put it then
+    /// ([`Drawing::target_price`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<f64>,
 }
 
 /// Put drawings in the order they are painted: back to front, and the older
@@ -2418,6 +2634,7 @@ impl Drawing {
             scope: Scope::Shared,
             order: 0,
             text: Text::default(),
+            target: None,
         }
     }
 
@@ -2557,7 +2774,7 @@ impl Drawing {
             // Half of one anchor each, so there is no whole anchor to hand
             // back; `move_grip` is the way to move them.
             Grip::Top | Grip::Bottom | Grip::Left | Grip::Right => None,
-            Grip::FromTo | Grip::ToFrom | Grip::Body => None,
+            Grip::FromTo | Grip::ToFrom | Grip::Body | Grip::Entry => None,
             Grip::Corner(n) => self.points.get_mut(n),
         }
     }
@@ -2624,6 +2841,12 @@ impl Drawing {
             self.to.price = at.price;
             return;
         }
+        // A risk/reward is a box with its entry across it: see
+        // [`Drawing::drag_position_grip`].
+        if self.kind.is_position() {
+            self.drag_position_grip(grip, at, 0.0);
+            return;
+        }
         // Whichever corner of a profile, its edge on that side.
         let grip = match self.kind {
             Kind::Profile => match profile_side(grip) {
@@ -2669,7 +2892,7 @@ impl Drawing {
                 anchor.ts = at.ts;
             }
             // Answered above, before the kinds that have fixed ends.
-            Grip::Corner(_) | Grip::Body => {}
+            Grip::Corner(_) | Grip::Body | Grip::Entry => {}
         }
     }
 
@@ -2687,6 +2910,9 @@ impl Drawing {
         for anchor in self.points.iter_mut() {
             anchor.ts += by_ts;
             anchor.price += by_price;
+        }
+        if let Some(target) = self.target.as_mut() {
+            *target += by_price;
         }
     }
 
@@ -2731,9 +2957,183 @@ impl Drawing {
             Kind::Vwap => &[Grip::From],
             // The swing's two ends, which are its two anchors.
             Kind::Fib => &[Grip::From, Grip::To],
+            // A box's eight, as a rectangle wears them, and one in the
+            // middle of the entry line.
+            Kind::RiskReward => &[
+                Grip::From,
+                Grip::ToFrom,
+                Grip::FromTo,
+                Grip::To,
+                Grip::Top,
+                Grip::Bottom,
+                Grip::Left,
+                Grip::Right,
+                Grip::Entry,
+            ],
             // Answered above, where the number of them is known.
             Kind::Zigzag => &[],
         }
+    }
+}
+
+/// A risk/reward: the trade it lays out, and how a hand reshapes it.
+///
+/// Its entry is `from`'s price and its stop `to`'s, its target its own
+/// [`Drawing::target`], and it runs from the earlier anchor's moment to the
+/// later one's. Its look's ratio says where the target goes while it is
+/// being put down, and nothing after: once down, each of the three prices
+/// and both of its ends move on their own.
+impl Drawing {
+    /// Whether it is long: the stop under the entry. A stop on the entry
+    /// is no trade at all, and reads as long until the hand moves it.
+    pub fn is_long(&self) -> bool {
+        self.to.price <= self.from.price
+    }
+
+    /// The price its target stands at: its own, or for one written before
+    /// it kept one, where its look's ratio put it, as far past the entry as
+    /// the stop is short of it, times the reward over the risk.
+    pub fn target_price(&self, look: &RiskRewardLook) -> f64 {
+        self.target.unwrap_or_else(|| crate::risk_reward::target(self.from.price, self.to.price, look.ratio()))
+    }
+
+    /// Give one written before it kept its target the target its look gave
+    /// it, so that from here on it is its own and a change to the look
+    /// moves nothing.
+    pub fn settle_target(&mut self, configs: &Configurations) {
+        if self.kind.is_position() && self.target.is_none() {
+            self.target = Some(self.target_price(&self.style(configs).risk_reward));
+        }
+    }
+
+    /// Aim one being put down: the stop, and the target where `ratio`, the
+    /// reward over the risk, puts it. The stop never sits on the entry,
+    /// where it would risk nothing.
+    pub fn aim_at(&mut self, stop: f64, ratio: f64) {
+        if stop != self.from.price {
+            self.to.price = stop;
+        }
+        self.target = Some(crate::risk_reward::target(self.from.price, self.to.price, ratio));
+    }
+
+    /// Where a risk/reward being dragged out is aimed: the hand is on its
+    /// stop, as a trader draws the risk first, so below the entry is a long
+    /// and above it a short; the target is where the look's initial ratio
+    /// puts it, and the trade runs to the hand's moment.
+    pub fn aim_position(&mut self, at: Anchor, ratio: f64) {
+        self.to.ts = at.ts;
+        self.aim_at(at.price, ratio);
+    }
+
+    /// Give a risk/reward a side: its stop and its target go to the same
+    /// distances on the other side of the entry when they are on the wrong
+    /// one.
+    pub fn set_long(&mut self, long: bool) {
+        if self.is_long() != long {
+            let entry = self.from.price;
+            self.to.price = entry + (entry - self.to.price);
+            self.target = self.target.map(|target| entry + (entry - target));
+        }
+    }
+
+    /// Its prices top to bottom on the chart: the upper edge, the entry and
+    /// the lower edge, with the target taken as its look's for one written
+    /// before it kept its own.
+    fn position_prices(&self) -> (f64, f64, f64) {
+        let target = self.target.unwrap_or_else(|| {
+            crate::risk_reward::target(self.from.price, self.to.price, RiskRewardLook::default().ratio())
+        });
+        let (stop, entry) = (self.to.price, self.from.price);
+        (stop.max(target), entry, stop.min(target))
+    }
+
+    /// Put its upper or lower edge at a price: whichever of the stop and
+    /// the target that edge is. Never onto the entry or past it: held
+    /// `step` short of it, so the box never turns over and a long stays a
+    /// long.
+    fn set_position_edge(&mut self, upper: bool, price: f64, step: f64) {
+        let entry = self.from.price;
+        let price = match upper {
+            true => price.max(entry + step),
+            false => price.min(entry - step),
+        };
+        if price == entry {
+            return;
+        }
+        let long = self.is_long();
+        // A long's stop is its lower edge and its target the upper.
+        let stop_edge = upper != long;
+        match stop_edge {
+            true => self.to.price = price,
+            false => self.target = Some(price),
+        }
+    }
+
+    /// Put its start or its end at a moment, never past the other.
+    fn set_position_side(&mut self, left: bool, ts: i64) {
+        let from_left = self.from.ts <= self.to.ts;
+        let (left_end, right_end) = match from_left {
+            true => (&mut self.from, &mut self.to),
+            false => (&mut self.to, &mut self.from),
+        };
+        match left {
+            true if ts < right_end.ts => left_end.ts = ts,
+            false if ts > left_end.ts => right_end.ts = ts,
+            _ => {}
+        }
+    }
+
+    /// Move a risk/reward's grip and say which grip the hand holds now,
+    /// which for a risk/reward is always the one it took: nothing it can do
+    /// turns the box over. Every other kind goes through
+    /// [`Drawing::drag_grip`], untouched.
+    ///
+    /// Its grips are a rectangle's eight and one on the entry, and each
+    /// moves only what it sits on. The upper and lower edges move only
+    /// their own price, the target's or the stop's, and nothing follows
+    /// them; the left and right only when it starts or ends; a corner both
+    /// of its edges. The entry's grip moves the entry between the stop and
+    /// the target, which changes the ratio and leaves the box as tall as it
+    /// was. No edge crosses the entry and the entry crosses neither edge:
+    /// each stops `step` short, a tick where the market has one.
+    pub fn drag_position_grip(&mut self, grip: Grip, at: Anchor, step: f64) -> Grip {
+        if !self.kind.is_position() {
+            return self.drag_grip(grip, at);
+        }
+        if self.target.is_none() {
+            let (top, _, bottom) = self.position_prices();
+            self.target = Some(if self.is_long() { top } else { bottom });
+        }
+        let step = step.max(0.0);
+        // The corners as they sit on screen: `From` the upper left,
+        // `ToFrom` the upper right, `FromTo` the lower left and `To` the
+        // lower right.
+        let (upper, lower, left, right) = match grip {
+            Grip::From => (true, false, true, false),
+            Grip::ToFrom => (true, false, false, true),
+            Grip::FromTo => (false, true, true, false),
+            Grip::To => (false, true, false, true),
+            Grip::Top => (true, false, false, false),
+            Grip::Bottom => (false, true, false, false),
+            Grip::Left => (false, false, true, false),
+            Grip::Right => (false, false, false, true),
+            Grip::Entry => {
+                let (top, _, bottom) = self.position_prices();
+                let held = at.price.clamp(bottom + step, top - step);
+                if held > bottom && held < top {
+                    self.from.price = held;
+                }
+                return grip;
+            }
+            _ => return grip,
+        };
+        if upper || lower {
+            self.set_position_edge(upper, at.price, step);
+        }
+        if left || right {
+            self.set_position_side(left, at.ts);
+        }
+        grip
     }
 }
 
@@ -2778,6 +3178,9 @@ pub enum Grip {
     Bottom,
     Left,
     Right,
+    /// The middle of a risk/reward's entry line: drag it and the entry
+    /// moves between the stop and the target, the box holding still.
+    Entry,
     /// One corner of a zig-zag, by its place in the run.
     Corner(usize),
     /// The line itself, or the inside of the box: drag to move the whole
@@ -2879,6 +3282,29 @@ impl Projected {
         }
         match (self.kind, grip) {
             (Kind::Text, _) => None,
+            // A box's corners and the middles of its edges, as they sit on
+            // screen, and the middle of its entry line. `from` is the entry
+            // at its start, `to` the stop at its end, and its one level the
+            // target. A zone too short to keep an edge's grip clear of the
+            // entry's goes without it, so the hand never takes one for the
+            // other: its corners still move that edge.
+            (Kind::RiskReward, grip) => {
+                let (left, top, w, h) = self.bounds();
+                let (right, bottom, middle) = (left + w, top + h, left + w / 2.0);
+                let clear = |edge: f64| (edge - self.from.1).abs() >= 2.0 * GRIP_REACH;
+                match grip {
+                    Grip::From => Some((left, top)),
+                    Grip::ToFrom => Some((right, top)),
+                    Grip::FromTo => Some((left, bottom)),
+                    Grip::To => Some((right, bottom)),
+                    Grip::Top => clear(top).then_some((middle, top)),
+                    Grip::Bottom => clear(bottom).then_some((middle, bottom)),
+                    Grip::Left => Some((left, top + h / 2.0)),
+                    Grip::Right => Some((right, top + h / 2.0)),
+                    Grip::Entry => Some((middle, self.from.1)),
+                    _ => None,
+                }
+            }
             // The corners of the box it fills, the left two on its start and
             // the right two on its end, wherever its anchors are.
             (Kind::Profile, Grip::From | Grip::FromTo | Grip::ToFrom | Grip::To) => {
@@ -2935,6 +3361,7 @@ impl Projected {
                 Grip::Bottom,
                 Grip::Left,
                 Grip::Right,
+                Grip::Entry,
             ],
             false => &[],
         };
@@ -3000,6 +3427,8 @@ impl Projected {
                 let (top, bottom) = ordered(self.from.1, self.to.1);
                 (left - reach..=right + reach).contains(&x) && (top - reach..=bottom + reach).contains(&y)
             }
+            // Both zones, from the stop to the target.
+            Kind::RiskReward => within(self.bounds(), (x, y), reach),
             // The ellipse itself, not the box it is drawn in: the empty
             // corners belong to whatever is under them, which is the whole
             // reason to reach for an ellipse over a box.
@@ -3074,7 +3503,7 @@ impl Projected {
             // The box the shape fills. A dragged selection is a rough
             // gesture over a region, not a click: catching an ellipse whose
             // bounding box the hand swept is what the hand meant.
-            Kind::Rect | Kind::Ellipse | Kind::Profile => overlaps(self.bounds()),
+            Kind::Rect | Kind::Ellipse | Kind::Profile | Kind::RiskReward => overlaps(self.bounds()),
             Kind::Text => false,
         }
     }
@@ -3097,6 +3526,14 @@ impl Projected {
             right = right.max(*x);
             top = top.min(*y);
             bottom = bottom.max(*y);
+        }
+        // A risk/reward reaches to its target, which is its one level: the
+        // other side of the entry from the stop its anchors end at.
+        if self.kind.is_position() {
+            for y in &self.levels {
+                top = top.min(*y);
+                bottom = bottom.max(*y);
+            }
         }
         (left, top, right - left, bottom - top)
     }
@@ -3551,6 +3988,7 @@ mod tests {
             let designed = match kind {
                 Kind::Rect | Kind::Ellipse => BORDER_ALPHA,
                 Kind::Fib => FIB_ALPHA,
+                Kind::RiskReward => RISK_REWARD_LINE_ALPHA,
                 _ => 1.0,
             };
             assert_eq!(read.colour_strength(kind), designed, "{kind:?}");
@@ -4244,14 +4682,15 @@ mod configuration_tests {
     /// Nine of every kind, named by the preset of that number, so Alt+4 is
     /// amber whichever tool is in hand. A volume profile has nine of its
     /// own, and a retracement keeps three to eight with neutrals where the
-    /// others have Up and Down; their own tests say why.
+    /// others have Up and Down; a risk/reward's nine are one look at nine
+    /// sizes. Their own tests say why.
     #[test]
     fn the_nine_are_the_nine_presets_for_every_kind() {
         let configs = Configurations::default();
         for kind in Kind::ALL {
             assert_eq!(configs.list(kind).len(), CONFIGURATIONS as usize);
             for (at, preset) in Preset::ALL.into_iter().enumerate() {
-                if kind == Kind::Profile || (kind == Kind::Fib && !(3..=8).contains(&(at + 1))) {
+                if matches!(kind, Kind::Profile | Kind::RiskReward) || (kind == Kind::Fib && !(3..=8).contains(&(at + 1))) {
                     continue;
                 }
                 assert_eq!(configs.of(kind, at as u8 + 1), &Style::of(kind, preset));
@@ -4783,7 +5222,228 @@ mod edge_grip_tests {
         for key in ["fib", "FIB", "fibonacci", "retracement", "fib-retracement"] {
             assert_eq!(Kind::from_key(key), Some(Kind::Fib), "{key}");
         }
-        assert_eq!(Kind::ALL[Kind::ALL.len() - 2..], [Kind::Vwap, Kind::Fib]);
+        assert_eq!(Kind::ALL[Kind::ALL.len() - 3..], [Kind::Vwap, Kind::Fib, Kind::RiskReward]);
+    }
+
+    /// A risk/reward is an entry, a stop and a target, each its own: long
+    /// with the stop under the entry, short with it over, the last tool of
+    /// all, and no carrier of words. One written before it kept its target
+    /// has the one its look gave it.
+    #[test]
+    fn a_risk_reward_is_an_entry_a_stop_and_a_target() {
+        let configs = Configurations::default();
+        let mut drawing = Drawing::new(Kind::RiskReward, Anchor::new(100, 50.0), Anchor::new(300, 45.0));
+        let look = |d: &Drawing| d.style(&configs).risk_reward.clone();
+        assert!(drawing.is_long());
+        assert_eq!(drawing.target_price(&look(&drawing)), 60.0, "as its look puts it, with none of its own");
+        drawing.settle_target(&configs);
+        assert_eq!(drawing.target, Some(60.0));
+        // Its own from then on: a look that changes moves nothing.
+        drawing.edit_style(&configs, |style| style.risk_reward.reward = 5.0);
+        assert_eq!(drawing.target_price(&look(&drawing)), 60.0);
+        // Written before it kept one, it reads that way, and is written
+        // the same once it has.
+        let mut stored = serde_json::to_value(Drawing::new(Kind::RiskReward, Anchor::new(1, 50.0), Anchor::new(2, 45.0))).unwrap();
+        assert!(stored.get("target").is_none());
+        stored.as_object_mut().unwrap().remove("target");
+        let mut read: Drawing = serde_json::from_value(stored).unwrap();
+        read.settle_target(&configs);
+        assert_eq!(read.target, Some(60.0));
+        let again: Drawing = serde_json::from_str(&serde_json::to_string(&read).unwrap()).unwrap();
+        assert_eq!(again.target, Some(60.0));
+        assert!(!serde_json::to_string(&Drawing::new(Kind::Rect, Anchor::new(1, 1.0), Anchor::new(2, 2.0))).unwrap().contains("target"));
+        // Moved whole, all three go.
+        drawing.shift(20, 1.0);
+        assert_eq!((drawing.from.price, drawing.to.price, drawing.target), (51.0, 46.0, Some(61.0)));
+
+        assert!(Kind::RiskReward.is_position() && !Kind::RiskReward.takes_text());
+        assert!(!Kind::RiskReward.reads_bars() && !Kind::RiskReward.one_anchor() && !Kind::RiskReward.is_line());
+        for key in ["rr", "RR", "risk-reward", "riskreward", "risk/reward", "position"] {
+            assert_eq!(Kind::from_key(key), Some(Kind::RiskReward), "{key}");
+        }
+        assert_eq!(serde_json::to_string(&Kind::RiskReward).unwrap(), "\"rr\"", "stored under the name it is typed by");
+    }
+
+    /// Reshaped as a box: each edge moves only itself, a corner its two
+    /// edges, and the entry's grip the entry between them. Nothing turns it
+    /// over: an edge stops short of the entry, and the entry short of both.
+    #[test]
+    fn a_risk_reward_is_reshaped_edge_by_edge() {
+        // A long: entry 50, stop 45, target 60, from 100 to 300.
+        let fresh = || {
+            let mut drawing = Drawing::new(Kind::RiskReward, Anchor::new(100, 50.0), Anchor::new(300, 45.0));
+            drawing.target = Some(60.0);
+            drawing
+        };
+        let prices = |d: &Drawing| (d.from.price, d.to.price, d.target.unwrap());
+        let times = |d: &Drawing| (d.from.ts, d.to.ts);
+        assert_eq!(
+            fresh().grips(),
+            vec![
+                Grip::From,
+                Grip::ToFrom,
+                Grip::FromTo,
+                Grip::To,
+                Grip::Top,
+                Grip::Bottom,
+                Grip::Left,
+                Grip::Right,
+                Grip::Entry
+            ]
+        );
+
+        let mut d = fresh();
+        assert_eq!(d.drag_position_grip(Grip::Top, Anchor::new(999, 70.0), 0.25), Grip::Top);
+        assert_eq!((prices(&d), times(&d)), ((50.0, 45.0, 70.0), (100, 300)), "the target alone");
+        d.drag_position_grip(Grip::Bottom, Anchor::new(0, 40.0), 0.25);
+        assert_eq!(prices(&d), (50.0, 40.0, 70.0), "the stop alone");
+        d.drag_position_grip(Grip::Bottom, Anchor::new(0, 55.0), 0.25);
+        assert_eq!(prices(&d), (50.0, 49.75, 70.0), "held a tick under the entry");
+        assert!(d.is_long(), "still a long");
+        d.drag_position_grip(Grip::Top, Anchor::new(0, 10.0), 0.25);
+        assert_eq!(prices(&d), (50.0, 49.75, 50.25));
+
+        let mut d = fresh();
+        d.drag_position_grip(Grip::Right, Anchor::new(400, 0.0), 0.25);
+        assert_eq!((prices(&d), times(&d)), ((50.0, 45.0, 60.0), (100, 400)), "the width alone");
+        d.drag_position_grip(Grip::Left, Anchor::new(50, 99.0), 0.25);
+        assert_eq!(times(&d), (50, 400));
+        d.drag_position_grip(Grip::Left, Anchor::new(500, 99.0), 0.25);
+        assert_eq!(times(&d), (50, 400), "never past the other side");
+
+        // A corner: its edge's price and its side's moment.
+        let mut d = fresh();
+        d.drag_position_grip(Grip::To, Anchor::new(350, 42.0), 0.25);
+        assert_eq!((prices(&d), times(&d)), ((50.0, 42.0, 60.0), (100, 350)));
+        d.drag_position_grip(Grip::From, Anchor::new(80, 66.0), 0.25);
+        assert_eq!((prices(&d), times(&d)), ((50.0, 42.0, 66.0), (80, 350)));
+
+        // The entry between the two, which changes the ratio and not the
+        // box; never onto either.
+        let mut d = fresh();
+        assert_eq!(d.drag_position_grip(Grip::Entry, Anchor::new(0, 55.0), 0.25), Grip::Entry);
+        assert_eq!((prices(&d), times(&d)), ((55.0, 45.0, 60.0), (100, 300)));
+        d.drag_position_grip(Grip::Entry, Anchor::new(0, 90.0), 0.25);
+        assert_eq!(prices(&d), (59.75, 45.0, 60.0));
+        d.drag_position_grip(Grip::Entry, Anchor::new(0, 0.0), 0.25);
+        assert_eq!(prices(&d), (45.25, 45.0, 60.0));
+
+        // A short is the same box the other way up: its stop is the top.
+        let mut short = Drawing::new(Kind::RiskReward, Anchor::new(100, 50.0), Anchor::new(300, 55.0));
+        short.target = Some(40.0);
+        short.drag_position_grip(Grip::Top, Anchor::new(0, 58.0), 0.25);
+        short.drag_position_grip(Grip::Bottom, Anchor::new(0, 30.0), 0.25);
+        assert_eq!(prices(&short), (50.0, 58.0, 30.0));
+        assert!(!short.is_long());
+
+        // Every other kind's grips go the way they always did.
+        let mut rect = Drawing::new(Kind::Rect, Anchor::new(100, 10.0), Anchor::new(300, 20.0));
+        assert_eq!(rect.drag_position_grip(Grip::Left, Anchor::new(400, 0.0), 0.25), Grip::Right);
+    }
+
+    /// Dragged out, the hand is on the stop: below the entry is a long,
+    /// above it a short, and the target stands the other side at the
+    /// initial ratio. A side given outright mirrors the stop and the target.
+    #[test]
+    fn a_risk_reward_dragged_down_is_long_and_dragged_up_is_short() {
+        let at = Anchor::new(100, 50.0);
+        let mut drawing = Drawing::new(Kind::RiskReward, at, at);
+        drawing.aim_position(Anchor::new(250, 45.0), 2.0);
+        assert_eq!((drawing.is_long(), drawing.to), (true, Anchor::new(250, 45.0)), "the stop where the hand is");
+        assert_eq!(drawing.target, Some(60.0));
+        drawing.aim_position(Anchor::new(260, 53.0), 2.0);
+        assert_eq!((drawing.is_long(), drawing.to, drawing.target), (false, Anchor::new(260, 53.0), Some(44.0)));
+        // Level with the entry says neither: it stays as it was.
+        drawing.aim_position(Anchor::new(270, 50.0), 2.0);
+        assert_eq!(drawing.to, Anchor::new(270, 53.0));
+        drawing.set_long(true);
+        assert_eq!((drawing.to.price, drawing.target), (47.0, Some(56.0)));
+        drawing.set_long(true);
+        assert_eq!(drawing.to.price, 47.0, "already long");
+    }
+
+    /// Held by a box's eight grips and one in the middle of its entry
+    /// line, and taken anywhere in either zone.
+    #[test]
+    fn a_risk_reward_is_taken_by_its_zones_and_held_by_nine_grips() {
+        // A long: entry at 200, stop at 250 below it, target at 100 above.
+        let projected = Projected::new(Kind::RiskReward, (100.0, 200.0), (300.0, 250.0)).with_levels(vec![100.0]);
+        assert_eq!(projected.bounds(), (100.0, 100.0, 200.0, 150.0));
+        assert_eq!(projected.hit(100.0, 100.0), Some(Grip::From), "the upper left");
+        assert_eq!(projected.hit(300.0, 100.0), Some(Grip::ToFrom), "the upper right");
+        assert_eq!(projected.hit(100.0, 250.0), Some(Grip::FromTo), "the lower left");
+        assert_eq!(projected.hit(300.0, 250.0), Some(Grip::To), "the lower right");
+        assert_eq!(projected.hit(200.0, 100.0), Some(Grip::Top));
+        assert_eq!(projected.hit(200.0, 250.0), Some(Grip::Bottom));
+        assert_eq!(projected.hit(100.0, 175.0), Some(Grip::Left));
+        assert_eq!(projected.hit(300.0, 175.0), Some(Grip::Right));
+        assert_eq!(projected.hit(200.0, 200.0), Some(Grip::Entry));
+        assert_eq!(projected.hit(150.0, 130.0), Some(Grip::Body), "in the reward");
+        assert_eq!(projected.hit(150.0, 230.0), Some(Grip::Body), "in the risk");
+        assert_eq!(projected.hit(150.0, 80.0), None, "past the target");
+        assert!(projected.touches((90.0, 90.0, 20.0, 20.0)), "a box over the reward's corner takes it");
+        assert!(!projected.touches((90.0, 60.0, 20.0, 20.0)));
+        assert!(projected.near(200.0, 100.0, 4.0));
+        // A risk too short to hold two grips apart keeps the entry's.
+        let squat = Projected::new(Kind::RiskReward, (100.0, 200.0), (300.0, 210.0)).with_levels(vec![100.0]);
+        assert_eq!(squat.grip(Grip::Bottom), None);
+        assert_eq!(squat.hit(200.0, 203.0), Some(Grip::Entry));
+        assert_eq!(squat.hit(300.0, 210.0), Some(Grip::To), "its corner still moves the stop");
+    }
+
+    /// One look at nine sizes: the theme's up and down for the two zones
+    /// on every one, and the initial R:R doubling from 2:1.
+    #[test]
+    fn the_nine_risk_reward_configurations_differ_only_in_what_they_stake() {
+        let configs = Configurations::default();
+        let stakes: Vec<(f64, f64)> = (1..=CONFIGURATIONS)
+            .map(|n| {
+                let look = &configs.of(Kind::RiskReward, n).risk_reward;
+                (look.risk, look.reward)
+            })
+            .collect();
+        assert_eq!(stakes[..4], [(1.0, 2.0), (2.0, 4.0), (4.0, 8.0), (8.0, 16.0)]);
+        assert_eq!(stakes[8], (256.0, 512.0));
+        let first = configs.of(Kind::RiskReward, 1);
+        assert_eq!(first.risk_reward.reward_colour, Paint::preset(Preset::Up));
+        assert_eq!(first.risk_reward.risk_colour, Paint::preset(Preset::Down));
+        assert_eq!((first.risk_reward.r_amount, first.risk_reward.pnl), (None, None), "as the settings say");
+        for n in 2..=CONFIGURATIONS {
+            let style = configs.of(Kind::RiskReward, n);
+            let same = Style { risk_reward: first.risk_reward.clone(), ..style.clone() };
+            assert_eq!(&same, first, "configuration {n} looks like the first");
+            assert_eq!(style.risk_reward.ratio(), 2.0, "configuration {n}");
+            assert!(configs.is_default(Kind::RiskReward, n));
+        }
+        // Nothing of it is written into another kind's style, and a store
+        // from before the kind reads with its nine as shipped.
+        assert!(!serde_json::to_string(&Style::line(Preset::Blue)).unwrap().contains("risk_reward"));
+        let mut before = serde_json::to_value(&configs).unwrap();
+        before.as_object_mut().unwrap().remove("risk_reward");
+        let read: Configurations = serde_json::from_value(before).unwrap();
+        assert_eq!(read.list(Kind::RiskReward), configs.list(Kind::RiskReward));
+        // A look of its own comes back as it was written.
+        let own = Style {
+            risk_reward: RiskRewardLook {
+                risk: 1.5,
+                reward: 4.5,
+                r_amount: Some(250.0),
+                pnl: Some(PnlDisplay::Hidden),
+                risk_colour: Paint::preset(Preset::Orange),
+                ..RiskRewardLook::default()
+            },
+            ..Style::risk_reward(1)
+        };
+        let written = serde_json::to_string(&own).unwrap();
+        assert!(written.contains("\"pnl\":\"hidden\"") && written.contains("\"r_amount\":250.0"), "{written}");
+        assert_eq!(serde_json::from_str::<Style>(&written).unwrap(), own);
+        for (key, display) in
+            [("money", PnlDisplay::Money), ("r", PnlDisplay::Risk), ("ticks", PnlDisplay::Ticks), ("hidden", PnlDisplay::Hidden)]
+        {
+            assert_eq!(PnlDisplay::from_key(key), Some(display));
+            assert_eq!(display.key(), key);
+        }
+        assert_eq!((PnlDisplay::Money.label(), PnlDisplay::Risk.label()), ("Money", "Risk (R)"), "the app's own words");
     }
 
     /// Direction follows the drag: 0 is where the hand let go and 1 where it

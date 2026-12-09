@@ -150,6 +150,7 @@ Each tool's page lists its properties, each with what it does and its default:
 | [Volume profile](/manual/drawings/volume-profile/#properties) | Rows, value area, outline, point of control, style and alignment |
 | [Anchored VWAP](/manual/drawings/anchored-vwap/#properties) | Source, the line and three bands |
 | [Fib retracement](/manual/drawings/fib-retracement/#properties) | Colour, labels, and each level's look |
+| [Risk/reward](/manual/drawings/risk-reward/#properties) | Risk and reward in R, the value of 1R, how P&L is shown, and the zones' colours |
 
 [Measure](/manual/drawings/measure/) and [Zoom](/manual/drawings/zoom/) have no properties.
 
@@ -157,7 +158,7 @@ Each tool's page lists its properties, each with what it does and its default:
 
 A configuration is a saved look (colour, thickness, arrowheads, fill, font) for one kind of drawing. Each kind has nine, numbered 1 to 9. Every drawing follows one (configuration 1 unless you chose another) and changes when that configuration changes. Changing a property by hand takes the drawing off its configuration. Its look is then **Custom**, and changes to the configuration no longer reach it. Choosing a configuration puts it back on one. Changing a label's words or its position does not take it off.
 
-As shipped, the nine configurations are the nine [colours](#colours) in order, 1 Up, 2 Down, 3 Blue, 4 Amber, 5 Violet, 6 Teal, 7 Orange, 8 Cyan, 9 Ink, each with the defaults its tool's page gives under Properties. A volume profile's nine are its own ([Volume profile](/manual/drawings/volume-profile/#configurations)), and so are a Fib retracement's ([Fib retracement](/manual/drawings/fib-retracement/#configurations)).
+As shipped, the nine configurations are the nine [colours](#colours) in order, 1 Up, 2 Down, 3 Blue, 4 Amber, 5 Violet, 6 Teal, 7 Orange, 8 Cyan, 9 Ink, each with the defaults its tool's page gives under Properties. A volume profile's nine are its own ([Volume profile](/manual/drawings/volume-profile/#configurations)), and so are a Fib retracement's ([Fib retracement](/manual/drawings/fib-retracement/#configurations)) and a risk/reward's, which are one look at nine sizes ([Risk/reward](/manual/drawings/risk-reward/#configurations)).
 
 To edit a tool's configurations, right-click it and choose **Line configurations…** (or the matching item for the tool). Each row is a picture and a description; a row changed from how it shipped is marked **Edited**. Click a row for the same rows the properties have, and every drawing on it changes as you go. **Restore defaults** puts all nine back as shipped. **Done** or <kbd>Ctrl</kbd> + <kbd>Enter</kbd> closes.
 
@@ -197,7 +198,7 @@ Text is typed on the chart, into a [text drawing](/manual/drawings/text/) or a l
 
 | Key or gesture | Does |
 |---|---|
-| <kbd>Enter</kbd>, <kbd>F2</kbd>, **Edit text**, or double-click a text drawing | Puts the caret in the selected drawing, on the chart, in its own font and colour. Not on a volume profile, an anchored VWAP or a Fib retracement, which take no text |
+| <kbd>Enter</kbd>, <kbd>F2</kbd>, **Edit text**, or double-click a text drawing | Puts the caret in the selected drawing, on the chart, in its own font and colour. Not on a volume profile, an anchored VWAP, a Fib retracement or a risk/reward, which take no text |
 | <kbd>Enter</kbd> while typing, or a click elsewhere | Commits |
 | <kbd>Shift</kbd> + <kbd>Enter</kbd> | A new line |
 | <kbd>Ctrl</kbd> + <kbd>B</kbd>, <kbd>Ctrl</kbd> + <kbd>I</kbd> | Bold or italic, over the selection or the word the caret is in |

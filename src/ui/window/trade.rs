@@ -1862,6 +1862,17 @@ impl Window {
         }
     }
 
+    /// Tell `pane`'s chart what it trades next and what that is worth a
+    /// point, which its risk/rewards count their money in.
+    pub(super) fn write_trade_terms(&self, pane: &ChartPane) {
+        let charted = pane.instrument.borrow().clone();
+        let point = pane.traded().filter(|traded| Some(traded) != charted.as_ref()).and_then(|traded| {
+            let spec = traded.spec()?;
+            Some((spec.point?, spec.currency))
+        });
+        pane.view.set_trade(self.size_of(pane).get(), point);
+    }
+
     /// The size an order from `pane` is for: the one picked for it, else
     /// the first of its template; one when no template applies.
     pub(super) fn size_of(&self, pane: &ChartPane) -> trading::Quantity {
@@ -1898,6 +1909,7 @@ impl Window {
     /// once the account's trading service has said it: read from the book each time
     /// the book is, which marks it to every trade.
     pub(super) fn write_size_of(&self, pane: &ChartPane) {
+        self.write_trade_terms(pane);
         let has_account = self.trade.shown.get()
             && self.trading.borrow().account_of(pane.account.borrow().as_deref()).is_some();
         let text = match has_account {
@@ -1967,6 +1979,7 @@ impl Window {
     /// or R, at once: the header's and the marks'.
     pub fn adopt_pnl_display(self: &Rc<Self>) {
         self.trade.pnl.set(trading::chart_pnl::load(&self.store));
+        self.adopt_risk_terms();
         self.apply_marks();
     }
 

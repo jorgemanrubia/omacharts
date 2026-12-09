@@ -857,7 +857,8 @@ omacharts chartbook duplicate Macro --name "Macro weekly" --switch
 
 A drawing is a line between two anchors, a box or an ellipse with them at
 opposite corners, words at one, a volume profile of the bars between two, an anchored VWAP
-from one, or a Fibonacci retracement of the swing between two. An anchor is a moment and a price —
+from one, a Fibonacci retracement of the swing between two, or a trade's risk and reward,
+entered at one and stopped at the other. An anchor is a moment and a price —
 `2026-09-01,180.5`, or with the minute, `2026-09-01T14:30,180.5`, or unix
 seconds — which is how the chart keeps them too, so a line through two daily
 closes still passes through the same two moments on the hourly chart.
@@ -965,6 +966,40 @@ takes no words.
 omacharts chart drawing add fib --from 2026-09-08,178 --to 2026-09-19,192
 omacharts chart drawing set --id 4 --level 0.618 --level-color amber --level-style dashed
 omacharts chart drawing set --id 4 --levels 0,0.5,0.618,1 --price-labels on
+```
+
+**A risk/reward** (`rr`, or `risk-reward`, `position`) lays out a trade: entered
+at `--from`'s price and stopped at `--to`'s, from the one moment to the other.
+A stop under the entry is a long, one over it a short, and `--side long|short`
+mirrors the stop and the target when they are on the wrong side. A new one's
+target stands where its initial R:R puts it, `--ratio REWARD:RISK`, the reward
+first and 2:1 unless set: twice as far from the entry as the stop, on the other
+side. `--target PRICE` gives it as a price instead. Once drawn its three prices
+are its own: `set` moves the entry with `--from`, the stop with `--to` and the
+target with `--target`, the ratio being whatever they make, and refuses
+`--ratio`. 1R is worth the app's own setting, `pnl_r_amount`, until
+`--r-amount AMOUNT` gives the drawing a value of its own; `--r-amount settings`
+gives it back. What the trade loses and makes is for the quantity the chart
+trades next: contracts at the point value on a futures contract, shares on
+anything else, and in R that money over 1R. `--pnl money|r|ticks|hidden`
+says how those two figures are written, `ticks` being the distance from the
+entry (a percentage where no tick is known), and `--pnl default`, which is where it
+starts, follows `pnl_display`. `--reward-color` and `--risk-color` are the two
+zones', `up` and `down` unless set, with `--reward-transparency` and
+`--risk-transparency`; `--color`, `--color-transparency`, `--width` and
+`--line-style` are the entry line's. All of it is part of the style, so
+`configure rr --config N` takes everything but `--target` and `--side`, and a
+change to a configuration's `--ratio` moves nothing already drawn. The nine
+configurations as shipped are one look: 2:1, 4:2, 8:4, doubling to 512:256.
+It takes no words, and places no order. `list --json` gives each one's
+`position`: its `side`, `entry`, `stop`, `target` and the `ratio` they make.
+
+```
+omacharts chart drawing add rr --from 2026-09-08,180 --to 2026-09-19,176
+omacharts chart drawing add rr --from 2026-09-08,180 --to 2026-09-19,183 --target 171 --pnl r
+omacharts chart drawing add rr --from 2026-09-08,180 --to 2026-09-19,176 --ratio 3:1
+omacharts chart drawing set --id 5 --target 190 --r-amount 250
+omacharts chart drawing configure rr --config 1 --ratio 3:1
 ```
 
 **Any other drawing can carry words.** `--text` on a line, a box or an ellipse is a

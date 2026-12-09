@@ -42,6 +42,9 @@ fn tool_group(kind: Option<Kind>) -> u8 {
         None => 0,
         Some(k) if k.is_line() => 1,
         Some(k) if k.is_text() => 3,
+        // A trade laid out rather than a mark made: on its own at the foot
+        // of the column, under a rule.
+        Some(k) if k.is_position() => 4,
         Some(_) => 2,
     }
 }
@@ -601,6 +604,35 @@ impl DrawingBar {
                             let _ = cr.stroke();
                         }
                     }
+                    // A trade: the entry across at full ink, the reward
+                    // over it, taller and filled a little up to its target,
+                    // and the risk under it, shorter and filled more.
+                    // One to two, as the first configuration is. No box
+                    // round it: that is the rectangle's mark.
+                    Some(Kind::RiskReward) => {
+                        let (left, right) = (5.0, w - 5.0);
+                        let (top, bottom) = (4.0, h - 4.0);
+                        let entry = (top + (bottom - top) * 2.0 / 3.0).round();
+                        cr.set_source_rgba(r, g, b, a * 0.22);
+                        cr.rectangle(left, top, right - left, entry - top);
+                        let _ = cr.fill();
+                        cr.set_source_rgba(r, g, b, a * 0.4);
+                        cr.rectangle(left, entry, right - left, bottom - entry);
+                        let _ = cr.fill();
+                        cr.set_source_rgba(r, g, b, a * 0.6);
+                        cr.set_line_cap(gtk::cairo::LineCap::Butt);
+                        cr.set_line_width(1.0);
+                        for y in [top + 0.5, bottom - 0.5] {
+                            cr.move_to(left, y);
+                            cr.line_to(right, y);
+                            let _ = cr.stroke();
+                        }
+                        cr.set_source_rgba(r, g, b, a);
+                        cr.set_line_width(2.0);
+                        cr.move_to(left - 2.0, entry);
+                        cr.line_to(right + 2.0, entry);
+                        let _ = cr.stroke();
+                    }
                     Some(Kind::Text) => {
                         // A capital I with its serifs: the mark every
                         // application puts on its text tool, and the one
@@ -676,6 +708,12 @@ mod tests {
             assert_eq!(tooltip(Button::Measure), "Measure (Alt+M)");
             assert_eq!(tooltip(Button::Zoom), "Zoom (Alt+Z)");
             assert_eq!(tooltip(Button::Draw(Kind::Rect)), "Rectangle (Alt+R)");
+            assert_eq!(tooltip(Button::Draw(Kind::RiskReward)), "Risk/reward (Alt+K)");
+            // The last tool in the column, in a band of its own, so a rule
+            // stands over it.
+            assert_eq!(Kind::ALL.last(), Some(&Kind::RiskReward));
+            let band = tool_group(Some(Kind::RiskReward));
+            assert!(Kind::ALL.into_iter().filter(|kind| tool_group(Some(*kind)) == band).count() == 1);
             for kind in Kind::ALL {
                 let tip = tooltip(Button::Draw(kind));
                 assert!(tip.starts_with(kind.label()) && tip.ends_with(')') && !tip.contains(':'), "{tip}");

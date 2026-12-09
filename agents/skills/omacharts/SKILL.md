@@ -547,6 +547,26 @@ omacharts chart drawing add fib --from 2026-10-01,100 --to 2026-10-14,120
 omacharts chart drawing configure fib --config 5 --levels 0,0.382,0.5,0.618,1 --level 0.5 --level-style dashed
 ```
 
+**A risk/reward lays a trade out without placing it.** `rr` is entered at
+`--from`'s price and stopped at `--to`'s: a stop under the entry is a long,
+one over it a short. A new one's target is where `--ratio REWARD:RISK` puts
+it (2:1 unless set, the reward first), or give it as a price with `--target`.
+Once drawn its entry, stop and target move on their own: `drawing set` with
+`--from`, `--to` and `--target`. Its loss and gain are for the quantity the
+chart trades next, and in R over the user's 1R
+(`config get pnl_r_amount`) unless `--r-amount` says otherwise.
+`--pnl money|r|ticks|hidden|default` says how they are written;
+`default` follows the user's `pnl_display`. Read one back from
+`drawing list --json`: `position` has its `side`, `entry`, `stop` and
+`target`, and the `ratio` they make. The nine configurations are the same
+look, 2:1, then 4:2, doubling. It takes no `--text`.
+
+```
+omacharts chart drawing add rr --from 2026-10-01,100 --to 2026-10-14,95
+omacharts chart drawing add rr --from 2026-10-01,100 --to 2026-10-14,103 --target 91 --pnl r
+omacharts chart drawing configure rr --config 1 --ratio 3:1
+```
+
 **Words go on the chart two ways.** `text` is a drawing that is nothing but
 what it says, at one anchor — `--from` alone, and `--to` is not read. Any
 other kind takes `--text` as a *label on itself*, placed by `--text-at`,

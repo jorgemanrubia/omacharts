@@ -15,7 +15,9 @@ ignored; `--color` is its outline and `--fill` its background, and it takes no
 `--text`), or `avwap` (or `vwap`: an anchored VWAP from the bar at `--from` to
 the last bar, whose price is ignored; it takes no `--text`), or `fib` (or
 `fibonacci`, `retracement`: a Fib retracement of the swing from `--from` to
-`--to`, with 0 at `--to`; it takes no `--text`). The tools and their
+`--to`, with 0 at `--to`; it takes no `--text`), or `rr` (or `risk-reward`,
+`position`: a risk/reward entered at `--from`'s price and stopped at
+`--to`'s; it takes no `--text`). The tools and their
 configurations are in [Drawings](/manual/drawings/). Which other charts' drawings a chart shows is `chart set --show-drawings`:
 `none` (Hide), `chartbook` (This chartbook) or `all` (All chartbooks, the
 default), with `on` and `off` read as `all` and `none`. Whether it sends its
@@ -74,7 +76,7 @@ A colour is one of the presets `up`, `down`, `blue`, `amber`, `violet`,
 `teal`, `orange`, `cyan` and `ink`, which follow the theme, or `#rrggbb`,
 which does not. Any of `--color`, `--color-transparency`, `--width`, `--arrow`, `--head`,
 `--border`, `--fill`, `--alpha`, `--text-color`, `--text-transparency`, `--font`, `--font-size`,
-`--poc-color`, `--profile-style`, `--align`, `--value-area`, `--transparency` and the other `--*-transparency` flags, `--highlight-value-area`, `--value-area-color`, `--poc-width`, `--poc-style`, `--poc`, `--rows`, `--profile-method`, `--colouring`, `--profile-width`, the `--outline*` flags, `--source`, `--style`, `--bands`, the `--band-*` flags, `--levels`, `--fib-labels`, `--price-labels` and the `--level-*` flags gives the drawing a look of its own, off its configuration; `--text` and
+`--poc-color`, `--profile-style`, `--align`, `--value-area`, `--transparency` and the other `--*-transparency` flags, `--highlight-value-area`, `--value-area-color`, `--poc-width`, `--poc-style`, `--poc`, `--rows`, `--profile-method`, `--colouring`, `--profile-width`, the `--outline*` flags, `--source`, `--style`, `--bands`, the `--band-*` flags, `--levels`, `--fib-labels`, `--price-labels`, the `--level-*` flags, `--ratio`, `--r-amount`, `--pnl` and the `--reward-*` and `--risk-*` colour flags gives the drawing a look of its own, off its configuration; `--text` and
 `--text-at` do not. A `local` drawing has a negative id. Changing a drawing's
 scope gives it a new id.
 
