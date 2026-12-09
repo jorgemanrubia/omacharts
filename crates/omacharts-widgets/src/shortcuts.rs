@@ -111,6 +111,9 @@ pub const BINDINGS: &[Binding] = &[
     global("chart.draw-avwap", &["<Alt>w"]),
     // F for Fibonacci: there is no menu bar for it to be a mnemonic of.
     global("chart.draw-fib", &["<Alt>f"]),
+    // K for risk: R is the rectangle's, and P, for a position, is left
+    // alone for the reason the profile left it.
+    global("chart.draw-rr", &["<Alt>k"]),
     global("chart.measure", &["<Alt>m"]),
     // Z for zoom, and back is the same key with Shift: one key for the pair,
     // a step in and a step out.

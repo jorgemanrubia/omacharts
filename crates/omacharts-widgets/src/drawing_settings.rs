@@ -70,6 +70,9 @@ pub trait Host {
     /// The colouring the chart's bars are in, and whether up and down are
     /// swapped: what a profile's default delta colours follow.
     fn look(&self) -> (omacharts_engine::BarColouring, bool);
+    /// What 1R is worth, as the settings have it: what a risk/reward
+    /// that names no value of its own goes by, and shows while it does.
+    fn r_amount(&self) -> f64;
     /// What the dialogs are presented over.
     fn parent(&self) -> gtk::Widget;
 }
@@ -89,6 +92,7 @@ pub fn present(window: &Rc<dyn Host>, view: &Rc<ChartView>) {
     let Some(drawing) = view.selected_drawing() else { return };
     let theme = window.theme();
     HOUSE_LOOK.set(window.look());
+    HOUSE_R.set(window.r_amount());
     let kind = drawing.kind;
     let configs_now = window.configurations();
 
@@ -405,6 +409,7 @@ pub fn present(window: &Rc<dyn Host>, view: &Rc<ChartView>) {
 pub fn present_configurations(window: &Rc<dyn Host>, kind: Kind) {
     let theme = window.theme();
     HOUSE_LOOK.set(window.look());
+    HOUSE_R.set(window.r_amount());
     let dialog = adw::Dialog::new();
     dialog.set_title(&format!("{} configurations", kind.label()));
     // It opens on the properties' own rows, so at their width.
@@ -643,7 +648,26 @@ fn describe(kind: Kind, style: &Style) -> String {
             vwap_bands(style)
         ),
         Kind::Fib => fib_summary(style),
+        Kind::RiskReward => risk_reward_summary(style),
     }
+}
+
+/// A risk/reward in words: what it stakes to make what, then whatever it
+/// says for itself rather than leaving to the settings.
+fn risk_reward_summary(style: &Style) -> String {
+    use omacharts_engine::risk_reward::trimmed;
+    let look = &style.risk_reward;
+    let own = match look.r_amount {
+        Some(amount) => format!(", 1R = {}", trimmed(amount)),
+        None => String::new(),
+    };
+    let pnl = match look.pnl {
+        Some(drawings::PnlDisplay::Money) => ", P&L as money",
+        Some(drawings::PnlDisplay::Risk) => ", P&L in R",
+        Some(drawings::PnlDisplay::Hidden) => ", P&L hidden",
+        None => "",
+    };
+    format!("{}R to make {}R{own}{pnl}", trimmed(look.risk), trimmed(look.reward))
 }
 
 /// A pattern in a summary: nothing for solid, which is what a line is
@@ -1415,6 +1439,217 @@ fn style_editor(
                 shows.extend(band_shows);
             }
         }
+        // The trade first — what it stakes, what it makes, what 1R is
+        // worth to it and how its P&L is written — then the two zones'
+        // colours, then the entry's line.
+        Kind::RiskReward => {
+            type Get = fn(&drawings::RiskRewardLook) -> f64;
+            type Set = fn(&mut drawings::RiskRewardLook, f64);
+            let multiples: [(&str, Get, Set); 2] = [
+                (RISK_ROW, |look| look.risk, |look, value| look.risk = value),
+                (REWARD_ROW, |look| look.reward, |look, value| look.reward = value),
+            ];
+            for (title, get, set) in multiples {
+                // The box an order template's risk is typed into: hundredths
+                // of an R, a quarter at a step.
+                let row = adw::SpinRow::with_range(drawings::MIN_R_MULTIPLE, drawings::MAX_R_MULTIPLE, 0.25);
+                row.set_title(title);
+                row.set_digits(2);
+                row.set_numeric(true);
+                row.set_value(get(&style.borrow().risk_reward));
+                {
+                    let style = style.clone();
+                    let emit = emit.clone();
+                    row.connect_value_notify(move |row| {
+                        set(&mut style.borrow_mut().risk_reward, row.value());
+                        emit();
+                    });
+                }
+                group.add(&row);
+                shows.push(Rc::new(move |s: &Style| row.set_value(get(&s.risk_reward))));
+            }
+
+            // What 1R is worth: the settings' unless it says its own. The
+            // value is a row only while it has one, as a colour is a row
+            // only under Custom, and taking it over starts from what the
+            // settings say.
+            let from_settings = adw::SwitchRow::new();
+            from_settings.set_title(R_FROM_SETTINGS_ROW);
+            from_settings.set_active(style.borrow().risk_reward.r_amount.is_some());
+            // The row Preferences keeps the value of 1R in, to the letter.
+            let amount = adw::SpinRow::with_range(drawings::MIN_R_AMOUNT, drawings::MAX_R_AMOUNT, 50.0);
+            amount.set_title(R_AMOUNT_ROW);
+            amount.set_digits(2);
+            amount.set_numeric(true);
+            amount.set_value(style.borrow().risk_reward.r_amount.unwrap_or_else(|| HOUSE_R.get()));
+            amount.set_visible(style.borrow().risk_reward.r_amount.is_some());
+            {
+                let style = style.clone();
+                let emit = emit.clone();
+                let showing = showing.clone();
+                let amount = amount.downgrade();
+                from_settings.connect_active_notify(move |switch| {
+                    let Some(amount) = amount.upgrade() else { return };
+                    let own = switch.is_active();
+                    amount.set_visible(own);
+                    if showing.get() {
+                        return;
+                    }
+                    let taken = amount.value();
+                    style.borrow_mut().risk_reward.r_amount = own.then_some(taken);
+                    if !own {
+                        showing.set(true);
+                        amount.set_value(HOUSE_R.get());
+                        showing.set(false);
+                    }
+                    emit();
+                });
+            }
+            {
+                let style = style.clone();
+                let emit = emit.clone();
+                let showing = showing.clone();
+                amount.connect_value_notify(move |amount| {
+                    if showing.get() || !amount.is_visible() {
+                        return;
+                    }
+                    style.borrow_mut().risk_reward.r_amount = Some(amount.value());
+                    emit();
+                });
+            }
+            group.add(&from_settings);
+            group.add(&amount);
+            shows.push(Rc::new(move |s: &Style| {
+                let own = s.risk_reward.r_amount;
+                from_settings.set_active(own.is_some());
+                amount.set_visible(own.is_some());
+                amount.set_value(own.unwrap_or_else(|| HOUSE_R.get()));
+            }));
+
+            // How its P&L is written: the two ways the charts write theirs,
+            // under the names Preferences gives them, as the charts do, or
+            // not at all.
+            let pnl = adw::ComboRow::new();
+            // An ampersand, not markup.
+            pnl.set_use_markup(false);
+            pnl.set_title(PNL_ROW);
+            let names: Vec<&str> =
+                std::iter::once(PNL_DEFAULT).chain(drawings::PnlDisplay::ALL.iter().map(|display| display.label())).collect();
+            pnl.set_model(Some(&gtk::StringList::new(&names)));
+            let at = |pnl: Option<drawings::PnlDisplay>| match pnl {
+                None => 0,
+                Some(display) => drawings::PnlDisplay::ALL.iter().position(|d| *d == display).unwrap_or(0) as u32 + 1,
+            };
+            pnl.set_selected(at(style.borrow().risk_reward.pnl));
+            {
+                let style = style.clone();
+                let emit = emit.clone();
+                pnl.connect_selected_notify(move |row| {
+                    let picked = match row.selected() {
+                        0 => None,
+                        n => drawings::PnlDisplay::ALL.get(n as usize - 1).copied(),
+                    };
+                    style.borrow_mut().risk_reward.pnl = picked;
+                    emit();
+                });
+            }
+            group.add(&pnl);
+            shows.push(Rc::new(move |s: &Style| pnl.set_selected(at(s.risk_reward.pnl))));
+
+            // The zones: a colour each, with how much of the chart shows
+            // through it on the same row.
+            let zones = adw::PreferencesGroup::new();
+            zones.set_title(ZONES_GROUP);
+            type Colour = fn(&drawings::RiskRewardLook) -> &Paint;
+            type SetColour = fn(&mut drawings::RiskRewardLook, Paint);
+            type Alpha = fn(&drawings::RiskRewardLook) -> f64;
+            type SetAlpha = fn(&mut drawings::RiskRewardLook, f64);
+            let colours: [(&str, Colour, SetColour, Alpha, SetAlpha); 2] = [
+                (
+                    RISK_COLOUR_ROW,
+                    |look| &look.risk_colour,
+                    |look, paint| look.risk_colour = paint,
+                    |look| look.risk_alpha,
+                    |look, alpha| look.risk_alpha = alpha,
+                ),
+                (
+                    REWARD_COLOUR_ROW,
+                    |look| &look.reward_colour,
+                    |look, paint| look.reward_colour = paint,
+                    |look| look.reward_alpha,
+                    |look, alpha| look.reward_alpha = alpha,
+                ),
+            ];
+            for (title, colour, set_colour, alpha, set_alpha) in colours {
+                let (strength, show_strength) = style_strength(
+                    &style,
+                    &emit,
+                    move |s| alpha(&s.risk_reward).clamp(0.0, 1.0),
+                    move |s, value| set_alpha(&mut s.risk_reward, value),
+                );
+                shows.push(show_strength);
+                let current = colour(&style.borrow().risk_reward).clone();
+                let (row, show) = paint_row_with(&theme, title, Some(strength), &current, {
+                    let style = style.clone();
+                    let emit = emit.clone();
+                    move |paint| {
+                        set_colour(&mut style.borrow_mut().risk_reward, paint);
+                        emit();
+                    }
+                });
+                zones.add(&row);
+                shows.push(Rc::new(move |s: &Style| show(colour(&s.risk_reward))));
+            }
+            more.push(zones);
+
+            // The entry: a line like any other, set by the rows every line
+            // is set by.
+            let entry = adw::PreferencesGroup::new();
+            entry.set_title(ENTRY_GROUP);
+            let ink = {
+                let style = style.clone();
+                let theme = theme.clone();
+                Ink::new(move || style.borrow().colour.hex(&theme))
+            };
+            let (strength, show_strength) = colour_strength(&style, &emit, kind);
+            shows.push(show_strength);
+            let (row, show) = paint_row_with(&theme, property_rows::COLOUR, Some(strength), &style.borrow().colour, {
+                let style = style.clone();
+                let emit = emit.clone();
+                let ink = ink.clone();
+                move |paint| {
+                    style.borrow_mut().colour = paint;
+                    ink.repaint();
+                    emit();
+                }
+            });
+            entry.add(&row);
+            shows.push(Rc::new(move |s: &Style| show(&s.colour)));
+            let (row, show) = property_rows::thickness_row(property_rows::THICKNESS, style.borrow().width, {
+                let style = style.clone();
+                let emit = emit.clone();
+                move |width| {
+                    style.borrow_mut().width = width;
+                    emit();
+                }
+            });
+            entry.add(&row);
+            shows.push(Rc::new(move |s: &Style| show(s.width)));
+            let (row, show) = pattern_row(&ink, property_rows::LINE_STYLE, style.borrow().line_style, &showing, {
+                let style = style.clone();
+                let emit = emit.clone();
+                move |pattern| {
+                    style.borrow_mut().line_style = pattern;
+                    emit();
+                }
+            });
+            entry.add(&row);
+            shows.push(Rc::new(move |s: &Style| {
+                show(s.line_style);
+                ink.repaint();
+            }));
+            more.push(entry);
+        }
         // One colour for every level that has none of its own, whether the
         // levels are labelled, and then the seven levels, each a row that
         // opens on its own colour, thickness and pattern.
@@ -2051,6 +2286,10 @@ thread_local! {
     /// paints its sample in.
     static HOUSE_LOOK: Cell<(omacharts_engine::BarColouring, bool)> =
         const { Cell::new((omacharts_engine::BarColouring::Vivid, false)) };
+    /// What 1R is worth in the settings of the window the dialog was
+    /// opened from: what a risk/reward's Value of 1R shows, greyed, while
+    /// it is the settings' to say.
+    static HOUSE_R: Cell<f64> = const { Cell::new(omacharts_engine::risk_reward::DEFAULT_R_AMOUNT) };
 }
 
 /// The colours a profile drawing's delta is drawn in: buying's, then
@@ -2555,6 +2794,63 @@ fn fib_level_row(
     (row, ink, shows)
 }
 
+/// The titles of a risk/reward's rows. The risk's and the value of 1R's
+/// are the ones Preferences and an order template give the same things.
+pub const RISK_ROW: &str = "Risk (R)";
+pub const REWARD_ROW: &str = "Reward (R)";
+pub const R_FROM_SETTINGS_ROW: &str = "Custom value of 1R";
+pub const R_AMOUNT_ROW: &str = "Value of 1R";
+pub const PNL_ROW: &str = "Show P&L as";
+pub const PNL_DEFAULT: &str = "As in Preferences";
+pub const REWARD_COLOUR_ROW: &str = "Reward";
+pub const RISK_COLOUR_ROW: &str = "Risk";
+pub const ZONES_GROUP: &str = "Zones";
+pub const ENTRY_GROUP: &str = "Entry line";
+
+/// A small long in a style's look: the reward over the entry and the risk
+/// under it, as tall each as the look's reward and risk make them, each
+/// filled and edged in its colour, with the entry's line between.
+fn risk_reward_sample(
+    cr: &gtk::cairo::Context,
+    theme: &Theme,
+    style: &Style,
+    (x, y, w, h): (f64, f64, f64, f64),
+    entry_width: f64,
+) {
+    let look = &style.risk_reward;
+    cr.save().ok();
+    // Never so lopsided that one zone is a hair: the sample says which
+    // colours and roughly what shape, and the summary says the numbers.
+    let share = (look.ratio() / (1.0 + look.ratio())).clamp(0.2, 0.8);
+    let (left, right) = (x.round(), (x + w).round());
+    let (top, bottom) = (y.round(), (y + h).round());
+    let entry = (top + (bottom - top) * share).round();
+    for (paint, alpha, from, to) in
+        [(&look.reward_colour, look.reward_alpha, top, entry), (&look.risk_colour, look.risk_alpha, entry, bottom)]
+    {
+        let colour = paint.hex(theme);
+        colors::set_source_alpha(cr, &colour, alpha.clamp(0.0, 1.0));
+        cr.rectangle(left, from, right - left, to - from);
+        let _ = cr.fill();
+        colors::set_source_alpha(cr, &colour, drawings::RISK_REWARD_EDGE_ALPHA);
+        cr.set_line_width(1.0);
+        let edge = if from == top { top + 0.5 } else { bottom - 0.5 };
+        cr.move_to(left, edge);
+        cr.line_to(right, edge);
+        let _ = cr.stroke();
+    }
+    let width = entry_width.min(h / 4.0).max(0.75);
+    colors::set_source_alpha(cr, &style.colour.hex(theme), style.colour_strength(Kind::RiskReward));
+    cr.set_line_width(width);
+    cr.set_line_cap(gtk::cairo::LineCap::Butt);
+    cr.set_dash(&style.line_style.dashes(width), 0.0);
+    let at = entry + if (width.round() as i64) % 2 == 1 { 0.5 } else { 0.0 };
+    cr.move_to(left, at);
+    cr.line_to(right, at);
+    let _ = cr.stroke();
+    cr.restore().ok();
+}
+
 /// A small retracement in a style's look: its levels across the box, 0 at
 /// the top as a swing dragged upward has it, each in its colour, thickness
 /// and pattern at the strength the chart draws a level.
@@ -2980,6 +3276,7 @@ pub fn swatch(theme: &Theme, kind: Kind, style: &Style) -> gtk::DrawingArea {
             Kind::Profile => profile_sample(cr, &theme, &style, 1.0, 1.0, w - 2.0, h - 2.0),
             Kind::Vwap => vwap_sample(cr, &theme, &style, (2.0, 2.0, w - 4.0, h - 4.0), style.width.clamp(1.0, 3.0)),
             Kind::Fib => fib_sample(cr, &theme, &style, (2.0, 1.0, w - 4.0, h - 2.0)),
+            Kind::RiskReward => risk_reward_sample(cr, &theme, &style, (2.0, 1.0, w - 4.0, h - 2.0), 1.0),
             // A swatch is thirty pixels by twelve: too small for a word, so
             // the text configuration shows the ink as a bar of it, the way
             // every other colour in the window is shown at this size.
@@ -3149,6 +3446,7 @@ fn draw_preview_figure(
         Kind::Profile => profile_sample(cr, theme, style, w * 0.25, h * 0.18, w * 0.5, h * 0.64),
         Kind::Vwap => vwap_sample(cr, theme, style, (w * 0.12, h * 0.2, w * 0.76, h * 0.6), line_w),
         Kind::Fib => fib_sample(cr, theme, style, (w * 0.12, h * 0.18, w * 0.76, h * 0.64)),
+        Kind::RiskReward => risk_reward_sample(cr, theme, style, (w * 0.2, h * 0.14, w * 0.6, h * 0.72), line_w),
     }
 }
 
@@ -3450,6 +3748,103 @@ mod tests {
                 let entry = opacity(&rows[at("Border colour")]);
                 assert!(entry, "{kind:?}: the border carries its opacity");
             }
+        });
+    }
+
+    /// A risk/reward's rows: what it stakes and makes, what 1R is worth
+    /// under the title Preferences gives it, greyed on the settings' value
+    /// until it is taken over, and how its P&L is written, in the charts'
+    /// own two words and Hidden. Each zone's colour carries its
+    /// transparency on the same row, and the entry is set as a line is.
+    #[test]
+    fn a_risk_reward_s_rows_are_the_risk_rows_the_app_already_has() {
+        crate::on_gtk(|| {
+            let theme = omacharts_engine::theme::builtin_themes().remove(0);
+            HOUSE_R.set(750.0);
+            let changed: Rc<RefCell<Option<Style>>> = Rc::new(RefCell::new(None));
+            let editor = {
+                let changed = changed.clone();
+                style_editor(
+                    &theme,
+                    Kind::RiskReward,
+                    Style::risk_reward(1),
+                    Rc::new(move |style| *changed.borrow_mut() = Some(style)),
+                    Rc::new(|| None),
+                )
+            };
+            let rows = rows_of(&editor.group);
+            let titles: Vec<String> = rows.iter().map(title_of).collect();
+            assert_eq!(titles, [RISK_ROW, REWARD_ROW, R_FROM_SETTINGS_ROW, R_AMOUNT_ROW, PNL_ROW]);
+            assert_eq!((RISK_ROW, R_AMOUNT_ROW), ("Risk (R)", "Value of 1R"), "the words Preferences uses");
+            for row in &rows {
+                if let Some(row) = row.downcast_ref::<adw::ActionRow>() {
+                    assert!(row.subtitle().is_none_or(|s| s.is_empty()), "no hint under {}", row.title());
+                }
+            }
+            let spin = |at: usize| rows[at].clone().downcast::<adw::SpinRow>().expect("a spin row");
+            assert_eq!((spin(0).value(), spin(1).value()), (1.0, 2.0));
+            let (switch, amount) = (rows[2].clone().downcast::<adw::SwitchRow>().unwrap(), spin(3));
+            assert!(!switch.is_active() && !amount.is_visible(), "the settings' until taken over");
+            assert_eq!(amount.value(), 750.0, "starting from what the settings say");
+            switch.set_active(true);
+            assert!(amount.is_visible());
+            let now = || changed.borrow().clone().expect("a change").risk_reward;
+            assert_eq!(now().r_amount, Some(750.0), "taken over where it stood");
+            amount.set_value(200.0);
+            assert_eq!(now().r_amount, Some(200.0));
+            switch.set_active(false);
+            assert_eq!((now().r_amount, amount.value()), (None, 750.0), "and given back");
+            spin(1).set_value(3.0);
+            assert_eq!((now().risk, now().reward), (1.0, 3.0));
+
+            let pnl = rows[4].clone().downcast::<adw::ComboRow>().unwrap();
+            let model = pnl.model().unwrap().downcast::<gtk::StringList>().unwrap();
+            let names: Vec<String> = (0..model.n_items()).filter_map(|n| model.string(n)).map(Into::into).collect();
+            assert_eq!(names, ["As in Preferences", "Money", "Risk (R)", "Hidden"]);
+            assert_eq!(pnl.selected(), 0);
+            pnl.set_selected(2);
+            assert_eq!(now().pnl, Some(drawings::PnlDisplay::Risk));
+            pnl.set_selected(3);
+            assert_eq!(now().pnl, Some(drawings::PnlDisplay::Hidden));
+            pnl.set_selected(0);
+            assert_eq!(now().pnl, None);
+
+            let carries = |row: &gtk::Widget, pick: &dyn Fn(&gtk::Widget) -> bool| {
+                let mut stack = vec![row.clone()];
+                while let Some(widget) = stack.pop() {
+                    if pick(&widget) {
+                        return true;
+                    }
+                    let mut next = widget.first_child();
+                    while let Some(c) = next {
+                        next = c.next_sibling();
+                        stack.push(c);
+                    }
+                }
+                false
+            };
+            let zones = rows_of(&editor.more[0]);
+            assert_eq!(zones.iter().map(title_of).collect::<Vec<_>>(), [RISK_COLOUR_ROW, REWARD_COLOUR_ROW]);
+            for row in &zones {
+                assert!(
+                    carries(row, &|w| w.is::<gtk::Scale>()) && carries(row, &|w| w.is::<gtk::SpinButton>()),
+                    "{}: the colour carries its transparency",
+                    title_of(row)
+                );
+            }
+            let entry: Vec<String> = rows_of(&editor.more[1]).iter().map(title_of).collect();
+            assert_eq!(entry, [property_rows::COLOUR, property_rows::THICKNESS, property_rows::LINE_STYLE]);
+
+            assert_eq!(describe(Kind::RiskReward, &Style::risk_reward(2)), "2R to make 4R");
+            let own = Style {
+                risk_reward: drawings::RiskRewardLook {
+                    r_amount: Some(250.0),
+                    pnl: Some(drawings::PnlDisplay::Risk),
+                    ..drawings::RiskRewardLook::default()
+                },
+                ..Style::risk_reward(1)
+            };
+            assert_eq!(describe(Kind::RiskReward, &own), "1R to make 2R, 1R = 250, P&L in R");
         });
     }
 }

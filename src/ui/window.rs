@@ -263,6 +263,7 @@ const SHORTCUT_SECTIONS: &[(&str, &[(&str, &str)])] = &[
             ("Alt+V", "Draw a volume profile of the bars dragged across"),
             ("Alt+W", "Anchor a VWAP: click the bar it starts from"),
             ("Alt+F", "Draw a Fibonacci retracement: drag from the swing's start to its end"),
+            ("Alt+K", "Lay out a trade's risk and reward: click for a long, or drag up for a long and down for a short"),
             ("Alt+M", "Measure: click the start, then the end"),
             ("Alt+Z", "Zoom: drag a box, or click its two corners, and the chart shows just that"),
             ("Alt+Shift+Z", "Back to the view before the last zoom"),
@@ -10620,6 +10621,8 @@ impl Window {
             pane.set_feed_phase(pane::FeedPhase::Lost(FetchFailure::Unsupported));
         }
         pane.view.set_configurations(self.store.drawing_configurations());
+        let (r_amount, shown) = self.risk_terms();
+        pane.view.set_risk_terms(r_amount, shown);
         let shared = self.store.drawings(&instrument.symbol, instrument.suffix.as_deref());
         pane.view.set_drawings(self.drawings_for(pane, &shared));
 
@@ -10900,6 +10903,8 @@ impl Window {
         pane.view.set_trouble(Some(FetchFailure::NeedsSignIn));
         pane.set_feed_phase(pane::FeedPhase::Lost(FetchFailure::NeedsSignIn));
         pane.view.set_configurations(self.store.drawing_configurations());
+        let (r_amount, shown) = self.risk_terms();
+        pane.view.set_risk_terms(r_amount, shown);
         let shared = self.store.drawings(&instrument.symbol, instrument.suffix.as_deref());
         pane.view.set_drawings(self.drawings_for(pane, &shared));
     }
@@ -14715,6 +14720,27 @@ impl Window {
         self.store.drawing_configurations()
     }
 
+    /// What a risk/reward goes by when it says neither itself: what 1R is
+    /// worth, and whether the charts write P&L as money or in R, both as
+    /// Preferences keeps them.
+    pub fn risk_terms(&self) -> (f64, omacharts_engine::risk_reward::Shown) {
+        use crate::trading::chart_pnl::{self, Display};
+        let shown = match chart_pnl::display(&self.store) {
+            Display::Money => omacharts_engine::risk_reward::Shown::Money,
+            Display::Risk => omacharts_engine::risk_reward::Shown::Risk,
+        };
+        (chart_pnl::r_amount(&self.store), shown)
+    }
+
+    /// Every chart's risk/rewards worked out again from what Preferences
+    /// or a command now says.
+    pub fn adopt_risk_terms(&self) {
+        let (r_amount, shown) = self.risk_terms();
+        for pane in self.panes.borrow().iter() {
+            pane.view.set_risk_terms(r_amount, shown);
+        }
+    }
+
     /// Write the configurations down and show every chart the new ones, so
     /// a drawing that follows configuration N changes with it, on every
     /// chart, as it is edited.
@@ -15865,6 +15891,11 @@ impl Window {
         draw_fib.connect_activate(move |_, _| this.arm_drawing(omacharts_engine::DrawingKind::Fib));
         actions.add_action(&draw_fib);
 
+        let draw_rr = gio::SimpleAction::new("draw-rr", None);
+        let this = self.clone();
+        draw_rr.connect_activate(move |_, _| this.arm_drawing(omacharts_engine::DrawingKind::RiskReward));
+        actions.add_action(&draw_rr);
+
         let draw_avwap = gio::SimpleAction::new("draw-avwap", None);
         let this = self.clone();
         draw_avwap.connect_activate(move |_, _| this.arm_drawing(omacharts_engine::DrawingKind::Vwap));
@@ -16558,6 +16589,10 @@ impl crate::ui::drawing_settings::Host for Window {
 
     fn look(&self) -> (omacharts_engine::BarColouring, bool) {
         self.chart_look()
+    }
+
+    fn r_amount(&self) -> f64 {
+        self.risk_terms().0
     }
 
     fn parent(&self) -> gtk::Widget {

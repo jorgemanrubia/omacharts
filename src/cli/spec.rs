@@ -466,7 +466,12 @@ const SORT_COLUMNS: &[&str] = &["symbol", "last", "change", "change_pct", "none"
 /// list before the parser sees anything, so an alias the engine understands
 /// and the table does not is an alias nobody can use.
 const DRAWING_KINDS: &[&str] =
-    &["line", "hline", "arrow", "zigzag", "rect", "ellipse", "circle", "text", "profile", "vp", "avwap", "vwap", "fib", "fibonacci", "retracement", "fib-retracement"];
+    &["line", "hline", "arrow", "zigzag", "rect", "ellipse", "circle", "text", "profile", "vp", "avwap", "vwap", "fib", "fibonacci", "retracement", "fib-retracement", "rr", "risk-reward", "position"];
+/// The side of a risk/reward.
+const SIDES: &[&str] = &["long", "short"];
+/// How a risk/reward writes its P&L: the charts' two ways, neither, or
+/// whichever of the two the charts are set to.
+const POSITION_PNL: &[&str] = &["default", "money", "r", "hidden"];
 /// Where a figure's label sits in it.
 const PLACES: &[&str] = &[
     "center", "top", "bottom", "left", "right", "top-left", "top-right", "bottom-left",
@@ -1358,11 +1363,11 @@ pub const SURFACE: &[Noun] = &[
             },
             Verb {
                 name: "drawing",
-                about: "Draw a line, a box, a circle or words on the chart's symbol; label any of them; list, move, restyle or remove what is drawn; edit the nine configurations",
+                about: "Draw a line, a box, a circle, words or a trade's risk and reward on the chart's symbol; label any of them; list, move, restyle or remove what is drawn; edit the nine configurations",
                 args: &[
                     Arg::req("ACTION", "what to do")
                         .of(&["list", "add", "set", "remove", "clear", "configs", "configure", "reset-configs"]),
-                    Arg::opt("KIND", "a line or a box between two anchors, a circle in the box they make, a volume profile of the bars between them, words at the first, an anchored VWAP from the first, or a Fibonacci retracement of the swing from the first to the second")
+                    Arg::opt("KIND", "a line or a box between two anchors, a circle in the box they make, a volume profile of the bars between them, words at the first, an anchored VWAP from the first, a Fibonacci retracement of the swing from the first to the second, or a risk/reward (rr) entered at the first and stopped at the second's price")
                         .of(DRAWING_KINDS),
                 ],
                 flags: &[
@@ -1374,7 +1379,7 @@ pub const SURFACE: &[Noun] = &[
                     Flag::valued("to", "ANCHOR", ANCHOR),
                     Flag::valued("point", "ANCHOR", POINT).repeating(),
                     Flag::valued("config", "N", "the configuration, 1-9, a drawing follows, or the one to configure"),
-                    Flag::valued("color", "COLOUR", "a line's colour, or a box's edge: a preset name or #rrggbb"),
+                    Flag::valued("color", "COLOUR", "a line's colour, a box's edge, or a risk/reward's entry: a preset name or #rrggbb"),
                     Flag::valued("color-transparency", "F", "how much of the chart shows through a line, a box's edge or an anchored VWAP's line, 0-1, or `default` for its own (solid for a line, 0.65 for a box's edge, 0.3 for a retracement's levels)"),
                     Flag::valued("width", "F", "a line's thickness in pixels, or a box's edge, or every level of a retracement; 0 leaves an anchored VWAP only its bands"),
                     Flag::valued("arrow", "WHERE", "which ends of a line wear an arrowhead").of(ARROWS),
@@ -1434,6 +1439,16 @@ pub const SURFACE: &[Noun] = &[
                     Flag::valued("level-style", "STYLE", "how a level is drawn").of(LINE_STYLES),
                     Flag::valued("fib-labels", "BOOL", "whether a retracement's levels are labelled with their ratio, as 61.8% (on unless set)").of(SWITCHES),
                     Flag::valued("price-labels", "BOOL", "whether a retracement's levels are labelled with their price (off unless set)").of(SWITCHES),
+                    Flag::valued("risk", "R", "what a risk/reward loses at its stop, in R (1 unless set); with --r-amount it sizes the trade"),
+                    Flag::valued("reward", "R", "what a risk/reward makes at its target, in R (2 unless set): the target stands reward/risk times as far from the entry as the stop"),
+                    Flag::valued("target", "PRICE", "a risk/reward's target as a price, in place of --reward, which becomes whatever reaches it"),
+                    Flag::valued("side", "SIDE", "a risk/reward long or short: its stop is mirrored across the entry when it is on the wrong side").of(SIDES),
+                    Flag::valued("r-amount", "AMOUNT", "what 1R is worth to a risk/reward, or `settings` for the value of 1R in Preferences (the default)"),
+                    Flag::valued("pnl", "HOW", "how a risk/reward writes what it loses and makes: as money, in R, hidden, or `default` for the way the charts show P&L").of(POSITION_PNL),
+                    Flag::valued("reward-color", "COLOUR", "a risk/reward's reward zone: a preset name or #rrggbb (up unless set)"),
+                    Flag::valued("risk-color", "COLOUR", "a risk/reward's risk zone: a preset name or #rrggbb (down unless set)"),
+                    Flag::valued("reward-transparency", "F", "how much of the chart shows through a risk/reward's reward zone, 0-1 (default 0.84)"),
+                    Flag::valued("risk-transparency", "F", "how much of the chart shows through a risk/reward's risk zone, 0-1 (default 0.84)"),
                 ],
                 example: "omacharts chart drawing add line --from 2026-09-01,180.5 --to 2026-09-19,192 --config 4",
                 json: true,

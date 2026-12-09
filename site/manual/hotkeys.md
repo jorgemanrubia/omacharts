@@ -135,6 +135,7 @@ Tools and configurations:
 | <kbd>Alt</kbd> + <kbd>V</kbd> | A volume profile of the span dragged across | [Volume profile](/manual/drawings/volume-profile/) |
 | <kbd>Alt</kbd> + <kbd>W</kbd> | An anchored VWAP from the bar clicked | [Anchored VWAP](/manual/drawings/anchored-vwap/) |
 | <kbd>Alt</kbd> + <kbd>F</kbd> | A Fib retracement of the swing dragged across | [Fib retracement](/manual/drawings/fib-retracement/) |
+| <kbd>Alt</kbd> + <kbd>K</kbd> | A risk/reward: click for a long, or drag up for a long and down for a short | [Risk/reward](/manual/drawings/risk-reward/) |
 | <kbd>Alt</kbd> + <kbd>M</kbd> | Measure: click the start, then the end | [Measure](/manual/drawings/measure/) |
 | <kbd>Alt</kbd> + <kbd>Z</kbd> | Zoom: drag a box, or click its two corners, and the chart shows just that | [Zoom](/manual/drawings/zoom/) |
 | <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd> | Back to the view before the last zoom | [Zoom](/manual/drawings/zoom/#going-back) |

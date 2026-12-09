@@ -30,6 +30,7 @@ pub mod palette;
 pub mod progress;
 pub mod provider;
 pub mod refresh;
+pub mod risk_reward;
 pub mod session;
 pub mod specs;
 #[cfg(feature = "feeds")]

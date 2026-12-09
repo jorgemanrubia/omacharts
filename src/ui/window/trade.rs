@@ -1967,6 +1967,7 @@ impl Window {
     /// or R, at once: the header's and the marks'.
     pub fn adopt_pnl_display(self: &Rc<Self>) {
         self.trade.pnl.set(trading::chart_pnl::load(&self.store));
+        self.adopt_risk_terms();
         self.apply_marks();
     }
 
