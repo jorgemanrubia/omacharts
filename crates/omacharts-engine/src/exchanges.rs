@@ -794,6 +794,11 @@ mod tests {
             "an unknown root is on Globex"
         );
         assert_eq!(code(&instrument(InstrumentKind::Equity, "SAP", Some("DE"))).as_deref(), Some("XETRA"));
+        assert_eq!(
+            code(&instrument(InstrumentKind::Equity, "NOVO-B", Some("CO"))).as_deref(),
+            Some("XCSE"),
+            "a Copenhagen share class keeps its dash and lands on the Copenhagen exchange"
+        );
         assert_eq!(code(&instrument(InstrumentKind::Equity, "2330", Some("TW"))).as_deref(), Some("TWSE"));
         assert_eq!(code(&instrument(InstrumentKind::Equity, "AAPL", None)).as_deref(), Some("NYSE"));
         let listed = Instrument {

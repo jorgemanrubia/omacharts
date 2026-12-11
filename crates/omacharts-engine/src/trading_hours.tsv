@@ -46,6 +46,7 @@ xetra	mon-fri	00:00	regular=09:00-17:30
 euronext	mon-fri	00:00	regular=09:00-17:30
 bme	mon-fri	00:00	regular=09:00-17:30
 six	mon-fri	00:00	regular=09:00-17:20
+copenhagen	mon-fri	00:00	regular=09:00-17:00
 tse	mon-fri	00:00	regular=09:00-11:30 regular=12:30-15:30
 hkex	mon-fri	00:00	pre=09:00-09:30 regular=09:30-12:00 regular=13:00-16:00
 taiwan	mon-fri	00:00	pre=08:30-09:00 regular=09:00-13:31 post=14:00-14:30

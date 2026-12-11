@@ -120,6 +120,7 @@ const VENUES: &[(&str, &str)] = &[
     ("DE", "XETRA"),
     ("PA", "Euronext"),
     ("SW", "SIX"),
+    ("CO", "XCSE"),
     ("T", "TSE"),
     ("TO", "TSX"),
     ("AS", "Euronext"),
@@ -1139,6 +1140,11 @@ mod tests {
         assert_eq!(split_suffix("2330.TW"), ("2330", Some("TW")));
         assert_eq!(split_suffix("6488.two"), ("6488", Some("two")), "case is the caller's");
         assert_eq!(split_suffix("SAP.DE"), ("SAP", Some("DE")));
+        assert_eq!(
+            split_suffix("NOVO-B.CO"),
+            ("NOVO-B", Some("CO")),
+            "a dash is part of Copenhagen's ticker, the dot is the venue"
+        );
         assert_eq!(split_suffix("BRK.B"), ("BRK.B", None), "a share class is part of the ticker");
         assert_eq!(split_suffix("2330"), ("2330", None));
         assert_eq!(split_suffix(".TW"), (".TW", None), "a venue with nothing listed on it");

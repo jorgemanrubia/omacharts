@@ -30,6 +30,7 @@ AMS	Euronext Amsterdam	XAMS	Europe/Amsterdam	euronext	AS	-
 BIT	Borsa Italiana	XMIL	Europe/Rome	euronext	MI	-
 BME	Bolsa de Madrid	XMAD	Europe/Madrid	bme	MC	-
 SIX	SIX Swiss Exchange	XSWX	Europe/Zurich	six	SW	-
+XCSE	Nasdaq Copenhagen	XCSE	Europe/Copenhagen	copenhagen	CO	-
 TSE	Tokyo Stock Exchange	XJPX	Asia/Tokyo	tse	T	-
 HKEX	Hong Kong Exchanges	XHKG	Asia/Hong_Kong	hkex	HK	-
 TWSE	Taiwan Stock Exchange	XTAI	Asia/Taipei	taiwan	TW	-
