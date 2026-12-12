@@ -16,108 +16,19 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::ladders::{Forming, Minute, Side};
+use crate::ladders::{Forming, Minute};
 use crate::studies::orders::Print;
 use crate::provider::{LadderSink, LadderUpdate, Ladders, PrintSink, ProviderError, Subscription};
 
 use super::{mapped, not_set_up, opened, read_failed, Resolved, Sierra};
+#[cfg(test)]
+use crate::folders::sierra::ladders::{minutes_of, PARALLEL_ABOVE};
+pub(super) use crate::folders::sierra::ladders::minutes_in;
+use crate::folders::sierra::ladders::prints;
 
 /// How far back a request may go, in days: as far as a file does, which
 /// for a quarterly contract is about four months.
 const HISTORY_DAYS: u32 = 400;
-
-/// Records spanned before a fold is split across threads.
-const PARALLEL_ABOVE: usize = 1 << 20;
-
-/// One record's trades at its price, scaled by `multiplier`: its tick,
-/// its price and [`sierra::prints::trades`]. `None` for a record whose price
-/// is not a number.
-type Prints = (i32, f64, [(u64, Side); 3]);
-
-fn prints(record: &sierra::Record, multiplier: f64, tick_size: f64) -> Option<Prints> {
-    let price = f64::from(record.close) * multiplier;
-    let (tick, sides) = sierra::prints::trades(record, price, tick_size)?;
-    Some((tick, price, sides))
-}
-
-/// The minutes of `records` after records up to `latest`, oldest first, in
-/// whole ticks of `tick_size`, and the latest time once they are in. Each
-/// record is in the minute of the time the bars of the file take it at: a
-/// record written a little before the one ahead of it is in the minute
-/// already open.
-fn minutes_of(records: &[sierra::Record], multiplier: f64, tick_size: f64, mut latest: i64) -> (Vec<Minute>, i64) {
-    let mut minutes: Vec<Minute> = Vec::new();
-    for record in records {
-        let Some((tick, price, sides)) = prints(record, multiplier, tick_size) else { continue };
-        latest = sierra::fold::in_order(record.datetime, latest);
-        let ts = sierra::unix_micros_from_sc(latest).div_euclid(60_000_000) * 60;
-        let minute = match minutes.last_mut() {
-            Some(minute) if minute.ts == ts => minute,
-            _ => {
-                minutes.push(Minute::opening(ts, price));
-                minutes.last_mut().expect("just pushed")
-            }
-        };
-        // One trade, counted once, on the side that took it.
-        let mut counted = false;
-        for (size, side) in sides {
-            if size > 0 {
-                minute.add_trade(tick, price, size, side, u32::from(!counted));
-                counted = true;
-            }
-        }
-    }
-    (minutes, latest)
-}
-
-/// [`minutes_of`], split across threads at minute boundaries for a span
-/// long enough to be worth it.
-pub(super) fn minutes_in(records: &[sierra::Record], multiplier: f64, tick_size: f64) -> Vec<Minute> {
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(16);
-    if records.len() < PARALLEL_ABOVE || threads < 2 {
-        return minutes_of(records, multiplier, tick_size, i64::MIN).0;
-    }
-    // Cut where a minute starts, so no minute is in two pieces.
-    let mut cuts = vec![0];
-    for piece in 1..threads {
-        let at = records.len() * piece / threads;
-        let minute = records[at].unix_seconds().div_euclid(60);
-        let from = *cuts.last().unwrap_or(&0);
-        let cut = from + records[from..].partition_point(|record| record.unix_seconds().div_euclid(60) < minute);
-        if cut > from && cut < records.len() {
-            cuts.push(cut);
-        }
-    }
-    cuts.push(records.len());
-    let pieces: Vec<&[sierra::Record]> = cuts.windows(2).map(|w| &records[w[0]..w[1]]).collect();
-    let folded: Vec<(Vec<Minute>, i64)> = std::thread::scope(|scope| {
-        let folding: Vec<_> =
-            pieces.iter().map(|piece| scope.spawn(move || minutes_of(piece, multiplier, tick_size, i64::MIN))).collect();
-        folding.into_iter().map(|folded| folded.join().unwrap_or_default()).collect()
-    });
-    // Joined as one fold would have made them: a piece that opens on a
-    // record written before the latest of the pieces ahead is folded again
-    // from that latest, and its first minute, if it is the minute already
-    // open, goes on in it.
-    let mut minutes: Vec<Minute> = Vec::with_capacity(folded.iter().map(|(minutes, _)| minutes.len()).sum());
-    let mut latest = i64::MIN;
-    for (piece, (mut piece_minutes, mut last)) in pieces.iter().zip(folded) {
-        let Some(first) = piece.iter().find(|record| f64::from(record.close).is_finite()) else { continue };
-        if first.datetime < latest {
-            (piece_minutes, last) = minutes_of(piece, multiplier, tick_size, latest);
-        }
-        latest = last;
-        let mut rest = piece_minutes.into_iter();
-        if let (Some(open), Some(next)) = (minutes.last_mut(), rest.as_slice().first())
-            && next.ts == open.ts
-        {
-            open.merge(next);
-            rest.next();
-        }
-        minutes.extend(rest);
-    }
-    minutes
-}
 
 struct Watching {
     stop: Arc<AtomicBool>,

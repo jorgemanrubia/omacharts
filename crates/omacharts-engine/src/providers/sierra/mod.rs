@@ -86,141 +86,13 @@ const CAPABILITIES: &[Capability] = &[
 pub struct Sierra;
 
 /// The folder as it was last read: the install, what its data folder
-/// holds, and when that was listed.
-pub(crate) struct Opened {
-    pub install: sierra::Install,
-    pub listing: sierra::Listing,
-    listed_at: Instant,
-    /// What each symbol asked of this listing was resolved to, so it is
-    /// worked out once a listing, not once a request.
-    resolved: Mutex<HashMap<String, Option<Resolved>>>,
-}
-
-/// The files a symbol is read from: one contract's, the one written now.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Resolved {
-    /// Its stem, `ESZ26_FUT_CME` or `ESZ6.CME`.
-    pub stem: String,
-    /// Its intraday file, every trade; `None` for a contract of daily bars
-    /// alone.
-    pub scid: Option<PathBuf>,
-    /// How many trades that file holds, as its size says.
-    pub records: u64,
-    /// The file's prices times this are real prices.
-    pub multiplier: f64,
-    /// The stem whose daily bars stand for it: its own, or, when it has
-    /// none, another file's of the same contract that has them.
-    pub daily_stem: String,
-    pub dly: Option<PathBuf>,
-    pub daily_multiplier: f64,
-}
-
-/// How live a file is, for choosing between two of one contract: one with
-/// trades over one without, and of two without, one with daily bars beside
-/// it; then the one written last, then the one with more trades, then one
-/// with daily bars beside it.
-fn liveness(entry: &sierra::Entry) -> (bool, bool, Option<std::time::SystemTime>, u64, bool) {
-    let records = entry.intraday.as_ref().map_or(0, |intraday| intraday.records);
-    let modified = entry.intraday.as_ref().and_then(|intraday| intraday.modified);
-    let daily = records == 0 && entry.daily.is_some();
-    (records > 0, daily, modified, records, entry.daily.is_some())
-}
-
-impl Opened {
-    fn new(install: sierra::Install, listing: sierra::Listing) -> Opened {
-        Opened { install, listing, listed_at: Instant::now(), resolved: Mutex::new(HashMap::new()) }
-    }
-
-    /// The files `symbol` is read from — a dated contract's own, or a
-    /// root's front month — by the rules of [`Opened::contract`]. The one
-    /// way from a symbol to a file here: bars, ladders, trades and streams
-    /// all ask it, so two readers of one contract never read two files.
-    /// Kept with the listing, which is read again every [`RELIST`].
-    pub(crate) fn resolve(&self, symbol: &str) -> Option<Resolved> {
-        if let Some(known) = self.resolved.lock().unwrap_or_else(|e| e.into_inner()).get(symbol) {
-            return known.clone();
-        }
-        let found = stem_for(self, symbol).map(|stem| {
-            let entry = self.listing.get(&stem);
-            let daily_stem = self.daily_stem(&stem);
-            Resolved {
-                scid: entry.and_then(|entry| entry.intraday.as_ref()).map(|intraday| intraday.path.clone()),
-                records: self.records(&stem),
-                multiplier: multiplier(self, &stem),
-                dly: self.listing.get(&daily_stem).and_then(|entry| entry.daily.clone()),
-                daily_multiplier: multiplier(self, &daily_stem),
-                daily_stem,
-                stem,
-            }
-        });
-        self.resolved.lock().unwrap_or_else(|e| e.into_inner()).insert(symbol.to_string(), found.clone());
-        found
-    }
-
-    /// The file of `root`'s contract of `month` in `year`. Two services may
-    /// each have written one, Sierra Chart's own `ESZ26_FUT_CME` and
-    /// Rithmic's `ESZ6.CME`, and only one is written now: it is the one
-    /// whose trades were written last, the one with more of them when both
-    /// were written at once. A file of no trades, the header Sierra Chart
-    /// writes for a contract before its first trade, loses to any that has
-    /// them, and to one of daily bars; alone, it is the contract's file,
-    /// which fills as the contract trades. Never two at once: they are the
-    /// same trades from two sources, and would count each twice.
-    fn contract(&self, root: &str, month: char, year: i32) -> Option<&sierra::Entry> {
-        let wanted = sierra::Contract { year, month };
-        self.listing
-            .of_root(root)
-            .iter()
-            .filter(|entry| entry.symbol.contract == Some(wanted))
-            .max_by_key(|entry| liveness(entry))
-    }
-
-    /// The stem whose daily bars stand for `stem`'s: its own, or, when it
-    /// has none, another file's of the same contract that has them.
-    fn daily_stem(&self, stem: &str) -> String {
-        let Some(entry) = self.listing.get(stem) else { return stem.to_string() };
-        if entry.daily.is_some() {
-            return stem.to_string();
-        }
-        let Some(contract) = entry.symbol.contract else { return stem.to_string() };
-        self.listing
-            .of_root(&entry.symbol.root)
-            .iter()
-            .filter(|other| other.symbol.contract == Some(contract) && other.daily.is_some())
-            .max_by_key(|other| liveness(other))
-            .map_or_else(|| stem.to_string(), |other| other.symbol.stem.clone())
-    }
-
-    /// How the intraday file written last is spelled: the service Sierra
-    /// Chart is on now, most likely.
-    fn style(&self) -> Option<sierra::Style> {
-        self.listing
-            .entries()
-            .iter()
-            .filter(|entry| entry.symbol.contract.is_some() && entry.has_intraday_records())
-            .max_by_key(|entry| liveness(entry))
-            .map(|entry| entry.symbol.style)
-    }
-
-    /// How many trades the intraday file `stem` holds, as its size says.
-    fn records(&self, stem: &str) -> u64 {
-        self.listing.get(stem).and_then(|entry| entry.intraday.as_ref()).map_or(0, |intraday| intraday.records)
-    }
-
-    /// The contract of `root` whose intraday file was written last.
-    fn newest_with_trades(&self, root: &str) -> Option<&sierra::Entry> {
-        self.listing
-            .contracts_of(root)
-            .filter(|entry| entry.has_intraday_records())
-            .max_by_key(|entry| liveness(entry))
-    }
-
-    /// Is there anything of `root` to chart: trades, or daily bars?
-    fn has_root(&self, root: &str) -> bool {
-        self.listing.of_root(root).iter().any(|entry| entry.has_intraday_records() || entry.daily.is_some())
-    }
-
-}
+/// holds, and when that was listed. The rules that pick a file are
+/// [`crate::folders::sierra`]'s, which other programs reading the folder ask
+/// too.
+pub(crate) use crate::folders::sierra::Folder as Opened;
+pub(crate) use crate::folders::sierra::Resolved;
+#[cfg(test)]
+use crate::folders::sierra::stem_for;
 
 /// How long a listing of the data folder stands before it is read again:
 /// a contract Sierra Chart starts recording is charted within this.
@@ -233,7 +105,7 @@ static OPENED: RwLock<Option<Arc<Opened>>> = RwLock::new(None);
 /// than [`RELIST`]; one `read_dir`, a millisecond for a thousand files.
 pub(crate) fn opened() -> Option<Arc<Opened>> {
     let fresh = OPENED.read().unwrap_or_else(|e| e.into_inner()).clone();
-    if let Some(opened) = fresh.filter(|opened| opened.listed_at.elapsed() < RELIST) {
+    if let Some(opened) = fresh.filter(|opened| opened.listed_at().elapsed() < RELIST) {
         return Some(opened);
     }
     let root = setup::folder()?;
@@ -247,43 +119,6 @@ pub(crate) fn opened() -> Option<Arc<Opened>> {
 /// Forget the folder as it was read: it is another one now.
 pub(crate) fn forget_opened() {
     *OPENED.write().unwrap_or_else(|e| e.into_inner()) = None;
-}
-
-/// A contract as the app names it, `ESZ6` or `ESZ26`, as Sierra Chart's
-/// file stem says it: `ESZ26_FUT_CME` or `ESZ6.CME`, whichever is being
-/// written, if the folder has one.
-fn stem_of_contract(opened: &Opened, symbol: &str) -> Option<String> {
-    let (root, month) = crate::contracts::parse(symbol, crate::contracts::today())?;
-    opened.contract(&root, month.code(), month.year).map(|entry| entry.symbol.stem.clone())
-}
-
-/// The contract a root charts as: the rule's front month when Sierra Chart
-/// has its trades, else the soonest contract it has trades of that has not
-/// expired, else the one it has the most recent trades of.
-fn front_stem(opened: &Opened, root: &str) -> Option<String> {
-    let today = crate::contracts::today();
-    let populated = |stem: &str| opened.records(stem) > 0;
-    if let Some(front) = crate::contracts::front(root, today)
-        && let Some(stem) = stem_of_contract(opened, &front.symbol)
-        && populated(&stem)
-    {
-        return Some(stem);
-    }
-    for listed in crate::contracts::listing(root, today) {
-        if let Some(stem) = stem_of_contract(opened, &listed.symbol).filter(|stem| populated(stem)) {
-            return Some(stem);
-        }
-    }
-    opened.newest_with_trades(root).map(|entry| entry.symbol.stem.clone())
-}
-
-/// The file stem `symbol` is charted from: a dated contract's own, or a
-/// root's front month. Asked only by [`Opened::resolve`], which keeps it.
-fn stem_for(opened: &Opened, symbol: &str) -> Option<String> {
-    match root_of(symbol) == symbol {
-        true => front_stem(opened, symbol),
-        false => stem_of_contract(opened, symbol),
-    }
 }
 
 /// The contract `symbol` trades as, in the exchange's spelling: a dated
@@ -327,15 +162,7 @@ pub fn spellings(contract: &str, style: sierra::Style) -> Vec<String> {
     sierra::symbols::spellings(&root, sierra::Contract { year: month.year, month: month.code() }, exchange, style)
 }
 
-/// A contract of Sierra Chart's, `ESZ26_FUT_CME` or `ESZ6.CME`, as the
-/// exchange spells it, `ESZ6`; a name that is not a dated future as it is.
-pub fn exchange_contract(sierra: &str) -> String {
-    let Some(file) = sierra::symbols::parse(sierra) else { return sierra.to_string() };
-    match file.contract.and_then(|contract| crate::contracts::Month::of(contract.month, contract.year)) {
-        Some(month) => crate::contracts::symbol(&file.root, month),
-        None => sierra.to_string(),
-    }
-}
+pub use crate::folders::sierra::exchange_contract;
 
 /// The exchange a symbol of Sierra Chart's names, when it names one that
 /// can be trusted: `NYMEX` of `CLZ6.NYMEX`. Not of `CLZ26_FUT_CME`, whose
@@ -354,12 +181,6 @@ pub fn symbol_style(sierra: &str) -> Option<sierra::Style> {
 /// Does Sierra Chart have anything of this root on disk?
 fn has_root(opened: &Opened, root: &str) -> bool {
     opened.has_root(root)
-}
-
-/// The file's prices times this are real prices: Sierra Chart keeps them
-/// as its service sends them, ES at a hundred times the price.
-fn multiplier(opened: &Opened, stem: &str) -> f64 {
-    opened.install.scale(stem).map_or(1.0, |scale| scale.multiplier)
 }
 
 /// The mapped intraday files, by path, kept open while anything charts

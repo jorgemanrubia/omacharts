@@ -893,7 +893,9 @@ pub(crate) mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         // Below the boundary: the feeds themselves. Their clients,
         // `crates/rithmic` and `crates/tos-market`, are not read at all.
-        let below = ["crates/omacharts-engine/src/providers/"];
+        // `folders` is the feeds that are a folder on disk, for programs
+        // other than the app to read with the same rules.
+        let below = ["crates/omacharts-engine/src/providers/", "crates/omacharts-engine/src/folders/"];
         // The trading services, which are named in their modules and nowhere else.
         let services = ["src/trading/services/"];
         // Above it, for good, and why.

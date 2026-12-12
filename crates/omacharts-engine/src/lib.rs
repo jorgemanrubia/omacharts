@@ -32,6 +32,7 @@ pub mod provider;
 pub mod refresh;
 pub mod risk_reward;
 pub mod session;
+pub mod folders;
 pub mod specs;
 #[cfg(feature = "feeds")]
 pub mod providers;
