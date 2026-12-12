@@ -22,9 +22,9 @@ use crate::provider::{LadderSink, LadderUpdate, Ladders, PrintSink, ProviderErro
 
 use super::{mapped, not_set_up, opened, read_failed, Resolved, Sierra};
 #[cfg(test)]
-use crate::sierra_feed::ladders::{minutes_of, PARALLEL_ABOVE};
-pub(super) use crate::sierra_feed::ladders::minutes_in;
-use crate::sierra_feed::ladders::prints;
+use crate::folders::sierra::ladders::{minutes_of, PARALLEL_ABOVE};
+pub(super) use crate::folders::sierra::ladders::minutes_in;
+use crate::folders::sierra::ladders::prints;
 
 /// How far back a request may go, in days: as far as a file does, which
 /// for a quarterly contract is about four months.

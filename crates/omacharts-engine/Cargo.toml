@@ -18,7 +18,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 # Sierra Chart's data files: memory-mapped reads, no network.
 sierra = { path = "../sierra" }
-# The kept folds of `sierra_feed::cache`, read mapped. Already in the build
+# The kept folds of `folders::sierra::cache`, read mapped. Already in the build
 # through sierra.
 memmap2 = "0.9"
 # The data feeds, and what only they need: HTTP, TLS, async runtimes.

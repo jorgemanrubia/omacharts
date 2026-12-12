@@ -87,12 +87,12 @@ pub struct Sierra;
 
 /// The folder as it was last read: the install, what its data folder
 /// holds, and when that was listed. The rules that pick a file are
-/// [`crate::sierra_feed`]'s, which other programs reading the folder ask
+/// [`crate::folders::sierra`]'s, which other programs reading the folder ask
 /// too.
-pub(crate) use crate::sierra_feed::Folder as Opened;
-pub(crate) use crate::sierra_feed::Resolved;
+pub(crate) use crate::folders::sierra::Folder as Opened;
+pub(crate) use crate::folders::sierra::Resolved;
 #[cfg(test)]
-use crate::sierra_feed::stem_for;
+use crate::folders::sierra::stem_for;
 
 /// How long a listing of the data folder stands before it is read again:
 /// a contract Sierra Chart starts recording is charted within this.
@@ -162,7 +162,7 @@ pub fn spellings(contract: &str, style: sierra::Style) -> Vec<String> {
     sierra::symbols::spellings(&root, sierra::Contract { year: month.year, month: month.code() }, exchange, style)
 }
 
-pub use crate::sierra_feed::exchange_contract;
+pub use crate::folders::sierra::exchange_contract;
 
 /// The exchange a symbol of Sierra Chart's names, when it names one that
 /// can be trusted: `NYMEX` of `CLZ6.NYMEX`. Not of `CLZ26_FUT_CME`, whose
