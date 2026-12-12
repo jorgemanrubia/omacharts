@@ -358,7 +358,7 @@ const MISSING_RUN_DAYS: i64 = 400;
 
 /// A month's bars from `since`, and before `until` when there is one, as
 /// the feed has them: `None` when it has no such contract.
-type Fetch<'a> = dyn Fn(Month, i64, Option<i64>) -> Result<Option<Vec<Bar>>, ProviderError> + 'a;
+pub type Fetch<'a> = dyn Fn(Month, i64, Option<i64>) -> Result<Option<Vec<Bar>>, ProviderError> + 'a;
 
 /// An expired month's bars as read, by the feed, the contract and the
 /// timeframe: from when to when, and the bars over it.
@@ -509,6 +509,36 @@ fn spans(root: &str, front: Month, timeframe: Timeframe, since: i64, until: Opti
         }
     }
     Ok(found)
+}
+
+/// One month's part of a series stitched as traded: no month moved by the
+/// gaps between them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Piece {
+    pub month: Month,
+    /// The first second it owns, the start of the trading day it took over
+    /// on, and the first it no longer owns: `None` for the front month.
+    pub from: i64,
+    pub to: Option<i64>,
+    /// Its own bars, from `since` and before `until`.
+    pub bars: Vec<Bar>,
+    /// Months `fetch` had nothing of that it is drawn over instead.
+    pub stood_in: Vec<Month>,
+}
+
+/// `root` from `since` and before `until`, as traded: each month over the
+/// span it was the front month, from `front` back, oldest first, read by
+/// `fetch` (a month's bars from a second and before another, `None` when
+/// there is no such contract). The same spans a stitched chart is drawn
+/// from, before any adjustment, for a reader that keeps its own: a month
+/// with nothing over its span is drawn from the month after it, and the
+/// front month runs on. A month `fetch` fails on, past the front, is drawn
+/// over the same way.
+pub fn as_traded(root: &str, front: Month, timeframe: Timeframe, since: i64, until: Option<i64>, fetch: &Fetch) -> Result<Vec<Piece>, ProviderError> {
+    let mut unread = Vec::new();
+    let mut found = spans(root, front, timeframe, since, until, fetch, &mut unread)?;
+    found.reverse();
+    Ok(found.into_iter().map(|span| Piece { month: span.month, from: span.from, to: span.to, bars: span.bars, stood_in: span.stood_in }).collect())
 }
 
 /// Draw `newer` back over months the feed has nothing of, from `from`, and
