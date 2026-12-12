@@ -133,21 +133,36 @@ impl Folder {
         if let Some(known) = self.resolved.lock().unwrap_or_else(|e| e.into_inner()).get(symbol) {
             return known.clone();
         }
-        let found = stem_for(self, symbol).map(|stem| {
-            let entry = self.listing.get(&stem);
-            let daily_stem = self.daily_stem(&stem);
-            Resolved {
-                scid: entry.and_then(|entry| entry.intraday.as_ref()).map(|intraday| intraday.path.clone()),
-                records: self.records(&stem),
-                multiplier: multiplier(self, &stem),
-                dly: self.listing.get(&daily_stem).and_then(|entry| entry.daily.clone()),
-                daily_multiplier: multiplier(self, &daily_stem),
-                daily_stem,
-                stem,
-            }
-        });
+        let found = stem_for(self, symbol).map(|stem| self.resolved_stem(stem));
         self.resolved.lock().unwrap_or_else(|e| e.into_inner()).insert(symbol.to_string(), found.clone());
         found
+    }
+
+    /// [`Folder::resolve`] for `root`'s contract of `month`, named by its
+    /// month rather than a symbol: a symbol's two-digit year is this
+    /// century's, and a stitch reaches back past it.
+    pub fn resolve_month(&self, root: &str, month: Month) -> Option<Resolved> {
+        let key = format!("{root}\u{0}{}{}", month.code(), month.year);
+        if let Some(known) = self.resolved.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+            return known.clone();
+        }
+        let found = self.contract(root, month.code(), month.year).map(|entry| self.resolved_stem(entry.symbol.stem.clone()));
+        self.resolved.lock().unwrap_or_else(|e| e.into_inner()).insert(key, found.clone());
+        found
+    }
+
+    fn resolved_stem(&self, stem: String) -> Resolved {
+        let entry = self.listing.get(&stem);
+        let daily_stem = self.daily_stem(&stem);
+        Resolved {
+            scid: entry.and_then(|entry| entry.intraday.as_ref()).map(|intraday| intraday.path.clone()),
+            records: self.records(&stem),
+            multiplier: multiplier(self, &stem),
+            dly: self.listing.get(&daily_stem).and_then(|entry| entry.daily.clone()),
+            daily_multiplier: multiplier(self, &daily_stem),
+            daily_stem,
+            stem,
+        }
     }
 
     /// The file of `root`'s contract of `month` in `year`. Two services may
@@ -493,8 +508,8 @@ impl Feed {
 
     fn series(&self, symbol: &str, timeframe: Timeframe, from: i64, to: Option<i64>) -> Result<Series, ProviderError> {
         let folded = std::cell::Cell::new(false);
-        let read = |contract: &str, since: i64, until: Option<i64>| -> Given {
-            let Some(resolved) = self.folder.resolve(contract) else { return Ok(None) };
+        let read = |resolved: Option<Resolved>, since: i64, until: Option<i64>| -> Given {
+            let Some(resolved) = resolved else { return Ok(None) };
             let (bars, fresh) = match timeframe.unit {
                 Unit::Day => (self.daily_of(&resolved)?, false),
                 _ => match self.minutes_of(&resolved, since, until)? {
@@ -521,17 +536,17 @@ impl Feed {
             series.bars.extend(bars);
         };
         if root_of(symbol) != symbol {
-            let bars = read(symbol, from, to)?.ok_or(ProviderError::NotFound)?;
             let resolved = self.folder.resolve(symbol);
+            let bars = read(resolved.clone(), from, to)?.ok_or(ProviderError::NotFound)?;
             let contract = resolved.as_ref().map_or_else(|| symbol.to_string(), |resolved| named(&resolved.stem, symbol));
             push(contract, resolved, from, to, &bars);
         } else {
             let root = symbol;
             let front = self.front_month(root).ok_or(ProviderError::NotFound)?;
-            let fetch = |month: Month, since: i64, until: Option<i64>| read(&continuous::contract(root, month), since, until);
+            let fetch = |month: Month, since: i64, until: Option<i64>| read(self.folder.resolve_month(root, month), since, until);
             for piece in continuous::as_traded(root, front, timeframe, from, to, &fetch)? {
                 let contract = continuous::contract(root, piece.month);
-                let resolved = self.folder.resolve(&contract);
+                let resolved = self.folder.resolve_month(root, piece.month);
                 push(contract, resolved, piece.from.max(from), piece.to, &piece.bars);
             }
         }

@@ -355,3 +355,35 @@ impl OfTs for ladders::StoredDays {
         omacharts_ticks::ladders::TradingDays::of(self, ts)
     }
 }
+
+/// `stem.dly`: a day's bar for every weekday from `from` to `to`.
+fn dly(install: &Install, stem: &str, from: NaiveDate, to: NaiveDate, close: f64) {
+    let mut text = String::from("Date, Open, High, Low, Close, Volume, OpenInterest\n");
+    let mut day = from;
+    while day <= to {
+        use chrono::Datelike;
+        if day.weekday().number_from_monday() <= 5 {
+            text.push_str(&format!("{}, {close}, {close}, {close}, {close}, 100, 0\n", day.format("%Y/%m/%d")));
+        }
+        day = day.succ_opt().unwrap();
+    }
+    std::fs::write(install.data().join(format!("{stem}.dly")), text).unwrap();
+}
+
+/// A stitch of daily bars reaches back past 2000, where a contract's
+/// two-digit year would be read as this century's.
+#[test]
+fn daily_bars_are_stitched_back_past_two_thousand() {
+    let install = Install::new("daily");
+    // December 1999 rolled on 9 December 1999, to March 2000.
+    dly(&install, "ESZ99_FUT_CME", date(1999, 9, 1), date(1999, 12, 17), 1_400.0);
+    dly(&install, "ESH00_FUT_CME", date(1999, 9, 1), date(2000, 3, 17), 1_450.0);
+    install.scid("ESH00_FUT_CME", &trades(utc(2000, 3, 1, 15), utc(2000, 3, 1, 16), 60, 1_450.0));
+    let feed = install.feed(date(2000, 2, 1));
+    let series = feed.daily("ES", 0, None).unwrap();
+    let contracts: Vec<&str> = series.parts.iter().map(|part| part.contract.as_str()).collect();
+    assert_eq!(contracts, ["ESZ99", "ESH00"]);
+    assert_eq!(series.bars.time[0], utc(1999, 9, 9, 0), "from September's roll, December's");
+    assert_eq!(series.parts[1].from, utc(1999, 12, 9, 0), "a daily seam is on the roll's date");
+    assert!(series.bars.close[..series.parts[1].first].iter().all(|close| *close == 1_400.0));
+}
