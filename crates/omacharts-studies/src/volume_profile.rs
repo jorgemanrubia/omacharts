@@ -326,6 +326,123 @@ pub fn rows_at_prices(prices: impl Iterator<Item = (f64, f64)>, base: f64, step:
     volumes
 }
 
+/// The fewest and most rows a period is ever divided into.
+///
+/// The floor keeps a motionless period from collapsing to a single block; the
+/// ceiling keeps a profile from becoming a smear of hairlines on a chart only
+/// a few hundred pixels tall.
+///
+/// The ceiling is also what an automatic profile of what traded at each
+/// price stops at, where its rows are otherwise a tick each: past it, a
+/// period's rows are made 2, 5 or 10 ticks tall ([`tick_grid`]). A row costs
+/// about a microsecond to paint and nothing worth counting to compute, so
+/// the ceiling is set by the screen, not the clock: 800 rows down a profile
+/// as tall as a 1440-pixel display are still nearly two pixels each, and
+/// keep a tick a row on ES up to a 200-point day.
+pub const MIN_ROWS: usize = 4;
+pub const MAX_ROWS: usize = 800;
+
+/// The fewest rows an automatic period is drawn with before its rows are
+/// split: a period far quieter than the typical one would otherwise be a
+/// handful of blocks.
+pub const SMOOTH_ROWS: f64 = 60.0;
+
+/// `step`, made coarser for a period `span` tall that is too wide to be
+/// drawn whole at it inside [`MAX_ROWS`]: by 2, 5 or 10 and on, so every
+/// row edge is still on the same grid — and on ticks, on the contract's
+/// prices.
+///
+/// Without it the period would run out of rows and be drawn across a
+/// fraction of its own range, a sliver with everything above it clamped
+/// into the top row.
+pub fn coarsened(step: f64, span: f64) -> f64 {
+    if !(span > 0.0 && step > 0.0) || span / step <= MAX_ROWS as f64 {
+        return step;
+    }
+    for decade in 0..12 {
+        for base in [2.0, 5.0, 10.0] {
+            let coarse = step * base * 10f64.powi(decade);
+            if span / coarse <= MAX_ROWS as f64 {
+                return coarse;
+            }
+        }
+    }
+    step
+}
+
+/// `step` rounded up to whole ticks of `tick`, and never under one.
+pub fn on_ticks(step: f64, tick: f64) -> f64 {
+    if tick.is_nan() || tick <= 0.0 || !step.is_finite() {
+        return step;
+    }
+    // A hair under a whole number of ticks is that number: 0.5 / 0.25 read
+    // as 2.0000000001 must not become three ticks.
+    ((step / tick - 1e-9).ceil()).max(1.0) * tick
+}
+
+/// `step`, a whole number of ticks of `tick`, split for a period `span` tall
+/// too quiet to be drawn smoothly at it: by 2, 5 or 10 and on, only where
+/// the split leaves rows a whole number of ticks tall, so no row falls
+/// between two prices.
+pub fn smoothed_ticks(step: f64, tick: f64, span: f64) -> f64 {
+    let ticks = (step / tick).round().max(1.0) as u64;
+    if span <= 0.0 || span / step >= SMOOTH_ROWS {
+        return step;
+    }
+    let mut finest = ticks;
+    for split in [2u64, 5, 10, 20, 50, 100] {
+        if !ticks.is_multiple_of(split) {
+            continue;
+        }
+        finest = ticks / split;
+        if span / (finest as f64 * tick) >= SMOOTH_ROWS {
+            break;
+        }
+    }
+    finest as f64 * tick
+}
+
+/// The rows a profile of what traded at each price divides a period into,
+/// from its lowest price `low` to its highest `high`, on prices that are
+/// whole multiples of `tick`: the first row's low, the rows' height and how
+/// many there are, for [`rows_at_prices`].
+///
+/// Rows are whole ticks tall and start on a whole multiple of their height,
+/// so the price that traded at the high has a row of its own. With `rows`
+/// chosen, the period is divided into about that many; left automatic,
+/// rows are `step` tall rounded up to whole ticks — a tick each for a step
+/// of one — split finer for a period too quiet to be drawn smoothly and
+/// made coarser for one too wide for [`MAX_ROWS`]. `None` for prices or a
+/// tick that are not numbers.
+///
+/// ```
+/// use omacharts_studies::volume_profile::{rows_at_prices, tick_grid, Profile};
+///
+/// // What traded at each price of a quarter-point contract.
+/// let traded = [(100.0, 5.0), (100.25, 40.0), (100.5, 12.0), (101.0, 3.0)];
+/// let (base, step, rows) = tick_grid(100.0, 101.0, 0.25, None, 0.25).unwrap();
+/// assert_eq!((base, step, rows), (100.0, 0.25, 5));
+/// let volumes = rows_at_prices(traded.into_iter(), base, step, rows);
+/// let profile = Profile::of_rows((0, 60), (0, 0), base, step, volumes, 0.7, false).unwrap();
+/// assert_eq!(profile.poc_price(), 100.375);
+/// ```
+pub fn tick_grid(low: f64, high: f64, tick: f64, rows: Option<usize>, step: f64) -> Option<(f64, f64, usize)> {
+    if !low.is_finite() || !high.is_finite() || tick.is_nan() || tick <= 0.0 {
+        return None;
+    }
+    let step = match rows {
+        Some(rows) => on_ticks((high - low) / rows.clamp(MIN_ROWS, MAX_ROWS) as f64, tick),
+        // Whole ticks either way: coarsened by 2, 5 and 10 from a whole
+        // number of ticks is still a whole number of them.
+        None => coarsened(smoothed_ticks(on_ticks(step, tick), tick, high - low), high - low),
+    };
+    // Rows of whole ticks start on a whole multiple of the step, and a
+    // price on a boundary is the row above it.
+    let base = ((low / step) + HAIR).floor() * step;
+    let rows = (((high - base) / step + HAIR).floor() as isize + 1).max(1) as usize;
+    Some((base, step, rows.clamp(MIN_ROWS, MAX_ROWS)))
+}
+
 /// The part of a step a price may fall short of a row's boundary by and
 /// still be on it: prices are multiples of a tick, which a float misses by
 /// a hair.

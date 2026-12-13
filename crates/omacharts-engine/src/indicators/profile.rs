@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use super::periods::Reset;
 
 pub use omacharts_studies::volume_profile::{Node, Nodes, Profile, ProfileRow, NODE_PROMINENCE};
-use omacharts_studies::volume_profile::{self as vp, HAIR};
+use omacharts_studies::volume_profile::{self as vp, coarsened, on_ticks, MAX_ROWS, MIN_ROWS, SMOOTH_ROWS};
 
 /// Periods of one volume or market profile on one chart that were merged into the one
 /// before them, for one symbol.
@@ -489,23 +489,6 @@ impl Method {
     }
 }
 
-/// The fewest and most rows a period is ever divided into.
-///
-/// The floor keeps a motionless period from collapsing to a single block; the
-/// ceiling keeps a profile from becoming a smear of hairlines on a chart only
-/// a few hundred pixels tall.
-///
-/// The ceiling is also what an automatic profile drawn from ladders stops
-/// at, where its rows are otherwise a tick each: past it, a period's rows
-/// are made 2, 5 or 10 ticks tall. Measured on an ES-like month at 1h and
-/// 2m (`crates/omacharts-chart/examples/profile_bench.rs`), a row costs about
-/// a microsecond to paint and nothing worth counting to compute, so the
-/// ceiling is set by the screen, not the clock: 800 rows down a profile as
-/// tall as a 1440-pixel display are still nearly two pixels each, and keep
-/// a tick a row on ES up to a 200-point day. At 600 a day like that would
-/// be drawn at 2 ticks, which is the blockiness this is here to remove.
-const MIN_ROWS: usize = 4;
-const MAX_ROWS: usize = 800;
 
 /// How many rows the typical period should get when the count is automatic
 /// and its rows are estimated from the bars.
@@ -523,11 +506,6 @@ const MAX_ROWS: usize = 800;
 /// covers, so finer rows draw a smoother curve rather than a noisier one.
 const TARGET_ROWS: f64 = 600.0;
 
-/// The fewest rows an automatic period is drawn with before its rows are
-/// split. The step is the chart's, so a period far quieter than the typical
-/// one — this month two days in, against whole months — would be a handful
-/// of blocks. Raised with [`TARGET_ROWS`], from 40.
-const SMOOTH_ROWS: f64 = 60.0;
 
 /// One profile per period, with each period whose start is in `merged` folded
 /// into the one before it: a composite, profiled as a single period.
@@ -939,28 +917,6 @@ fn auto_step(bars: &[Bar], periods: &[(usize, usize)], kind: Option<InstrumentKi
     (multiple * tick, tick)
 }
 
-/// The chart's step, made coarser for a period too wide to be drawn whole
-/// at it inside [`MAX_ROWS`]: by 2, 5 or 10 and on, so every row edge is
-/// still on the chart's grid — and with ladders, on the contract's prices.
-///
-/// Without it the period would run out of rows and be drawn across a
-/// fraction of its own range, a sliver with everything above it clamped
-/// into the top row.
-fn coarsened(step: f64, span: f64) -> f64 {
-    if !(span > 0.0 && step > 0.0) || span / step <= MAX_ROWS as f64 {
-        return step;
-    }
-    for decade in 0..12 {
-        for base in [2.0, 5.0, 10.0] {
-            let coarse = step * base * 10f64.powi(decade);
-            if span / coarse <= MAX_ROWS as f64 {
-                return coarse;
-            }
-        }
-    }
-    step
-}
-
 /// The chart's step, split for a period too quiet to be drawn smoothly at it:
 /// by 2, 5 or 10 and on, so every row edge is still on the chart's grid, and
 /// never finer than the instrument's own increment.
@@ -1022,36 +978,6 @@ fn one(
     finish(bars, offset, start_ts, low, step, volumes, value_area, Method::Total)
 }
 
-/// `step` rounded up to whole ticks of `tick`, and never under one.
-fn on_ticks(step: f64, tick: f64) -> f64 {
-    if tick.is_nan() || tick <= 0.0 || !step.is_finite() {
-        return step;
-    }
-    // A hair under a whole number of ticks is that number: 0.5 / 0.25 read
-    // as 2.0000000001 must not become three ticks.
-    ((step / tick - 1e-9).ceil()).max(1.0) * tick
-}
-
-/// [`smoothed`] in whole ticks: a split only where it leaves rows a whole
-/// number of ticks tall, so no row falls between two prices.
-fn smoothed_ticks(step: f64, tick: f64, span: f64) -> f64 {
-    let ticks = (step / tick).round().max(1.0) as u64;
-    if span <= 0.0 || span / step >= SMOOTH_ROWS {
-        return step;
-    }
-    let mut finest = ticks;
-    for split in [2u64, 5, 10, 20, 50, 100] {
-        if !ticks.is_multiple_of(split) {
-            continue;
-        }
-        finest = ticks / split;
-        if span / (finest as f64 * tick) >= SMOOTH_ROWS {
-            break;
-        }
-    }
-    finest as f64 * tick
-}
-
 /// [`one`] from what traded at each price: every price's volume — bid, ask
 /// and with no known aggressor — in the row that holds it, nothing spread.
 /// Rows are whole ticks tall and cover the period's bars and its ladder
@@ -1079,20 +1005,11 @@ fn one_exact(
     let top = ladder.high_tick()?;
     low = low.min(to_price(ladder.low_tick, tick));
     high = high.max(to_price(top, tick));
-    if !low.is_finite() || !high.is_finite() || tick.is_nan() || tick <= 0.0 {
-        return None;
-    }
-    let step = match grid {
-        Grid::Rows(rows) => on_ticks((high - low) / rows as f64, tick),
-        // Whole ticks either way: coarsened by 2, 5 and 10 from a whole
-        // number of ticks is still a whole number of them.
-        Grid::Step { step, .. } => coarsened(smoothed_ticks(on_ticks(step, tick), tick, high - low), high - low),
+    let (rows, step) = match grid {
+        Grid::Rows(rows) => (Some(rows), tick),
+        Grid::Step { step, .. } => (None, step),
     };
-    // Rows of whole ticks start on a whole multiple of the step, and a
-    // price on a boundary is the row above it.
-    let base = ((low / step) + HAIR).floor() * step;
-    let rows = (((high - base) / step + HAIR).floor() as isize + 1).max(1) as usize;
-    let rows = rows.clamp(MIN_ROWS, MAX_ROWS);
+    let (base, step, rows) = vp::tick_grid(low, high, tick, rows, step)?;
     let volumes = vp::rows_at_prices(ladder.iter().map(|(at, level)| (to_price(at, tick), method.of(level))), base, step, rows);
     finish(bars, offset, start_ts, base, step, volumes, value_area, method)
 }
