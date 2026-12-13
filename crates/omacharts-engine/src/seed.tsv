@@ -24,6 +24,7 @@ index	IBEX	IBEX 35	-	EUR	0	0	-	BME
 index	FTSEMIB.MI	FTSE MIB	-	EUR	1	0	FTSEMIB.MI	BIT
 index	AEX	AEX	-	EUR	1	0	-	AMS
 index	SSMI	Swiss Market Index	-	CHF	1	0	-	SIX
+index	OMXC25	OMX Copenhagen 25	-	DKK	1	0	-	XCSE
 index	N225	Nikkei 225	-	JPY	0	0	-	TSE
 index	HSI	Hang Seng	-	HKD	0	0	-	HKEX
 index	AXJO	ASX 200	-	AUD	1	0	-	ASX
@@ -217,6 +218,32 @@ equity	RIO	Rio Tinto	L	GBP	2	0	-
 equity	NESN	Nestle	SW	CHF	1	0	-
 equity	NOVN	Novartis	SW	CHF	2	0	-
 equity	ROG	Roche Holding	SW	CHF	2	0	-
+# Copenhagen spells a share class with a dash, NOVO-B.CO. Nordea is an
+# OMX C25 member with no Copenhagen line at Yahoo, so it is not here.
+equity	MAERSK-A	A.P. Møller-Mærsk A	CO	DKK	2	0	-
+equity	MAERSK-B	A.P. Møller-Mærsk B	CO	DKK	1	0	-
+equity	ALSYDB	AL Sydbank	CO	DKK	2	0	-
+equity	AMBU-B	Ambu B	CO	DKK	2	0	-
+equity	CARL-B	Carlsberg B	CO	DKK	2	0	-
+equity	COLO-B	Coloplast B	CO	DKK	1	0	-
+equity	DANSKE	Danske Bank	CO	DKK	1	0	-
+equity	DEMANT	Demant	CO	DKK	2	0	-
+equity	DSV	DSV	CO	DKK	1	0	-
+equity	FLS	FLSmidth	CO	DKK	2	0	-
+equity	GMAB	Genmab	CO	DKK	2	0	-
+equity	GN	GN Store Nord	CO	DKK	2	0	-
+equity	ISS	ISS	CO	DKK	2	0	-
+equity	JYSK	Jyske Bank	CO	DKK	2	0	-
+equity	NKT	NKT	CO	DKK	2	0	-
+equity	NOVO-B	Novo Nordisk B	CO	DKK	1	0	-
+equity	NSIS-B	Novonesis B	CO	DKK	2	0	-
+equity	PNDORA	Pandora	CO	DKK	2	0	-
+equity	ROCK-B	Rockwool B	CO	DKK	2	0	-
+equity	RBREW	Royal Unibrew	CO	DKK	2	0	-
+equity	TRYG	Tryg	CO	DKK	2	0	-
+equity	VWS	Vestas	CO	DKK	1	0	-
+equity	ZEAL	Zealand Pharma	CO	DKK	2	0	-
+equity	ORSTED	Ørsted	CO	DKK	1	0	-
 equity	7203	Toyota Motor	T	JPY	1	0	-
 equity	6758	Sony Group	T	JPY	1	0	-
 equity	9984	SoftBank Group	T	JPY	2	0	-
@@ -267,32 +294,3 @@ crypto	AVAX	Avalanche	-	USD	2	0	-
 crypto	LINK	Chainlink	-	USD	2	0	-
 crypto	DOT	Polkadot	-	USD	2	0	-
 crypto	LTC	Litecoin	-	USD	2	0	-
-
-# Nasdaq Copenhagen, the OMX Copenhagen 25 as Nasdaq publishes it. Yahoo spells
-# a share class NAVN-KLASSE.CO: NOVO-B.CO, MAERSK-B.CO. Nordea is an index
-# member but has no Copenhagen line at Yahoo, so it is not here.
-equity	MAERSK-A	A.P. Møller-Mærsk A	CO	DKK	2	0	-	XCSE	-	-
-equity	MAERSK-B	A.P. Møller-Mærsk B	CO	DKK	1	0	-	XCSE	-	-
-equity	ALSYDB	AL Sydbank	CO	DKK	2	0	-	XCSE	-	-
-equity	AMBU-B	Ambu B	CO	DKK	2	0	-	XCSE	-	-
-equity	CARL-B	Carlsberg B	CO	DKK	2	0	-	XCSE	-	-
-equity	COLO-B	Coloplast B	CO	DKK	1	0	-	XCSE	-	-
-equity	DANSKE	Danske Bank	CO	DKK	1	0	-	XCSE	-	-
-equity	DEMANT	Demant	CO	DKK	2	0	-	XCSE	-	-
-equity	DSV	DSV	CO	DKK	1	0	-	XCSE	-	-
-equity	FLS	FLSmidth	CO	DKK	2	0	-	XCSE	-	-
-equity	GMAB	Genmab	CO	DKK	2	0	-	XCSE	-	-
-equity	GN	GN Store Nord	CO	DKK	2	0	-	XCSE	-	-
-equity	ISS	ISS	CO	DKK	2	0	-	XCSE	-	-
-equity	JYSK	Jyske Bank	CO	DKK	2	0	-	XCSE	-	-
-equity	NKT	NKT	CO	DKK	2	0	-	XCSE	-	-
-equity	NOVO-B	Novo Nordisk B	CO	DKK	1	0	-	XCSE	-	-
-equity	NSIS-B	Novonesis B	CO	DKK	2	0	-	XCSE	-	-
-equity	PNDORA	Pandora	CO	DKK	2	0	-	XCSE	-	-
-equity	ROCK-B	Rockwool B	CO	DKK	2	0	-	XCSE	-	-
-equity	RBREW	Royal Unibrew	CO	DKK	2	0	-	XCSE	-	-
-equity	TRYG	Tryg	CO	DKK	2	0	-	XCSE	-	-
-equity	VWS	Vestas	CO	DKK	1	0	-	XCSE	-	-
-equity	ZEAL	Zealand Pharma	CO	DKK	2	0	-	XCSE	-	-
-equity	ORSTED	Ørsted	CO	DKK	1	0	-	XCSE	-	-
-index	OMXC25	OMX Copenhagen 25	-	DKK	1	0	-	XCSE	-	-
