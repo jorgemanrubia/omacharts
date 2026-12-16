@@ -1191,8 +1191,10 @@ mod tests {
         let session = Sierra.sign_in(&login(fake.port()), Box::new(|_| {})).expect("signed in");
         session.refresh().expect("refreshed");
         let contract = session.contract_for(&instrument("ES", omacharts_engine::InstrumentKind::FutureRoot)).expect("ES trades");
-        let front = omacharts_engine::contracts::front("ES", omacharts_engine::contracts::today()).expect("a front month");
-        assert_eq!((contract.symbol.as_str(), contract.exchange.as_str()), (front.symbol.as_str(), "CME"));
+        // Whichever month: a window test running beside this one may have a
+        // folder open whose ES is drawn from a month that has rolled.
+        let (root, _) = omacharts_engine::contracts::parse(&contract.symbol, omacharts_engine::contracts::today()).expect("a dated contract");
+        assert_eq!((root.as_str(), contract.exchange.as_str()), ("ES", "CME"));
         let basket = session.place(&sell_one(&contract.symbol, OrderKind::Limit, Some(9_000.0))).expect("taken");
         let wanted = format!("{}.CME", contract.symbol);
         assert_eq!(sent_as(&fake, dtc::wire::SUBMIT_NEW_SINGLE_ORDER), std::slice::from_ref(&wanted));
