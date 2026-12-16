@@ -9757,6 +9757,18 @@ impl Window {
                 _ => {}
             }
 
+            // Alt with a digit is a drawing configuration, for the selected
+            // drawing or the next one, wherever the keyboard is: a tool's
+            // own key works from the rail too, and the two go together.
+            if alt
+                && !ctrl
+                && !this.is_typing()
+                && let Some(n) = omacharts_chart::preset_number(key)
+                && this.focused_pane().view.apply_configuration(n as u8)
+            {
+                return glib::Propagation::Stop;
+            }
+
             if alt {
                 return glib::Propagation::Proceed;
             }
@@ -9768,16 +9780,6 @@ impl Window {
                 .as_ref()
                 .map(|w| w.has_focus())
                 .unwrap_or(false);
-
-            // Alt with a digit is a drawing configuration — for the tool in
-            // hand or the selected drawing — and never a resolution, even
-            // when the keyboard is not on the chart itself.
-            if state.contains(gtk::gdk::ModifierType::ALT_MASK) {
-                if let Some(n) = key.to_unicode().and_then(|c| c.to_digit(10)) {
-                    this.focused_pane().view.apply_configuration(n as u8);
-                    return glib::Propagation::Stop;
-                }
-            }
 
             match (key, ctrl) {
                 (Key::slash, false) => {

@@ -512,6 +512,12 @@ struct State {
     /// second configuration. Back to the first once the drawing is down or
     /// the tool is put down: the choice was for that drawing.
     next_config: u8,
+    /// The configuration the selection was last put on, and that selection:
+    /// a tool picked up straight after draws in it too. A drawing is left
+    /// selected once it is down, so Alt+N before the next tool is heard by
+    /// the last drawing as well as meant for the one to come. A press on
+    /// the chart ends it, and so does any other selection.
+    restyled: Option<(u8, Vec<usize>)>,
     /// The nine configurations of each kind, as the window has them: what a
     /// drawing that follows configuration N looks like.
     configs: Configurations,
@@ -1708,6 +1714,7 @@ impl State {
             zoom_corner: None,
             zoom_memory: Vec::new(),
             next_config: 1,
+            restyled: None,
             configs: Configurations::default(),
             r_amount: omacharts_engine::risk_reward::DEFAULT_R_AMOUNT,
             pnl_shown: omacharts_engine::risk_reward::Shown::Money,
@@ -4006,8 +4013,13 @@ impl ChartView {
             // choice belongs to the next drawing, not to the tool that
             // happens to be in hand when it is made — and it is cleared
             // where that drawing is committed.
+            let restyled = state.restyled.take();
             if kind.is_none() {
                 state.next_config = 1;
+            } else if let Some((n, selection)) = restyled
+                && selection == state.selected
+            {
+                state.next_config = n;
             }
             state.ruler_armed = false;
             state.ruler = None;
@@ -4694,8 +4706,9 @@ impl ChartView {
         self.pointer.queue_draw();
     }
 
-    /// Configuration `n` (1 to 9) for the selected drawing, or, while a tool
-    /// is in hand, for the drawing it is about to make. `false` when neither
+    /// Configuration `n` (1 to 9) for the selected drawing, and for the one
+    /// made by a tool picked up straight after; or, while a tool is in hand,
+    /// for the drawing it is about to make. `false` when neither
     /// is the case, so the key goes on to whoever else wants it.
     pub fn apply_configuration(&self, n: u8) -> bool {
         if !(1..=drawings::CONFIGURATIONS).contains(&n) {
@@ -4722,6 +4735,8 @@ impl ChartView {
             if self.selection_kind().is_some() {
                 self.edit_selected(|d| d.follow(n));
             }
+            let mut s = self.state.borrow_mut();
+            s.restyled = Some((n, s.selected.clone()));
             return true;
         }
         // Nothing in hand and nothing selected: the choice is for whatever
@@ -6844,6 +6859,7 @@ impl ChartView {
         let press = {
             let mut s = state.borrow_mut();
             s.closed_by_press = false;
+            s.restyled = None;
             if s.placing.is_none() {
                 Press::Elsewhere
             } else if s.closes_path(width, height, x, y) {
@@ -10824,7 +10840,7 @@ fn now_id(drawing: &Option<&Drawing>) -> Option<i64> {
 
 /// The configuration a number key names, 1 to 9, from the main row or the
 /// keypad. Zero names nothing: there are nine.
-fn preset_number(key: gtk::gdk::Key) -> Option<usize> {
+pub fn preset_number(key: gtk::gdk::Key) -> Option<usize> {
     use gtk::gdk::Key;
     Some(match key {
         Key::_1 | Key::KP_1 => 1,
@@ -16085,6 +16101,58 @@ mod tests {
                 assert_eq!(view.key_pressed(Key::Right, modifiers), glib::Propagation::Stop, "{modifiers:?}+Right nudges");
             }
             assert_eq!(view.state.borrow().selected, vec![0], "still selected");
+        });
+    }
+
+    /// Alt+N and then a tool draws in N, with a drawing selected too: one
+    /// just laid down is left selected, so that is the usual case, and the
+    /// new drawing used to go back to the first configuration. The selected
+    /// drawing is put on N as well, and nothing later is.
+    #[test]
+    fn a_configuration_chosen_over_a_selection_is_the_next_tools_too() {
+        crate::on_gtk(|| {
+            use gtk::gdk::{Key, ModifierType};
+            let theme = omacharts_engine::theme::builtin_themes().into_iter().next().expect("a built-in theme");
+            let scheme = omacharts_engine::theme::theme_bars(&theme);
+            let view = ChartView::new(theme, scheme);
+            let select = |selected: Vec<usize>| view.state.borrow_mut().selected = selected;
+            {
+                let mut s = view.state.borrow_mut();
+                let (a, b) = (Anchor::new(1, 1.0), Anchor::new(5, 2.0));
+                s.drawings = [DrawingKind::Line, DrawingKind::Rect].map(|kind| Drawing::new(kind, a, b)).to_vec();
+                s.drawings.iter_mut().for_each(|drawing| drawing.follow(1));
+            }
+            let configs = || view.state.borrow().drawings.iter().map(|d| d.config).collect::<Vec<_>>();
+
+            select(vec![0]);
+            assert_eq!(view.key_pressed(Key::_4, ModifierType::ALT_MASK), glib::Propagation::Stop);
+            assert_eq!(configs(), [Some(4), Some(1)], "the selected drawing");
+            view.arm(Some(DrawingKind::Line));
+            assert_eq!(view.next_config(), 4, "and the one about to be drawn");
+            view.arm(Some(DrawingKind::Rect));
+            assert_eq!(view.next_config(), 4, "whichever tool it ends up being");
+
+            // Put down, the choice goes with the tool.
+            view.arm(None);
+            view.arm(Some(DrawingKind::Line));
+            assert_eq!(view.next_config(), 1);
+            view.arm(None);
+
+            // Another selection since: the choice was that drawing's.
+            select(vec![0]);
+            view.apply_configuration(5);
+            select(vec![1]);
+            view.arm(Some(DrawingKind::Line));
+            assert_eq!(view.next_config(), 1);
+            view.arm(None);
+
+            // Of two kinds there is nothing to restyle, and the next
+            // drawing is still the one asked for.
+            select(vec![0, 1]);
+            view.apply_configuration(6);
+            assert_eq!(configs(), [Some(5), Some(1)]);
+            view.arm(Some(DrawingKind::Line));
+            assert_eq!(view.next_config(), 6);
         });
     }
 
