@@ -241,12 +241,67 @@ fn front_month_bars(
     from: i64,
     to: Option<i64>,
 ) -> Result<Vec<Bar>, ProviderError> {
-    let bars = plant_bars(login, client, root, timeframe, from, to)?;
+    let bars = from_a_whole_bar(
+        timeframe,
+        from,
+        |from| plant_bars(login, client, root, timeframe, from, to),
+        |from, to| plant_bars(login, client, root, Timeframe::minutes(1), from, Some(to)),
+    )?;
     if to.is_some() {
         return Ok(bars);
     }
     let minutes = |from: i64| plant_bars(login, client, root, Timeframe::minutes(1), from, None);
     Ok(with_forming(bars, timeframe, root, now(), minutes))
+}
+
+/// The bars from `from` on that `ask` fetches from a time on, the first of
+/// them whole.
+///
+/// The history plant folds bars longer than a minute as it answers, and the
+/// first of an answer holds its last minute alone: an hour asked for by its
+/// own start comes back as its fifty-ninth minute, with that minute's open,
+/// range and size, and the bars after it whole. A chart asks for its tail
+/// from a few bars back, and for a bar it heard part of from that bar, so
+/// the one it meant to put right was the one it got wrong, and it was kept.
+/// So the answer is asked for a bar early, and that bar is left out.
+///
+/// After a halt there is no bar before to take its place: the first bar is
+/// then folded from its own `minutes`, fetched from one time to another,
+/// and is left as it came when they cannot be had.
+fn from_a_whole_bar(
+    timeframe: Timeframe,
+    from: i64,
+    ask: impl FnOnce(i64) -> Result<Vec<Bar>, ProviderError>,
+    minutes: impl FnOnce(i64, i64) -> Result<Vec<Bar>, ProviderError>,
+) -> Result<Vec<Bar>, ProviderError> {
+    let length = timeframe.seconds();
+    if !timeframe.is_intraday() || length <= 60 {
+        return ask(from);
+    }
+    let mut bars = ask(from - length)?;
+    match bars.first_mut() {
+        Some(first) if first.ts >= from => {
+            let span = first.ts..first.ts + length;
+            let inside = minutes(span.start, span.end).unwrap_or_default();
+            if let Some(whole) = folded(first.ts, inside.into_iter().filter(|minute| span.contains(&minute.ts))) {
+                *first = whole;
+            }
+        }
+        _ => bars.retain(|bar| bar.ts >= from),
+    }
+    Ok(bars)
+}
+
+/// One bar starting at `start` of the `minutes` in it, oldest first.
+fn folded(start: i64, mut minutes: impl Iterator<Item = Bar>) -> Option<Bar> {
+    let first = minutes.next()?;
+    Some(minutes.fold(Bar { ts: start, ..first }, |bar, minute| Bar {
+        high: bar.high.max(minute.high),
+        low: bar.low.min(minute.low),
+        close: minute.close,
+        volume: bar.volume + minute.volume,
+        ..bar
+    }))
 }
 
 /// `bars` up to `now`, and the bar forming at `now` after them, folded from
@@ -288,17 +343,10 @@ fn with_forming(
     let Ok(minutes) = minutes(from) else {
         return bars;
     };
-    let mut inside = minutes.into_iter().filter(|minute| minute.ts >= from && bucket(minute.ts, timeframe, root) == forming);
-    let Some(first) = inside.next() else {
+    let inside = minutes.into_iter().filter(|minute| minute.ts >= from && bucket(minute.ts, timeframe, root) == forming);
+    let Some(bar) = folded(forming, inside) else {
         return bars;
     };
-    let bar = inside.fold(Bar { ts: forming, ..first }, |bar, minute| Bar {
-        high: bar.high.max(minute.high),
-        low: bar.low.min(minute.low),
-        close: minute.close,
-        volume: bar.volume + minute.volume,
-        ..bar
-    });
     bars.push(bar);
     bars
 }
@@ -1750,6 +1798,141 @@ mod tests {
         }
         bars.retain(|bar| bar.ts >= from && settled(timeframe.seconds())(bar));
         with_forming(bars, timeframe, "ES", now, |from| Ok(finished.iter().copied().filter(|bar| bar.ts >= from).collect()))
+    }
+
+    /// The history plant's answer from `from` on at `timeframe`, as it gives
+    /// it: the first bar that closes after `from` holds its last minute
+    /// alone, and the rest are whole.
+    fn first_bar_cut(minutes: &[Bar], timeframe: Timeframe, now: i64, from: i64) -> Vec<Bar> {
+        let mut bars = plant(minutes, timeframe, 0, now, from);
+        bars.retain(|bar| bar.ts + timeframe.seconds() <= now);
+        if let Some(first) = bars.first_mut() {
+            let last = first.ts + timeframe.seconds() - 60;
+            *first = Bar { ts: first.ts, ..*minutes.iter().find(|minute| minute.ts == last).unwrap() };
+        }
+        bars
+    }
+
+    /// A market climbing a point a minute from `from`, `count` minutes.
+    fn climbing(from: i64, count: i64) -> Vec<Bar> {
+        (0..count)
+            .map(|i| {
+                let price = 100.0 + i as f64;
+                ohlc(from + 60 * i, price, price + 1.25, price - 0.25, price + 1.0, 10.0)
+            })
+            .collect()
+    }
+
+    /// The bug, as the cache kept it: the first bar of every answer was its
+    /// last minute alone. One bar more is asked for, and no minutes.
+    #[test]
+    fn the_first_bar_asked_for_is_whole() {
+        for length in [2, 5, 15, 30, 60] {
+            let timeframe = Timeframe::minutes(length);
+            let start = 1_700_002_800;
+            let minutes = climbing(start, 360);
+            let now = start + 360 * 60;
+            let from = start + 3 * timeframe.seconds();
+            let asked = std::cell::Cell::new(0);
+            let bars = from_a_whole_bar(
+                timeframe,
+                from,
+                |from| {
+                    asked.set(from);
+                    Ok(first_bar_cut(&minutes, timeframe, now, from))
+                },
+                |_, _| panic!("minutes asked for"),
+            )
+            .unwrap();
+            assert_eq!(asked.get(), from - timeframe.seconds(), "one bar early, and no more");
+            assert_eq!(bars, plant(&minutes, timeframe, 0, now, from), "{length} minutes");
+        }
+    }
+
+    /// The first bar after a halt has none before it to be cut in its
+    /// place: it is folded from its own minutes, and nothing but those is
+    /// asked for. Without them it is as it came.
+    #[test]
+    fn the_first_bar_after_a_halt_is_whole() {
+        let half = Timeframe::minutes(30);
+        let reopens = 1_700_002_800;
+        let minutes = climbing(reopens, 120);
+        let now = reopens + 120 * 60;
+        let from = reopens - 3_600;
+        let ask = |from: i64| Ok(first_bar_cut(&minutes, half, now, from));
+        let bars = from_a_whole_bar(half, from, ask, |from, to| {
+            assert_eq!((from, to), (reopens, reopens + 1_800));
+            Ok(minutes.clone())
+        })
+        .unwrap();
+        assert_eq!(bars, plant(&minutes, half, 0, now, from));
+        let down = from_a_whole_bar(half, from, ask, |_, _| Err(ProviderError::Network("down".into()))).unwrap();
+        assert_eq!(down, first_bar_cut(&minutes, half, now, from));
+    }
+
+    /// Minutes and days are the plant's own bars, and asked for as they are.
+    #[test]
+    fn minutes_and_days_are_asked_for_from_where_they_are_wanted() {
+        for timeframe in [Timeframe::minutes(1), Timeframe::days(1)] {
+            let given = vec![ohlc(AT, 1.0, 2.0, 0.5, 1.5, 3.0)];
+            let bars = from_a_whole_bar(
+                timeframe,
+                AT,
+                |from| {
+                    assert_eq!(from, AT);
+                    Ok(given.clone())
+                },
+                |_, _| panic!("minutes asked for"),
+            );
+            assert_eq!(bars.unwrap(), given);
+        }
+    }
+
+    /// End to end, as a chart switched back to part-way through a bar met
+    /// it: the bar forming at the switch is asked for by its own start once
+    /// closed, and what comes back is the whole of it. It was its last
+    /// minute, so the chart jumped from the bar before to a stub.
+    #[test]
+    fn the_bar_a_chart_came_back_in_is_whole_once_closed() {
+        let five = Timeframe::minutes(5);
+        let start = 1_700_002_800;
+        let bar = start + 3_600;
+        let minutes = climbing(start, 90);
+        let clock = Arc::new(std::sync::atomic::AtomicI64::new(bar + 200));
+        let reading = clock.clone();
+        let fed = minutes.clone();
+        let served = Served::start_at(five, Some(bar - 300), bar + 200, move |from| {
+            let now = reading.load(Ordering::SeqCst);
+            let bars = from_a_whole_bar(
+                five,
+                from,
+                |from| Ok(first_bar_cut(&fed, five, now, from)),
+                |_, _| panic!("minutes asked for"),
+            )?;
+            let finished = |from: i64| Ok(fed.iter().copied().filter(|minute| minute.ts >= from && minute.ts + 60 <= now).collect());
+            Ok(with_forming(bars, five, "ES", now, finished))
+        });
+        let at = |seconds: i64| {
+            served.at(seconds);
+            clock.store(seconds, Ordering::SeqCst);
+        };
+        served.watching();
+        let mut series = Vec::new();
+        drawn(&served, &mut series, |series| !series.is_empty());
+        let truth = plant(&minutes, five, 0, bar + 3_600, 0);
+        let whole = |ts: i64| *truth.iter().find(|bar| bar.ts == ts).unwrap();
+        assert_eq!(series[0], whole(series[0].ts), "the tail's first bar");
+
+        at(bar + 331);
+        served.trade(bar + 331, 165.5, 1);
+        drawn(&served, &mut series, |series| series.last().is_some_and(|last| last.ts == bar + 300));
+        // The answer for the closed bar, whatever it says of it.
+        while let Ok(update) = served.heard.recv_timeout(std::time::Duration::from_millis(300)) {
+            if let Update::Bar(bar) = update {
+                crate::stream::upsert(&mut series, bar);
+            }
+        }
+        assert_eq!(series.iter().find(|drawn| drawn.ts == bar), Some(&whole(bar)));
     }
 
     /// Every update a served subscription sends, put together as the
