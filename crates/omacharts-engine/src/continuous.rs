@@ -905,14 +905,42 @@ pub fn roll_cuts(symbol: &str, from: i64, to: i64) -> Vec<i64> {
     cuts
 }
 
-/// Where `root`'s front month at unix time `at` took over from the month
-/// before it, by the app's own rule: the first minute of the trading day it
-/// rolled on, where a stitched series cuts too. `None` for a root with no
-/// front month.
-pub fn front_since(root: &str, at: i64) -> Option<i64> {
-    let front = contracts::front(root, contracts::date_at(at))?;
-    let (_, starts) = schedule(root, front.month).next()?;
-    Some(cut(root, starts, Timeframe::minutes(1)))
+/// The months `root` is read from at unix time `at` by a feed that serves
+/// only months still trading: the front month, then each before it that
+/// has not expired, newest first. Each comes with where it took over from
+/// the month before it, by the app's own rule: the first minute of the
+/// trading day it rolled on, where a stitched series cuts too. Empty for a
+/// root with no front month.
+pub fn trading_months(root: &str, at: i64) -> Vec<(Month, i64)> {
+    let today = contracts::date_at(at);
+    let Some(front) = contracts::front(root, today) else { return Vec::new() };
+    let rule = contracts::rule_of(root);
+    schedule(root, front.month)
+        .take_while(|(month, _)| *month == front.month || rule.expiry(*month).is_some_and(|expires| expires >= today))
+        .map(|(month, starts)| (month, cut(root, starts, Timeframe::minutes(1))))
+        .collect()
+}
+
+/// `from..to` cut where `root`'s months changed, oldest first, each span
+/// with the month of [`trading_months`] it is read from at `at`: `None`
+/// for the front month, which is the feed's to name. What is older than
+/// all of them is the oldest's.
+pub fn month_spans(root: &str, at: i64, from: i64, to: i64) -> Vec<(Option<Month>, i64, i64)> {
+    let months = trading_months(root, at);
+    let mut spans = Vec::new();
+    let mut upper = to;
+    for (i, (month, starts)) in months.iter().enumerate() {
+        let lower = if i + 1 == months.len() { from } else { from.max(*starts) };
+        if lower < upper {
+            spans.push(((i > 0).then_some(*month), lower, upper));
+            upper = lower;
+        }
+    }
+    if months.is_empty() && from < to {
+        spans.push((None, from, to));
+    }
+    spans.reverse();
+    spans
 }
 
 /// The contract a stitched symbol is drawn up to, `ESZ26`, as the feed was
@@ -1197,6 +1225,15 @@ impl Ladders for Continuous {
         match Spelled::parse(symbol) {
             Some(_) => None,
             None => self.inner.ladders()?.history_since(symbol, now),
+        }
+    }
+
+    /// A stitched root's are [`roll_cuts`], which its holes are cut at
+    /// already.
+    fn rolls(&self, symbol: &str, now: i64) -> Vec<i64> {
+        match (Spelled::parse(symbol), self.inner.ladders()) {
+            (None, Some(ladders)) => ladders.rolls(symbol, now),
+            _ => Vec::new(),
         }
     }
 

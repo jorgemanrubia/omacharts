@@ -437,15 +437,25 @@ pub trait Ladders: Send + Sync {
     fn history_days(&self) -> u32;
 
     /// Where the history of `symbol` that is its chart's own begins, at
-    /// unix time `now`, for a feed that reads a root only as the month front
-    /// now and charts the root as each month was while it was front: where
-    /// that month took over. Before it the month was a thin back month at
-    /// prices of its own, so nothing from before it is asked for, and a
-    /// period there is drawn from what the store kept while its own month
-    /// was front, or else estimated. Offline. `None` for a feed whose
-    /// history of a symbol is the chart's all the way back.
+    /// unix time `now`, for a feed that serves only months still trading
+    /// and charts a root as each month was while it was front: where the
+    /// oldest month still trading took over. Before it that month was a
+    /// thin back month at prices of its own, so nothing from before it is
+    /// asked for, and a period there is drawn from what the store kept
+    /// while its own month was served, or else estimated. Asked of a time
+    /// gone by too, for what could be read then. Offline. `None` for a feed
+    /// whose history of a symbol is the chart's all the way back.
     fn history_since(&self, _symbol: &str, _now: i64) -> Option<i64> {
         None
+    }
+
+    /// Where the months `symbol` is read from at unix time `now` took over
+    /// from one another, past [`Self::history_since`]: each side of one is
+    /// asked for apart, so that a month the feed cannot serve costs the
+    /// others nothing, and an answer from one says nothing about another.
+    /// Offline. Empty for a symbol read from one contract.
+    fn rolls(&self, _symbol: &str, _now: i64) -> Vec<i64> {
+        Vec::new()
     }
 
     /// The contract `symbol` is served from now, when a root is served as

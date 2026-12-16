@@ -349,20 +349,26 @@ impl Store {
         Ok(gone > 0)
     }
 
-    /// Let go of the days of `key` that end before `since` and were written
-    /// after it: read, by a build that asked a root's front month for
+    /// Let go of the days of `key` that end before `since` of the time they
+    /// were written, which is how far back the feed's history of it went
+    /// then: read, by a build that asked a root's front month for
     /// everything, from a month that was not front on them yet. Their
-    /// coverage goes too. A day written while its own month was front, or
-    /// folded from its live tail, is stamped no later than its last minute,
-    /// and stays. How many went.
-    pub fn forget_ladders_read_late(&self, key: &str, since: i64) -> rusqlite::Result<usize> {
+    /// coverage goes too. A day is judged by when it was written and never
+    /// by now, since the month it was rightly read from stops being served
+    /// later, and since a session that ended just before a roll is often
+    /// written just after it. How many went.
+    pub fn forget_ladders_read_late(&self, key: &str, since: impl Fn(i64) -> Option<i64>) -> rusqlite::Result<usize> {
         let key = &*super::market_key(key);
         let tx = self.conn.unchecked_transaction()?;
         let late: Vec<i64> = {
-            let mut statement = tx.prepare_cached(
-                "SELECT day FROM ladder_days WHERE key = ?1 AND last_ts < ?2 AND fetched_at > ?2",
-            )?;
-            statement.query_map(params![key, since], |r| r.get(0))?.collect::<Result<_, _>>()?
+            let mut statement = tx.prepare_cached("SELECT day, last_ts, fetched_at FROM ladder_days WHERE key = ?1")?;
+            let days: Vec<(i64, i64, i64)> = statement
+                .query_map(params![key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .collect::<Result<_, _>>()?;
+            days.into_iter()
+                .filter(|(_, last, written)| since(*written).is_some_and(|since| *last < since))
+                .map(|(day, ..)| day)
+                .collect()
         };
         for &day in &late {
             forget_day(&tx, key, day)?;
@@ -799,11 +805,38 @@ mod tests {
         // Day 3, after the roll, read now.
         store.save_ladder_history(KEY, TICK, &days, since, 4 * 86_400, &one_day(3)).unwrap();
 
-        assert_eq!(store.forget_ladders_read_late(KEY, since).unwrap(), 1);
+        let reach = |at: i64| (at >= since).then_some(since);
+        assert_eq!(store.forget_ladders_read_late(KEY, reach).unwrap(), 1);
         let kept: Vec<i64> = store.ladder_days(KEY).into_iter().map(|(day, _)| day).collect();
         assert_eq!(kept, vec![1, 2, 3]);
         assert_eq!(store.missing_ladders(KEY, 0, 86_400), vec![(0, 3_600)], "its minutes unknown again");
-        assert_eq!(store.forget_ladders_read_late(KEY, since).unwrap(), 0, "once");
+        assert_eq!(store.forget_ladders_read_late(KEY, reach).unwrap(), 0, "once");
+    }
+
+    /// The last session before a roll, written in the hours between the
+    /// next trading day opening and the front month changing at Chicago's
+    /// midnight, and one read from the month rolled from while it still
+    /// traded, are the days they say they are, and stay once it has expired.
+    #[test]
+    fn the_last_session_before_a_roll_stays_however_late_it_was_written() {
+        use omacharts_engine::Ladders;
+        let utc = |text: &str| chrono::DateTime::parse_from_rfc3339(text).unwrap().timestamp();
+        let rithmic = omacharts_engine::providers::Rithmic::new();
+        let days = Days::fixed(0);
+        let from = utc("2026-12-09T15:00:00Z");
+        let session: Vec<Minute> = (0..60).map(|i| minute(from + i * 60, 30_000, 1, 1)).collect();
+        for (written, kept) in [
+            ("2026-12-09T23:26:00Z", true),
+            ("2026-12-16T08:00:00Z", true),
+            // Read from the month after, once its own had expired.
+            ("2026-12-21T08:00:00Z", false),
+        ] {
+            let store = Store::memory().unwrap();
+            store.save_ladder_history(KEY, TICK, &days, from, from + 3_600, &session).unwrap();
+            store.conn.execute("UPDATE ladder_days SET fetched_at = ?1", params![utc(written)]).unwrap();
+            store.forget_ladders_read_late(KEY, |at| rithmic.history_since("ES", at)).unwrap();
+            assert_eq!(!store.ladder_days(KEY).is_empty(), kept, "written {written}");
+        }
     }
 
     #[test]
