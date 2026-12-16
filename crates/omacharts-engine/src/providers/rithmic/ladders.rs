@@ -25,8 +25,8 @@ use super::{exchange_of, map_err, session, Rithmic, CME_GROUP};
 /// a ladder under every session an hourly chart shows. The plant answers
 /// the whole span in one request — ninety days of ES is some 74,000 minutes
 /// — and a span is asked for once and kept. A root is asked for no further
-/// back than its front month took over ([`Ladders::history_since`]), which
-/// for a quarterly root is about as far. Days older than this that the
+/// back than the oldest of its months still trading took over
+/// ([`Ladders::history_since`]), which for a quarterly root is about as far. Days older than this that the
 /// store kept from earlier runs are still drawn; they are only never asked
 /// for.
 const HISTORY_DAYS: u32 = super::INTRADAY_DAYS;
@@ -143,6 +143,20 @@ fn fold(events: &mpsc::Receiver<Event>, mut tape: Tape, say: &dyn Fn(LadderUpdat
     }
 }
 
+/// What `symbol` is read from over `from..to` at unix time `now`, oldest
+/// first, each contract as Rithmic spells it: a root's months still
+/// trading, each over its own span, and `None` for the front one, which
+/// Rithmic is asked for. A dated contract is its own.
+fn contracts_of(symbol: &str, now: i64, from: i64, to: i64) -> Vec<(Option<String>, i64, i64)> {
+    if crate::specs::root_of(symbol) != symbol {
+        return vec![(Some(super::spelled(symbol)), from, to)];
+    }
+    crate::continuous::month_spans(symbol, now, from, to)
+        .into_iter()
+        .map(|(month, from, to)| (month.map(|month| super::spelled(&crate::continuous::contract(symbol, month))), from, to))
+        .collect()
+}
+
 impl Ladders for Rithmic {
     /// Every contract on a CME group exchange: the history plant has
     /// volume-profile minute bars for any of them.
@@ -154,15 +168,26 @@ impl Ladders for Rithmic {
         HISTORY_DAYS
     }
 
-    /// A root is read as the contract front now, and charted as Rithmic's
-    /// own continuous series, as traded: each month while it was front.
-    /// Before this month took over it was a thin back month at a price of
-    /// its own, and the month that was front then has expired, which the
-    /// plant no longer serves. A dated contract is itself all the way back.
+    /// A root is charted as Rithmic's own continuous series, as traded:
+    /// each month while it was front. The month rolled from trades on for a
+    /// week or so, and the plant serves it until it expires, so the root is
+    /// read from each month still trading over its own span, and from no
+    /// further back than the oldest of them took over. A dated contract is
+    /// itself all the way back.
     fn history_since(&self, symbol: &str, now: i64) -> Option<i64> {
         match crate::specs::root_of(symbol) == symbol {
-            true => crate::continuous::front_since(symbol, now),
+            true => crate::continuous::trading_months(symbol, now).last().map(|(_, since)| *since),
             false => None,
+        }
+    }
+
+    fn rolls(&self, symbol: &str, now: i64) -> Vec<i64> {
+        match crate::specs::root_of(symbol) == symbol {
+            true => {
+                let months = crate::continuous::trading_months(symbol, now);
+                months.iter().rev().skip(1).map(|(_, since)| *since).collect()
+            }
+            false => Vec::new(),
         }
     }
 
@@ -175,15 +200,18 @@ impl Ladders for Rithmic {
         let login = self.login();
         let client = session::client(login).map_err(|error| map_err(login, error))?;
         let exchange = exchange_of(symbol);
-        // A dated contract is its own; a root is its front month.
-        let contract = match crate::specs::root_of(symbol) == symbol {
-            true => client.front_month(symbol, exchange).map_err(|error| map_err(login, error))?,
-            false => super::spelled(symbol),
-        };
-        let found = client.ladders(&contract, exchange, from, to).map_err(|error| map_err(login, error))?;
-        // Each plant minute let go as it is turned into a ladder: ninety
-        // days is some 74,000 of them, and holding both at once doubles it.
-        Ok(found.into_iter().map(|m| minute_of(&m, tick_size)).collect())
+        let mut minutes = Vec::new();
+        for (contract, from, to) in contracts_of(symbol, chrono::Utc::now().timestamp(), from, to) {
+            let contract = match contract {
+                Some(contract) => contract,
+                None => client.front_month(symbol, exchange).map_err(|error| map_err(login, error))?,
+            };
+            let found = client.ladders(&contract, exchange, from, to).map_err(|error| map_err(login, error))?;
+            // Each plant minute let go as it is turned into a ladder: ninety
+            // days is some 74,000 of them, and holding both at once doubles it.
+            minutes.extend(found.into_iter().map(|m| minute_of(&m, tick_size)));
+        }
+        Ok(minutes)
     }
 
     fn watch(&self, symbol: &str, tick_size: f64, sink: LadderSink) -> Result<Box<dyn Subscription>, ProviderError> {
@@ -239,12 +267,16 @@ impl Ladders for Rithmic {
         let login = self.login();
         let client = session::client(login).map_err(|error| map_err(login, error))?;
         let exchange = exchange_of(symbol);
-        let contract = match crate::specs::root_of(symbol) == symbol {
-            true => client.front_month(symbol, exchange).map_err(|error| map_err(login, error))?,
-            false => super::spelled(symbol),
-        };
-        let trades = client.trades(&contract, exchange, from, to).map_err(|error| map_err(login, error))?;
-        Ok(trades.iter().map(|trade| print_of(trade, tick_size)).collect())
+        let mut prints = Vec::new();
+        for (contract, from, to) in contracts_of(symbol, chrono::Utc::now().timestamp(), from, to) {
+            let contract = match contract {
+                Some(contract) => contract,
+                None => client.front_month(symbol, exchange).map_err(|error| map_err(login, error))?,
+            };
+            let trades = client.trades(&contract, exchange, from, to).map_err(|error| map_err(login, error))?;
+            prints.extend(trades.iter().map(|trade| print_of(trade, tick_size)));
+        }
+        Ok(prints)
     }
 
     /// Each trade the session hears on the contract, handed on as it comes:
@@ -327,8 +359,33 @@ mod tests {
         assert_eq!(rithmic.history_since("ES", november), Some(utc("2026-09-09T22:00:00Z")));
         assert_eq!(rithmic.history_since("ESZ6", november), None);
         assert_eq!(rithmic.history_since("ESZ26", november), None);
-        // After the December roll, ESH7's span, from 10 December.
-        assert_eq!(rithmic.history_since("ES", utc("2026-12-11T15:00:00Z")), Some(utc("2026-12-09T23:00:00Z")));
+        assert!(rithmic.rolls("ES", november).is_empty(), "one month trading");
+        // After the December roll ESZ6 trades on until 18 December, and its
+        // span is still read; once it has expired, ESH7's, from 10 December.
+        let roll = utc("2026-12-09T23:00:00Z");
+        for trading in ["2026-12-11T15:00:00Z", "2026-12-18T12:00:00Z"] {
+            assert_eq!(rithmic.history_since("ES", utc(trading)), Some(utc("2026-09-09T22:00:00Z")), "{trading}");
+            assert_eq!(rithmic.rolls("ES", utc(trading)), vec![roll], "{trading}");
+        }
+        assert_eq!(rithmic.history_since("ES", utc("2026-12-19T15:00:00Z")), Some(roll));
+        assert!(rithmic.rolls("ES", utc("2026-12-19T15:00:00Z")).is_empty());
+        assert!(rithmic.rolls("ESZ6", utc("2026-12-11T15:00:00Z")).is_empty());
+    }
+
+    /// Either side of a roll is read from its own month, and the front
+    /// month is Rithmic's to name.
+    #[test]
+    fn a_root_is_read_from_each_month_over_its_own_span() {
+        let roll = utc("2026-12-09T23:00:00Z");
+        let (from, to) = (roll - 86_400, roll + 86_400);
+        let after = utc("2026-12-11T15:00:00Z");
+        assert_eq!(contracts_of("ES", after, from, to), vec![(Some("ESZ6".into()), from, roll), (None, roll, to)]);
+        assert_eq!(contracts_of("ES", after, roll, to), vec![(None, roll, to)]);
+        assert_eq!(contracts_of("ES", after, from, roll), vec![(Some("ESZ6".into()), from, roll)]);
+        // Before the roll, and once ESZ6 has expired, one month serves it.
+        assert_eq!(contracts_of("ES", roll - 3_600, from, roll), vec![(None, from, roll)]);
+        assert_eq!(contracts_of("ES", utc("2026-12-19T15:00:00Z"), from, to), vec![(None, from, to)]);
+        assert_eq!(contracts_of("ESZ26", after, from, to), vec![(Some("ESZ6".into()), from, to)]);
     }
 
     /// A trade is kept in whole ticks, its aggressor its side.

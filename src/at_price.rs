@@ -39,12 +39,14 @@
 //! no further back than its history goes, but the store is read as far back
 //! as the chart reaches: days kept on earlier runs, older than the provider
 //! still serves, are drawn from what traded too. Nor is a root asked for
-//! from before its front month took over, where the feed reads it as that
-//! month alone ([`omacharts_engine::Ladders::history_since`]): that month
-//! was a thin back month then, at prices of its own, under bars drawn from
-//! the month that was front. Those days are drawn from what the store kept
-//! while their own month was front, or estimated, and a day there that an
-//! earlier build read from the month after is let go. A disconnect leaves a
+//! from before the oldest of its months still trading took over, where the
+//! feed serves only those ([`omacharts_engine::Ladders::history_since`]):
+//! that month was a thin back month then, at prices of its own, under bars
+//! drawn from the month that was front. Those days are drawn from what the
+//! store kept while their own month was served, or estimated, and a day
+//! there that an earlier build read from the month after is let go. The
+//! months still trading are asked for apart, each over its own span
+//! ([`omacharts_engine::Ladders::rolls`]). A disconnect leaves a
 //! hole, and the feed coming back fills it at once: the store is asked again
 //! which minutes it is missing, and the provider's minutes replace the ones
 //! built live. The minute the feed came back in was joined part way, and is
@@ -847,8 +849,9 @@ impl Entry {
 /// What the store knows nothing about of `key` from `from` up to the
 /// minute trading now, which is the live feed's. A stitched root's holes
 /// are cut a month at a time: a span its feed cannot move just now waits,
-/// and the others, the front month's own among them, are kept.
-fn holes(store: &Store, key: &str, symbol: &str, from: i64, now: i64) -> Vec<(i64, i64)> {
+/// and the others, the front month's own among them, are kept. So are
+/// those of a root its feed reads from more than one month, at `rolls`.
+fn holes(store: &Store, key: &str, symbol: &str, rolls: &[i64], from: i64, now: i64) -> Vec<(i64, i64)> {
     let to = now.div_euclid(60) * 60;
     store
         .missing_ladders(key, from, to)
@@ -856,6 +859,7 @@ fn holes(store: &Store, key: &str, symbol: &str, from: i64, now: i64) -> Vec<(i6
         .flat_map(|(a, b)| {
             let mut edges = vec![a];
             edges.extend(omacharts_engine::continuous::roll_cuts(symbol, a, b));
+            edges.extend(rolls.iter().copied().filter(|roll| a < *roll && *roll < b));
             edges.push(b);
             edges.windows(2).map(|pair| (pair[0], pair[1])).collect::<Vec<_>>()
         })
@@ -875,6 +879,9 @@ fn holes(store: &Store, key: &str, symbol: &str, from: i64, now: i64) -> Vec<(i6
 /// later than it: the provider has that far, so what it left out before
 /// traded nothing. That is what records a holiday, which the exchange's
 /// hours here do not know, and the days before a plant's history begins.
+/// Only a minute of the same month proves it: across one of `rolls`, the
+/// later answer is another contract's.
+#[allow(clippy::too_many_arguments)]
 fn fill(
     store: &Store,
     ladders: &dyn omacharts_engine::Ladders,
@@ -882,6 +889,7 @@ fn fill(
     symbol: &str,
     tick_size: f64,
     days: &Days,
+    rolls: &[i64],
     holes: Vec<(i64, i64)>,
 ) -> Vec<(i64, i64)> {
     let mut asked = Vec::new();
@@ -891,9 +899,13 @@ fn fill(
             Ok(minutes) => {
                 let newest = minutes.iter().map(|minute| minute.ts).filter(|ts| (a..b).contains(ts)).max();
                 if newest.is_some() {
-                    for (from, to) in doubted.drain(..) {
-                        let _ = store.cover_ladders(key, from, to);
-                    }
+                    doubted.retain(|&(from, to)| {
+                        let another_month = rolls.iter().any(|roll| to <= *roll && *roll <= a);
+                        if !another_month {
+                            let _ = store.cover_ladders(key, from, to);
+                        }
+                        another_month
+                    });
                 }
                 let known = days.opens(newest.map_or(a, |ts| ts + 60), b);
                 if known > a && store.save_ladder_history(key, tick_size, days, a, known, &minutes).is_ok() {
@@ -922,8 +934,8 @@ fn fill(
 }
 
 /// The earliest minute of a chart from `from` on to ask the provider for:
-/// no further back than its history goes, nor than the month it reads a
-/// root as took over.
+/// no further back than its history goes, nor than the oldest month it reads
+/// a root from took over.
 fn asks_from(ladders: &dyn omacharts_engine::Ladders, symbol: &str, from: i64, now: i64) -> i64 {
     let deepest = now - i64::from(ladders.history_days()) * 86_400;
     from.max(deepest).max(ladders.history_since(symbol, now).unwrap_or(i64::MIN))
@@ -945,9 +957,7 @@ fn work(path: &std::path::Path, provider: &dyn Provider, inbox: &mpsc::Receiver<
                 }
                 // A day before the front month took over, read from it by a
                 // build that asked it for everything, is a thin back month's.
-                if let Some(since) = ladders.history_since(&symbol, now) {
-                    let _ = store.forget_ladders_read_late(&stored, since);
-                }
+                let _ = store.forget_ladders_read_late(&stored, |written| ladders.history_since(&symbol, written));
                 // What an earlier build took as known on an empty answer,
                 // past the newest minute held, is asked for again.
                 let _ = store.forget_coverage_past_the_newest(&stored, &days);
@@ -955,7 +965,8 @@ fn work(path: &std::path::Path, provider: &dyn Provider, inbox: &mpsc::Receiver<
                 // goes; what the store kept from before that, on earlier
                 // runs, is read all the same.
                 let reach = asks_from(ladders, &symbol, from, now);
-                let holes = holes(&store, &stored, &symbol, reach, now);
+                let rolls = ladders.rolls(&symbol, now);
+                let holes = holes(&store, &stored, &symbol, &rolls, reach, now);
                 // A provider can take its time over the holes — a session to
                 // sign in, a plant to replay minutes from — and what the
                 // store kept on earlier runs is drawn meanwhile, the charts'
@@ -977,7 +988,7 @@ fn work(path: &std::path::Path, provider: &dyn Provider, inbox: &mpsc::Receiver<
                     }
                 }
                 let started = std::time::Instant::now();
-                let asked = fill(&store, ladders, &stored, &symbol, tick_size, &days, holes);
+                let asked = fill(&store, ladders, &stored, &symbol, tick_size, &days, &rolls, holes);
                 if !asked.is_empty() {
                     eprintln!("omacharts: ladders of {key}: the provider answered in {:.1}s", started.elapsed().as_secs_f64());
                 }
@@ -987,8 +998,9 @@ fn work(path: &std::path::Path, provider: &dyn Provider, inbox: &mpsc::Receiver<
             Job::Fill { key, stored, symbol, instrument, tick_size, from, now } => {
                 let days = Days::new(&instrument);
                 let from = asks_from(ladders, &symbol, from, now);
-                let holes = holes(&store, &stored, &symbol, from, now);
-                let asked = fill(&store, ladders, &stored, &symbol, tick_size, &days, holes);
+                let rolls = ladders.rolls(&symbol, now);
+                let holes = holes(&store, &stored, &symbol, &rolls, from, now);
+                let asked = fill(&store, ladders, &stored, &symbol, tick_size, &days, &rolls, holes);
                 let mut numbers: Vec<i64> = asked.iter().flat_map(|(a, b)| days.of(*a)..=days.of(b - 1)).collect();
                 numbers.sort_unstable();
                 numbers.dedup();
@@ -1054,6 +1066,8 @@ mod tests {
         /// Where its front month took over, for a feed that reads a root
         /// as that month alone.
         since: Option<i64>,
+        /// Where the months it reads a root from changed.
+        rolls: Vec<i64>,
         /// Spans it answers with nothing of.
         quiet: Vec<(i64, i64)>,
     }
@@ -1079,8 +1093,11 @@ mod tests {
         fn history_days(&self) -> u32 {
             30
         }
-        fn history_since(&self, _: &str, _: i64) -> Option<i64> {
-            self.0.lock().unwrap().since
+        fn history_since(&self, _: &str, now: i64) -> Option<i64> {
+            self.0.lock().unwrap().since.filter(|since| *since <= now)
+        }
+        fn rolls(&self, _: &str, _: i64) -> Vec<i64> {
+            self.0.lock().unwrap().rolls.clone()
         }
         fn minutes(&self, _: &str, _: f64, from: i64, to: i64) -> Result<Vec<Minute>, ProviderError> {
             let mut asked = self.0.lock().unwrap();
@@ -1330,6 +1347,41 @@ mod tests {
         again.want(1, KEY, "ES", &es(), NOW - 30 * DAY);
         settle(&again);
         assert_eq!(asked.lock().unwrap().spans, vec![(NOW, NOW + 180)], "only the minutes since");
+        again.shutdown();
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    /// ES rolled this session, and the month before still trades. Either
+    /// side of the roll is asked for apart. The month before having nothing
+    /// to give just then leaves its session a hole, whatever the front
+    /// month answers, and the next start asks for it again and draws it.
+    #[test]
+    fn the_last_session_before_a_roll_is_asked_of_its_own_month_until_it_comes() {
+        let path = scratch("last-session");
+        let days = Days::new(&es());
+        let roll = days.start(days.of(NOW));
+        let from = days.start(days.of(NOW) - 1);
+        let asked = Arc::new(Mutex::new(Asked { rolls: vec![roll], quiet: vec![(from, roll)], ..Asked::default() }));
+        let start = |clock: fn() -> i64| {
+            let at_price = AtPrice::new(Arc::new(Fake(asked.clone())), Some(path.clone())).unwrap();
+            at_price.set_clock(clock);
+            at_price.want(1, KEY, "ES", &es(), from);
+            settle(&at_price);
+            at_price
+        };
+        let first = start(now);
+        assert_eq!(asked.lock().unwrap().spans, vec![(from, roll), (roll, NOW)]);
+        first.shutdown();
+
+        {
+            let mut asked = asked.lock().unwrap();
+            asked.spans.clear();
+            asked.quiet.clear();
+        }
+        let again = start(later);
+        assert_eq!(asked.lock().unwrap().spans, vec![(from, roll), (NOW, NOW + 180)]);
+        let volume = again.with_held(KEY, |held| held.unwrap().between(from, roll).map(|l| l.sides.volume()));
+        assert_eq!(volume, Some((roll - from) as u64 / 60 * 5), "the whole session");
         again.shutdown();
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
