@@ -81,7 +81,7 @@ A finished drawing is left selected on its own, on the chart it was drawn on, re
 | <kbd>Ctrl</kbd> + <kbd>X</kbd>, <kbd>Ctrl</kbd> + <kbd>C</kbd>, <kbd>Ctrl</kbd> + <kbd>V</kbd> | Cuts or copies the selection, and pastes it on the focused chart at the same times and prices. A paste that would land exactly on its source is moved off it a little |
 | <kbd>Delete</kbd> / <kbd>Backspace</kbd> | Removes the selection |
 | <kbd>Ctrl</kbd> + <kbd>Z</kbd>; <kbd>Ctrl</kbd> + <kbd>Y</kbd> or <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd> | Undo and redo, on this chart's drawings |
-| <kbd>Alt</kbd> + <kbd>1</kbd> … <kbd>9</kbd> | Puts the selection on that configuration |
+| <kbd>Alt</kbd> + <kbd>1</kbd> … <kbd>9</kbd> | Puts the selection on that configuration. A tool picked up straight after draws in it too |
 | <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>+</kbd> / <kbd>−</kbd> | Thickens or thins a line, an anchored VWAP, a retracement's levels, a box's or circle's edge, or a volume profile's outline, by half a pixel, from 0.5 to 12 px |
 | <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>A</kbd> | Steps a line's arrowhead: none, filled, open, barb |
 
