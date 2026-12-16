@@ -16,7 +16,7 @@ makedepends=('cargo')
 # linker does not read, and every one of their symbols comes back undefined.
 options=('!lto')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('748f5b3fc4c0bbe0678e2a309d85b783e5e7e9e5e9d677543fea18ed17895219')
+sha256sums=('fc89c9adbaa99f12a05936c5e35a0887206348d7978d35646c42ebec1b580a1b')
 
 prepare() {
   cd "$pkgname-$pkgver"
