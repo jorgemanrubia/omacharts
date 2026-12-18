@@ -1,9 +1,9 @@
-//! Link groups: which charts share a symbol, and which charts a watchlist
-//! moves.
+//! Link groups: which charts share a symbol, and which charts a click in a
+//! chartbook's rail moves.
 //!
 //! Numbered, coloured groups, the way trading platforms have long done it.
 //! Charts in one group always show one symbol: change any of them and the
-//! rest follow, wherever they are. A watchlist linked to a group sends its
+//! rest follow, wherever they are. A rail linked to a group sends its
 //! clicks to that group, and a chart on no group changes only when somebody
 //! changes that chart.
 //!

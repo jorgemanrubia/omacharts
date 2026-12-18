@@ -227,9 +227,9 @@ impl Window {
             n => format!("{n} {many}"),
         };
         let what = match (charts, rails) {
-            (0, rails) => counted(rails, "rail", "rails"),
+            (0, rails) => counted(rails, "sidebar", "sidebars"),
             (charts, 0) => counted(charts, "chart", "charts"),
-            (charts, rails) => format!("{} and {}", counted(charts, "chart", "charts"), counted(rails, "rail", "rails")),
+            (charts, rails) => format!("{} and {}", counted(charts, "chart", "charts"), counted(rails, "sidebar", "sidebars")),
         };
         let (groups, are) = match charts + rails {
             1 => ("No link group was free", "is"),
@@ -428,12 +428,18 @@ mod tests {
             let store = Rc::new(Store::memory().expect("a store"));
             let app = app();
             let shared = Shared::new(store.clone());
+            // Unlinked, as windows opened from scratch both start on Group
+            // 1, and three windows showing three symbols on one group is
+            // not a state anything leaves them in.
             let first = open(&app, &shared);
+            first.link_book(LinkGroup::Unlinked);
             chart(&first, "ES");
             let second = open(&app, &shared);
+            second.link_book(LinkGroup::Unlinked);
             chart(&second, "NQ");
             second.rename(Some("Tech"));
             let third = open(&app, &shared);
+            third.link_book(LinkGroup::Unlinked);
             chart(&third, "GC");
             assert_ne!(first.window_id(), second.window_id());
             assert_eq!(windows::entries(&store).len(), 3, "written down as they open");
@@ -546,7 +552,111 @@ mod tests {
             let groups: Vec<LinkGroup> = copy.layout.borrow().leaves().iter().map(|id| copy.pane(*id).unwrap().group()).collect();
             assert_eq!(groups, [LinkGroup::Unlinked, LinkGroup::Unlinked]);
             assert_eq!(copy.rail_group(), LinkGroup::Unlinked);
-            assert_eq!(copy.toasts_said(), ["No link groups were free, so 2 charts and a rail in this window are Unlinked"]);
+            assert_eq!(copy.toasts_said(), ["No link groups were free, so 2 charts and a sidebar in this window are Unlinked"]);
+        });
+    }
+
+    /// The ES window and its NQ copy, each on groups of its own: a click in
+    /// either rail moves only its own window, a chart that joins the other
+    /// window's group takes that group's symbol and goes with it from then
+    /// on, and a change to a chart template or a chartbook template reaches
+    /// both windows.
+    #[test]
+    fn groups_and_templates_reach_every_window() {
+        crate::ui::on_gtk(|| {
+            let store = Rc::new(Store::memory().expect("a store"));
+            let app = app();
+            let shared = Shared::new(store.clone());
+            let es = open(&app, &shared);
+            let find = |symbol: &str| es.index.find(symbol, None).expect(symbol);
+            let shown = |window: &Window, at: usize| {
+                let id = window.layout.borrow().leaves()[at];
+                window.pane(id).and_then(|pane| pane.instrument.borrow().as_ref().map(|i| i.symbol.clone())).unwrap_or_default()
+            };
+            let rsi = vec![omacharts_engine::Indicator::new(1, omacharts_engine::IndicatorKind::Rsi)];
+            let study = crate::templates::create_from(&store, "Study", rsi);
+            es.put_on_template(&es.focused_pane(), Some(study.id));
+            es.show(find("ES"));
+            es.save_as_new_book_template("Pair");
+            es.split_focused(true);
+            assert_eq!(es.rail_group(), LinkGroup::Group(1));
+
+            let nq = es.new_window().expect("a copy");
+            nq.show(find("NQ"));
+            assert_eq!(nq.rail_group(), nq.focused_pane().group());
+            assert_ne!(nq.rail_group(), LinkGroup::Group(1));
+            assert_eq!((shown(&es, 0), shown(&es, 1)), ("ES".into(), "ES".into()), "NQ's group is not ES's");
+
+            // Rail clicks move only their own window.
+            assert!(es.show_from_rail(find("CL")));
+            assert_eq!((shown(&es, 0), shown(&nq, 0), shown(&nq, 1)), ("CL".into(), "NQ".into(), "NQ".into()));
+            assert!(nq.show_from_rail(find("GC")));
+            assert_eq!((shown(&es, 1), shown(&nq, 1)), ("CL".into(), "GC".into()));
+
+            // A chart of the NQ window joining Group 1 takes what it shows
+            // in the ES window, and moves with it.
+            let joiner = nq.layout.borrow().leaves()[1];
+            nq.set_pane_group(joiner, LinkGroup::Group(1));
+            assert_eq!(shown(&nq, 1), "CL", "joining takes the symbol from the other window");
+            assert!(es.show_from_rail(find("SI")));
+            assert_eq!((shown(&nq, 0), shown(&nq, 1)), ("GC".into(), "SI".into()));
+            assert!(windows::entry(&store, nq.window_id()).is_some_and(|entry| entry.to_string().contains("\"SI\"")), "written down");
+
+            // A study added to the chart template reaches the copy's chart.
+            let both = vec![
+                omacharts_engine::Indicator::new(1, omacharts_engine::IndicatorKind::Rsi),
+                omacharts_engine::Indicator::new(2, omacharts_engine::IndicatorKind::Atr),
+            ];
+            es.set_template_indicators(study.id, both.clone());
+            let on_study = |window: &Window| {
+                window.panes.borrow().iter().filter(|pane| pane.template.get() == Some(study.id)).map(|pane| pane.indicators.borrow().len()).collect::<Vec<_>>()
+            };
+            assert!(!on_study(&nq).is_empty() && on_study(&nq).iter().all(|n| *n == 2), "{:?}", on_study(&nq));
+
+            // A third chart split in the ES window's chartbook, on its
+            // chartbook template, comes to the NQ window's on it too, on the
+            // NQ window's own group and symbol.
+            assert_eq!(nq.layout.borrow().leaves().len(), 2);
+            es.split_focused(false);
+            es.save_workspace();
+            assert_eq!(nq.layout.borrow().leaves().len(), 3, "the copy's chartbook followed the template");
+            let added = nq.layout.borrow().leaves().iter().filter_map(|id| nq.pane(*id)).map(|pane| pane.group()).collect::<Vec<_>>();
+            assert!(added.iter().all(|group| *group != LinkGroup::Unlinked), "{added:?}");
+        });
+    }
+
+    /// A command at one window reaches the others: a symbol given to a chart
+    /// in a group moves that group's charts in every window, and the other
+    /// window is drawn again from what was written.
+    #[test]
+    fn a_command_moves_a_group_in_every_window() {
+        crate::ui::on_gtk(|| {
+            let store = Rc::new(Store::memory().expect("a store"));
+            let app = app();
+            let shared = Shared::new(store.clone());
+            let first = open(&app, &shared);
+            let second = open(&app, &shared);
+            let find = |symbol: &str| first.index.find(symbol, None).expect(symbol);
+            first.show(find("ES"));
+            second.set_pane_group(second.focused.get(), LinkGroup::Group(3));
+            second.show(find("NQ"));
+            assert_eq!(first.focused_pane().instrument.borrow().as_ref().map(|i| i.symbol.clone()).as_deref(), Some("ES"));
+            second.set_pane_group(second.focused.get(), LinkGroup::Group(1));
+            assert_eq!(second.focused_pane().instrument.borrow().as_ref().map(|i| i.symbol.clone()).as_deref(), Some("ES"), "joined");
+
+            let out = command(&first, &["chart", "set", "--symbol", "CL"]);
+            assert_eq!(out.code, 0, "{}", out.err);
+            assert!(out.out.contains("1 other chart in Group 1 now shows CL"), "{}", out.out);
+            let on_second = second.focused_pane().instrument.borrow().as_ref().map(|i| i.symbol.clone());
+            assert_eq!(on_second.as_deref(), Some("CL"), "the other window was drawn again");
+
+            let listed = command(&first, &["links", "list", "--json"]);
+            let parsed: Value = serde_json::from_str(listed.out.trim()).expect("json");
+            let charts = parsed["groups"][0]["charts"].as_array().cloned().unwrap_or_default();
+            assert_eq!(charts.len(), 2, "{parsed}");
+            assert!(charts.iter().all(|chart| chart["window"]["id"].is_u64()), "named by window: {parsed}");
+            let rails = parsed["groups"][0]["rails"].as_array().cloned().unwrap_or_default();
+            assert_eq!(rails.len(), 2, "both windows' rails are on Group 1: {parsed}");
         });
     }
 

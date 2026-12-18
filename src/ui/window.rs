@@ -7569,9 +7569,9 @@ impl Window {
     }
 
     /// What `group` is showing, wherever its charts are, leaving out the
-    /// chart `except`: a chart on screen first, and otherwise a chart in a
-    /// chartbook that is not, found again in the inventory. Nothing for
-    /// `Unlinked`, and for a group no other chart with a symbol is in.
+    /// chart `except` of this window: in this window first, and otherwise in
+    /// any other. Nothing for `Unlinked`, and for a group no other chart
+    /// with a symbol is in.
     ///
     /// The charts of a group all show one symbol, so it does not matter
     /// which one answers.
@@ -7579,6 +7579,19 @@ impl Window {
         if !group.is_linked() {
             return None;
         }
+        self.group_instrument_here(group, except).or_else(|| {
+            self.shared
+                .windows()
+                .iter()
+                .filter(|window| !std::ptr::eq(window.as_ref(), self))
+                .find_map(|window| window.group_instrument_here(group, None))
+        })
+    }
+
+    /// What `group` is showing in this window alone: a chart on screen
+    /// first, and otherwise a chart in a chartbook that is not, found again
+    /// in the inventory.
+    fn group_instrument_here(&self, group: LinkGroup, except: Option<u32>) -> Option<Instrument> {
         let on_screen = self
             .panes
             .borrow()
@@ -7595,22 +7608,33 @@ impl Window {
         self.index.find(&symbol, suffix.as_deref())
     }
 
-    /// Put `instrument` on every chart in `group` but `except`: the one door
-    /// a link group's symbol goes through, from a click in a linked list, a
-    /// symbol picked on a chart in the group, a key or a command.
+    /// Put `instrument` on every chart in `group` but `except`, in every
+    /// window: the one door a link group's symbol goes through, from a click
+    /// in a linked rail, a symbol picked on a chart in the group, a key or a
+    /// command.
     ///
-    /// The charts on screen are charted again, and the charts of the
-    /// chartbooks that are not are written into as the data they are until
-    /// they are opened. The rail points at it when it drives the
-    /// group. `Unlinked` moves nothing.
-    ///
-    /// With several windows this is where a move has to reach them all: each
-    /// holds its own chartbooks, so a window making the move hands it to
-    /// every other one, which does here what this does for its own.
+    /// Each window holds its own chartbooks, so this one moves its own and
+    /// hands the move to every other, which moves its own and goes no
+    /// further: a move reaches each window once, and none hands it back.
+    /// One that moved anything writes itself down, as this one's caller
+    /// does for it.
     fn move_group(self: &Rc<Self>, group: LinkGroup, instrument: &Instrument, except: Option<u32>) {
         if !group.is_linked() {
             return;
         }
+        self.move_group_here(group, instrument, except);
+        for window in self.shared.windows().iter().filter(|window| !Rc::ptr_eq(window, self)) {
+            if window.move_group_here(group, instrument, None) {
+                window.save_workspace();
+            }
+        }
+    }
+
+    /// [`Window::move_group`] in this window alone. The charts on screen
+    /// are charted again, and the charts of the chartbooks that are not are
+    /// written into as the data they are until they are opened. The rail
+    /// points at it when it drives the group. Whether any chart moved.
+    fn move_group_here(self: &Rc<Self>, group: LinkGroup, instrument: &Instrument, except: Option<u32>) -> bool {
         let others: Vec<Rc<ChartPane>> = self
             .panes
             .borrow()
@@ -7618,12 +7642,13 @@ impl Window {
             .filter(|pane| Some(pane.id) != except && pane.group() == group && !shows(pane, instrument))
             .cloned()
             .collect();
+        let mut moved = !others.is_empty();
         for pane in others {
             self.show_in(&pane, instrument.clone());
         }
         let active = self.active.get();
         for (_, book) in self.books.borrow_mut().iter_mut().enumerate().filter(|(at, _)| *at != active) {
-            crate::links::move_group(book.panes.iter_mut(), group, &instrument.symbol, instrument.suffix.as_deref());
+            moved |= crate::links::move_group(book.panes.iter_mut(), group, &instrument.symbol, instrument.suffix.as_deref()) > 0;
         }
         if self.rail_group() == group {
             let rail = self.watchlist.borrow().as_ref().cloned();
@@ -7631,6 +7656,7 @@ impl Window {
                 rail.highlight(instrument);
             }
         }
+        moved
     }
 
     /// The three header menus' choices on `pane`: an account by its key,
@@ -7987,20 +8013,28 @@ impl Window {
     /// stored arrangement, and what is on screen is only in memory until this
     /// runs — see [`crate::cli::Live`].
     pub fn save_workspace(self: &Rc<Self>) {
-        {
-            let mut books = self.books.borrow_mut();
-            let active = self.active.get().min(books.len().saturating_sub(1));
-            let name = books.get(active).map(|book| book.name.clone()).unwrap_or_default();
-            let mut live = self.capture_book(name);
-            // Nothing on screen carries it either.
-            live.book_template = books.get(active).and_then(|book| book.book_template);
-            match books.get_mut(active) {
-                Some(book) => *book = live,
-                None => books.push(live),
-            }
-            self.active.set(active);
-        }
+        self.fold_screen_book();
         self.carry_book_template();
+        self.write_books();
+    }
+
+    /// Fold the book on screen back into the list, as it stands now.
+    fn fold_screen_book(&self) {
+        let mut books = self.books.borrow_mut();
+        let active = self.active.get().min(books.len().saturating_sub(1));
+        let name = books.get(active).map(|book| book.name.clone()).unwrap_or_default();
+        let mut live = self.capture_book(name);
+        // Nothing on screen carries it either.
+        live.book_template = books.get(active).and_then(|book| book.book_template);
+        match books.get_mut(active) {
+            Some(book) => *book = live,
+            None => books.push(live),
+        }
+        self.active.set(active);
+    }
+
+    /// Write the list of books down as it is.
+    fn write_books(&self) {
         let workspace =
             Workspace { books: self.books.borrow().clone(), active: self.active.get() };
         if let Ok(value) = serde_json::to_value(&workspace) {
@@ -9021,7 +9055,7 @@ impl Window {
     /// arrangement is still its template's — a new symbol, a new resolution —
     /// at the comparison. The other books are not on screen, so they are
     /// rewritten as data and come up changed when they are opened.
-    fn carry_book_template(&self) {
+    fn carry_book_template(self: &Rc<Self>) {
         let active = self.active.get();
         let Some(id) = self.books.borrow().get(active).and_then(|book| book.book_template) else {
             return;
@@ -9047,10 +9081,44 @@ impl Window {
         let mut books: Vec<serde_json::Value> =
             self.books.borrow().iter().filter_map(|book| serde_json::to_value(book).ok()).collect();
         let before = self.template_leaves.borrow().clone();
-        if book_templates::carry(&self.store, &mut books, active, &before) > 0 {
+        let carried = book_templates::carry_out(&self.store, &mut books, active, &before);
+        if carried.as_ref().is_some_and(|carried| carried.changed > 0) {
             self.adopt_books(books);
         }
         *self.template_leaves.borrow_mut() = self.layout.borrow().leaves();
+        // A template is every window's: the books on it in the others go the
+        // way this one's did.
+        if let Some(carried) = carried {
+            for window in self.shared.windows().iter().filter(|window| !Rc::ptr_eq(window, self)) {
+                window.follow_carried(&carried);
+            }
+        }
+    }
+
+    /// Bring this window's books on the chartbook template another window
+    /// just changed to what it holds now, the book on screen rebuilt when
+    /// it is one of them.
+    ///
+    /// Written down without carrying anything back: the books here are on
+    /// the template as it was, and carried, the one on screen would put the
+    /// old arrangement straight back into it.
+    fn follow_carried(self: &Rc<Self>, carried: &book_templates::Carried) {
+        if !self.books.borrow().iter().any(|book| book.book_template == Some(carried.template)) {
+            return;
+        }
+        self.fold_screen_book();
+        let mut books: Vec<serde_json::Value> =
+            self.books.borrow().iter().filter_map(|book| serde_json::to_value(book).ok()).collect();
+        let active = self.active.get();
+        let before = books.get(active).map(book_templates::leaves);
+        if book_templates::follow_carried(&self.store, &mut books, carried) == 0 || !self.adopt_books(books) {
+            return;
+        }
+        let after = self.books.borrow().get(active).and_then(|book| serde_json::to_value(book).ok()).map(|book| book_templates::leaves(&book));
+        if before != after && !self.materialise_book(active) {
+            self.mount_single_chart(None);
+        }
+        self.write_books();
     }
 
     /// Put the chartbook on screen on a template, or on none.
@@ -9150,9 +9218,20 @@ impl Window {
         book_templates::rename(&self.store, id, name);
     }
 
-    /// Delete a template. The chartbooks on it keep what they have.
+    /// Delete a template. The chartbooks on it, in every window, keep what
+    /// they have.
     pub fn delete_book_template(self: &Rc<Self>, id: u32) {
         book_templates::delete(&self.store, id);
+        for window in self.shared.windows().iter().filter(|window| !Rc::ptr_eq(window, self)) {
+            if window.books.borrow().iter().any(|book| book.book_template == Some(id)) {
+                window.let_go_of_book_template(id);
+            }
+        }
+        self.let_go_of_book_template(id);
+    }
+
+    /// Every chartbook here on `id` lets go of it, keeping what it has.
+    fn let_go_of_book_template(self: &Rc<Self>, id: u32) {
         if self.on_book_template(id) {
             self.template_leaves.borrow_mut().clear();
         }
@@ -13122,13 +13201,28 @@ impl Window {
         on_screen + elsewhere
     }
 
-    /// Bring every chart on a template up to what the template now holds.
+    /// Bring every chart on a template, in every window, up to what the
+    /// template now holds: a template is shared by every window, and so is
+    /// every change to it.
+    fn follow_templates(self: &Rc<Self>) {
+        for window in self.shared.windows() {
+            window.follow_templates_here();
+        }
+        // In case this one is not among them yet, as it is not while it is
+        // being built.
+        if !self.shared.windows().iter().any(|window| Rc::ptr_eq(window, self)) {
+            self.follow_templates_here();
+        }
+    }
+
+    /// Bring every chart on a template in this window up to what the
+    /// template now holds.
     ///
     /// The charts on screen are redrawn, and only the ones whose indicators
     /// actually changed; the books that are not on screen are only written
     /// down, and read the template again when they are next built anyway. A
     /// chart whose template has gone keeps what it was showing, as its own.
-    fn follow_templates(self: &Rc<Self>) {
+    fn follow_templates_here(self: &Rc<Self>) {
         let templates = crate::templates::all(&self.store);
         let held = |id: u32| templates.iter().find(|t| t.id == id).map(|t| &t.indicators);
         let panes = self.panes.borrow().clone();
@@ -16231,7 +16325,7 @@ mod paste_across_tests {
             let window = bare_window(&store);
             // Charts that move one at a time: a chart in the rail's group
             // would take every other chart in it along.
-            command(&window, &["watchlist", "link", "Default", "unlinked"]);
+            command(&window, &["rail", "link", "unlinked"]);
             command(&window, &["chart", "set", "--symbol", "SPY", "--link", "unlinked"]);
             command(&window, &["chart", "split", "horizontal"]);
             // The synthetic feed prices ULVR as it does SPY, and QQQ at a

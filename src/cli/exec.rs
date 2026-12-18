@@ -123,12 +123,18 @@ pub fn dispatch(
     // rather than in every arm that could forget.
     if let Some(live) = live.filter(|_| spec.workspace) {
         // What every window holds, for the commands that read or change
-        // more than the one they act on.
+        // more than the one they act on. A change can reach past the window
+        // it was made in, by a link group or a template, so every window is
+        // written down before one, and none is left to write the old answer
+        // back over it.
         match (noun, verb) {
             ("links", _) | ("windows", _) | ("backup", _) => live.flush_every_workspace(),
+            _ if spec.writes => live.flush_every_workspace(),
             _ => live.flush_workspace(),
         }
     }
+    // Only what this command reaches.
+    charts::take_reached();
 
     let json = flag(m, "json");
 
@@ -336,6 +342,14 @@ pub fn dispatch(
 
         _ => Err(Fault::usage(format!("no such command: {noun} {verb}"))),
     };
+
+    // The other windows a link group or a template reached, told to read
+    // themselves again: indicators alone drawn again in place, anything
+    // else rebuilt.
+    let reached = charts::take_reached();
+    if let Some(live) = live.filter(|_| !reached.is_empty()) {
+        live.refresh_windows(&reached, ONLY_INDICATORS.contains(&(noun, verb)));
+    }
 
     match result {
         Err(fault) => Outcome::failed(fault),
@@ -1877,7 +1891,7 @@ fn charts_verb(
             // with its own symbol is not a request to move every chart in
             // the group, wherever they are.
             let mut group = links::rail_of(&book);
-            let shows = workspace.group_shows(group, None);
+            let shows = workspace.group_shows_anywhere(store, group, None);
             let mut symbol = symbol;
             let mut on = String::new();
             if let Some(chart) = book["panes"].get_mut(0) {
@@ -1901,7 +1915,7 @@ fn charts_verb(
             if let Some(template) = &template {
                 let charts = crate::templates::all(store);
                 let mut next = id + 1;
-                let shows = workspace.group_shows(group, None);
+                let shows = workspace.group_shows_anywhere(store, group, None);
                 if !crate::book_templates::apply(&mut book, &template.shape, &charts, &mut next, None, group, shows.as_ref()) {
                     return Err(Fault::new(
                         super::EXIT_ERROR,
@@ -1955,7 +1969,7 @@ fn charts_verb(
             // one with none takes the focused chart's, the chart joining it.
             let book = workspace.book(at)?.clone();
             let focused = book["focused"].as_u64();
-            let shows = workspace.group_shows(group, None).or_else(|| {
+            let shows = workspace.group_shows_anywhere(store, group, None).or_else(|| {
                 charts::panes(&book).iter().find(|pane| pane["id"].as_u64() == focused).and_then(|pane| pane.showing())
             });
             let target = workspace.book_mut(at)?;
@@ -2530,7 +2544,7 @@ fn chart_verb(
             if group != from.group() {
                 links::set_group(&mut copy, group);
                 joined = format!(", on {group}");
-                if let Some((symbol, suffix)) = workspace.group_shows(group, None) {
+                if let Some((symbol, suffix)) = workspace.group_shows_anywhere(store, group, None) {
                     Chart::take(&mut copy, &symbol, suffix.as_deref());
                     joined.push_str(&format!(" showing {}", spell(&symbol, suffix.as_deref())));
                 }
@@ -2713,7 +2727,7 @@ fn chart_set(
     // What a group it joins shows, wherever its charts are, read before this
     // chart is on it.
     let joined = group.filter(|group| *group != was && group.is_linked());
-    let joined_shows = joined.and_then(|group| workspace.group_shows(group, Some((at, pane))));
+    let joined_shows = joined.and_then(|group| workspace.group_shows_anywhere(store, group, Some((at, pane))));
 
     let target = workspace.book_mut(at)?;
     let Some(chart) = charts::pane_mut(target, pane) else {
@@ -2944,7 +2958,7 @@ fn chart_set(
     let mut shows = None;
     match (&symbol, joined_shows) {
         (Some(symbol), _) => {
-            moved = workspace.move_group(now, symbol, suffix.as_deref());
+            moved = workspace.move_group(store, now, symbol, suffix.as_deref());
             shows = Some(spell(symbol, suffix.as_deref()));
         }
         (None, Some((symbol, suffix))) => {
@@ -7551,7 +7565,7 @@ fn book_template_verb(
                 let charts = crate::templates::all(store);
                 let mut next = workspace.next_pane();
                 let group = links::rail_of(workspace.book(at)?);
-                let shows = workspace.group_shows(group, None);
+                let shows = workspace.group_shows_anywhere(store, group, None);
                 let target = workspace.book_mut(at)?;
                 if !bt::apply(target, &chosen.shape, &charts, &mut next, None, group, shows.as_ref()) {
                     return Err(Fault::new(
@@ -10677,6 +10691,60 @@ mod tests {
         assert_eq!(json_of(&run("links list --json", &store))["groups"][0]["rails"], json!([{"chartbook": "Chips"}]));
         // With no window open, the chartbook showing is not to be guessed.
         assert_eq!(run("rail link 2", &store).code, super::super::EXIT_NO_WINDOW);
+    }
+
+    /// With no app running, a group moved in one window moves its charts in
+    /// every window written down, a chart joining a group takes what it
+    /// shows in another window, and a chart template or chartbook template
+    /// changed from one window reaches the charts and chartbooks of every
+    /// other.
+    #[test]
+    fn groups_and_templates_reach_every_window_written_down() {
+        let store = bare();
+        let at = |window: u64, line: &str| {
+            let args: Vec<String> = std::iter::once("omacharts".to_string())
+                .chain(line.split_whitespace().map(String::from))
+                .chain(["--window".to_string(), window.to_string()])
+                .collect();
+            let out = super::super::run(&args, &store, None, &super::super::Here);
+            assert_eq!(out.code, 0, "{line} in window {window}: {}", out.err);
+            out.out
+        };
+        crate::windows::update(&store, 1, |_| {});
+        crate::windows::update(&store, 2, |_| {});
+        at(1, "chartbook create Trading --symbol ES --switch");
+        at(2, "chartbook create Other --symbol NQ --switch");
+        at(2, "chartbook link 2 Other");
+        let listed = |window: u64, book: &str| json_of(&Outcome::ok(at(window, &format!("chart list --book {book} --json"))));
+
+        // Moved in window 1, Group 1 stays there; joined from window 2, it
+        // brings ES, and from then on moves with window 1's.
+        at(1, "chart set --book Trading --chart pos:0 --symbol CL");
+        assert_eq!(listed(2, "Other")["charts"][0]["symbol"], "NQ");
+        let joined = at(2, "chart set --book Other --chart pos:0 --link 1");
+        assert!(joined.contains("now showing CL"), "{joined}");
+        let moved = at(1, "chart set --book Trading --chart pos:0 --symbol GC");
+        assert!(moved.contains("1 other chart in Group 1 now shows GC"), "{moved}");
+        assert_eq!(listed(2, "Other")["charts"][0]["symbol"], "GC");
+
+        // A study added to a chart template from window 1 reaches window 2.
+        at(1, "template create Swing");
+        at(2, "chart set --book Other --chart pos:0 --template Swing");
+        at(1, "template indicator add Swing rsi");
+        let indicators = json_of(&Outcome::ok(at(2, "chart indicator list --book Other --chart pos:0 --json")));
+        assert_eq!(indicators["indicators"][0]["kind"], "rsi", "{indicators}");
+
+        // A chartbook on a chartbook template split in window 1: window 2's
+        // chartbook on it follows.
+        at(1, "chartbook template save Pair --book Trading");
+        at(2, "chartbook template apply Pair --book Other");
+        at(1, "chart split horizontal --book Trading");
+        assert_eq!(listed(2, "Other")["charts"].as_array().map(Vec::len), Some(2));
+
+        // Deleting it lets go of every window's chartbook on it.
+        at(1, "chartbook template delete Pair");
+        let other = Workspace::load_of(&store, 2);
+        assert!(crate::book_templates::linked(&other.books()[0]).is_none());
     }
 
     /// Which list the rail shows is written down against whichever book was

@@ -376,6 +376,11 @@ pub trait Live {
 
     /// Read the arrangement back and rebuild from it.
     fn reload_workspace(&self);
+    /// Read back the arrangements of windows `ids`, other than this one,
+    /// after a link group or a template a command changed reached them:
+    /// with `indicators`, only indicators changed, drawn again in place.
+    /// Nothing to do without a window.
+    fn refresh_windows(&self, _ids: &[crate::windows::Id], _indicators: bool) {}
     /// Read every window's arrangement back, after a command replaced them
     /// all: a backup put back.
     fn reload_every_workspace(&self) {
@@ -1669,6 +1674,17 @@ impl Live for Rc<crate::ui::Window> {
 
     fn reload_every_workspace(&self) {
         self.shared().each(crate::ui::Window::reload_workspace);
+    }
+
+    fn refresh_windows(&self, ids: &[crate::windows::Id], indicators: bool) {
+        for id in ids.iter().filter(|id| **id != crate::ui::Window::window_id(self)) {
+            if let Some(window) = self.shared().window_by_id(*id) {
+                match indicators {
+                    true => window.adopt_indicators(),
+                    false => window.reload_workspace(),
+                }
+            }
+        }
     }
 
     fn adopt_indicators(&self) {

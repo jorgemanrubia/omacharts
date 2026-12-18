@@ -499,6 +499,11 @@ pub fn follow(
         if Some(at) == except || linked(book) != Some(id) {
             continue;
         }
+        // One already in the shape has nothing to follow: a book another
+        // window carried this change into, reached again.
+        if capture(book).is_some_and(|now| now.same(shape)) {
+            continue;
+        }
         // Following is not taking: a chart that filled the window, and is
         // still there, still fills it when the book is opened.
         let maximized = book["maximized"].clone();
@@ -513,6 +518,19 @@ pub fn follow(
     changed
 }
 
+/// A change one book carried into its chartbook template, for the books of
+/// the other windows to follow the way the books of its own did.
+#[derive(Clone, Debug)]
+pub struct Carried {
+    /// The template it changed.
+    pub template: u32,
+    /// Where each chart of the new arrangement came from in the old one,
+    /// when that could be told: see [`Origin`].
+    pub origins: Option<Vec<Origin>>,
+    /// How many other books of its own it changed.
+    pub changed: usize,
+}
+
 /// Carry a change to the book at `at` into the template it is on, and from
 /// there into every other book on it. How many other books changed.
 ///
@@ -525,12 +543,18 @@ pub fn follow(
 /// as it writes its own, so a chart split from either reaches the same books
 /// the same way.
 pub fn carry(store: &Store, books: &mut [Value], at: usize, before: &[u32]) -> usize {
-    let Some(id) = books.get(at).and_then(linked) else { return 0 };
-    let Some(template) = get(store, id) else { return 0 };
-    let Some(book) = books.get(at) else { return 0 };
-    let Some(shape) = capture(book) else { return 0 };
+    carry_out(store, books, at, before).map_or(0, |carried| carried.changed)
+}
+
+/// [`carry`], saying what it carried for [`follow_carried`] to take to the
+/// books of every other window. Nothing when the template did not change.
+pub fn carry_out(store: &Store, books: &mut [Value], at: usize, before: &[u32]) -> Option<Carried> {
+    let id = books.get(at).and_then(linked)?;
+    let template = get(store, id)?;
+    let book = books.get(at)?;
+    let shape = capture(book)?;
     if shape.same(&template.shape) {
-        return 0;
+        return None;
     }
     // With nothing to say what the book was — one just made, or one whose
     // tree could not be read — the change is read by position. Read by ids
@@ -542,7 +566,17 @@ pub fn carry(store: &Store, books: &mut [Value], at: usize, before: &[u32]) -> u
     };
     replace(store, id, shape.clone());
     let charts = crate::templates::all(store);
-    follow(books, id, &shape, &charts, Some(at), origins.as_deref(), &crate::links::rail_of)
+    let changed = follow(books, id, &shape, &charts, Some(at), origins.as_deref(), &crate::links::rail_of);
+    Some(Carried { template: id, origins, changed })
+}
+
+/// Bring the books of another window on the template `carried` changed to
+/// what it holds now, the way the books of the window that changed it
+/// went. How many changed.
+pub fn follow_carried(store: &Store, books: &mut [Value], carried: &Carried) -> usize {
+    let Some(template) = get(store, carried.template) else { return 0 };
+    let charts = crate::templates::all(store);
+    follow(books, carried.template, &template.shape, &charts, None, carried.origins.as_deref(), &crate::links::rail_of)
 }
 
 /// The ids of a stored book's charts, in layout order.
