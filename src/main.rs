@@ -12,7 +12,7 @@ use omacharts::cli;
 use omacharts::log_words;
 use omacharts::store::Store;
 use omacharts::ui::window::NotShown;
-use omacharts::ui::{Shared, Window};
+use omacharts::ui::Shared;
 
 use omacharts::APP_ID;
 
@@ -42,12 +42,12 @@ fn run() -> glib::ExitCode {
     // process charts from, and nothing after this point has to know it
     // exists. `launch` keeps them, because a second invocation's arguments
     // are handed to the window and the flag has an answer to earn there too.
-    let mut args = match cli::peel_launch(&launch) {
+    let (mut args, window_named) = match cli::peel_launch(&launch) {
         Ok(peeled) => {
             if let Some(feed) = peeled.provider {
                 omacharts::feeds::use_for_this_launch(feed);
             }
-            peeled.args
+            (peeled.args, peeled.window)
         }
         Err(fault) => {
             omacharts::update::not_a_window();
@@ -104,7 +104,7 @@ fn run() -> glib::ExitCode {
         // What the flags switch, as a window would read them: a feed behind
         // one is there for the command only while it is on.
         omacharts::features::adopt(&store);
-        return report(cli::run(&args, &store, None, &cli::Here));
+        return report(cli::run_for(&args, &store, None, &cli::Here, window_named.as_deref()));
     }
     if let Some(code) = peel_off(&args).filter(|_| !cli::is_command(&args)) {
         return code;
@@ -154,8 +154,8 @@ fn run() -> glib::ExitCode {
         // process: `omacharts --provider tos NVDA` typed at a terminal with a
         // window already open arrives here, and `tos` must not be read as a
         // second symbol.
-        let (args, asked_for, in_list) = match cli::peel_launch(&given) {
-            Ok(peeled) => (peeled.args, peeled.provider, peeled.watchlist),
+        let (args, asked_for, in_list, named) = match cli::peel_launch(&given) {
+            Ok(peeled) => (peeled.args, peeled.provider, peeled.watchlist, peeled.window),
             Err(fault) => {
                 command_line.printerr_literal(&format!("omacharts: {}\n", fault.message));
                 return glib::ExitCode::from(fault.code);
@@ -233,9 +233,10 @@ fn run() -> glib::ExitCode {
                 }
             };
             let opened = Shared::new(Rc::new(store));
-            // Today one window. A second is one more `Window::build` on the
-            // same app: it draws on the same feeds, sessions and store.
-            Window::build(app, &opened);
+            // Every window that was open when the app last quit, each as it
+            // was left, or one new one. They draw on the same feeds,
+            // sessions and store.
+            opened.open_windows(app);
             // Behind the first frame, and on threads of their own: the
             // backups, and a minute in the cache sweep when one is due.
             opened.keep_house();
@@ -245,9 +246,18 @@ fn run() -> glib::ExitCode {
         let Some(shared) = shared.borrow().clone() else {
             return glib::ExitCode::FAILURE;
         };
-        // What arrives is for the window used last.
-        let Some(window) = shared.last_used() else {
-            return glib::ExitCode::FAILURE;
+        // What arrives is for the window used last, or the one `--window`
+        // names among those open.
+        let window = match named.as_deref().map(|named| shared.window_named(named)) {
+            Some(Ok(window)) => window,
+            Some(Err(fault)) => {
+                command_line.printerr_literal(&format!("omacharts: {}\n", fault.message));
+                return glib::ExitCode::from(fault.code);
+            }
+            None => match shared.last_used() {
+                Some(window) => window,
+                None => return glib::ExitCode::FAILURE,
+            },
         };
 
         // A window already on screen switches to the feed it was asked for,

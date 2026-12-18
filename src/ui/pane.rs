@@ -775,8 +775,25 @@ impl ChartPane {
         let (legend_box, legend_row, strip_row, corner_box, strip_part) =
             (legend.clone(), bar.clone(), top.clone(), corner.clone(), strip.clone());
         let (lone_title, untitled, typed) = (title_part.clone(), title_button.clone(), title_entry.clone());
+        let dot = link.button.clone();
         overlay.connect_get_child_position(move |overlay, child| {
             let natural = |w: &gtk::Widget| w.preferred_size().1.width();
+            // On a narrow chart the header's line runs under the corner, and
+            // a group's dot, which stays up at rest, would sit on its change.
+            // There it waits for the pointer, as an Unlinked chart's does,
+            // and the line is read whole.
+            if child == corner_box.upcast_ref::<gtk::Widget>() {
+                let line_ends = legend_box.margin_start() + natural(legend_row.upcast_ref());
+                let dot_starts = overlay.width() - corner_box.margin_end() - natural(dot.upcast_ref());
+                let crowded = overlay.width() > 0 && line_ends + STRIP_GAP > dot_starts;
+                if dot.has_css_class(CROWDED) != crowded {
+                    match crowded {
+                        true => dot.add_css_class(CROWDED),
+                        false => dot.remove_css_class(CROWDED),
+                    }
+                }
+                return None;
+            }
             if child == legend_box.upcast_ref::<gtk::Widget>()
                 && strip_part.parent().is_some_and(|parent| parent == legend_row)
             {
@@ -1801,6 +1818,10 @@ fn center_place(width: i32, left: i32, center: i32, right: i32, spans: bool) -> 
 
 /// The air the strip keeps from what is beside it.
 const STRIP_GAP: i32 = 8;
+
+/// The class a group's dot wears while the header's line reaches under it:
+/// it waits for the pointer, as an Unlinked chart's does.
+pub const CROWDED: &str = "crowded";
 
 /// Two arrows on a diagonal, pointing away from each other — and, once the
 /// chart has the window to itself, back towards each other.

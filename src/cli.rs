@@ -37,6 +37,7 @@ pub mod skill;
 pub mod spec;
 pub mod trading;
 pub mod transfer;
+pub mod windows;
 
 /// What the shell is told. Documented in `doc/cli.md` and in the JSON
 /// surface, because an agent cannot read a message — only this.
@@ -273,6 +274,46 @@ pub trait Live {
     /// Write the arrangement out now, so a command about to read or change it
     /// sees what is on screen.
     fn flush_workspace(&self);
+    /// Write every window's arrangement out now, for a command that reads
+    /// them all.
+    fn flush_every_workspace(&self) {
+        self.flush_workspace();
+    }
+    /// Which window this is, among those written down: see
+    /// [`crate::windows`]. Nothing for a stand-in that is none.
+    fn window_id(&self) -> Option<crate::windows::Id> {
+        None
+    }
+    /// What this window is called, as its title bar says.
+    fn window_title(&self) -> Option<String> {
+        None
+    }
+    /// How many windows are open.
+    fn window_count(&self) -> usize {
+        1
+    }
+    /// Every window open, in the order they were opened.
+    fn windows(&self) -> Vec<WindowInfo> {
+        Vec::new()
+    }
+    /// Open a copy of this window, as New window does, with `title` as its
+    /// own: its id and title.
+    fn new_window(&self, _title: Option<&str>) -> Result<crate::windows::Named, Fault> {
+        Err(Fault::no_window("window to copy"))
+    }
+    /// Give window `id` a title of its own, or with `None` the automatic one
+    /// again: what it is called now.
+    fn rename_window(&self, _id: crate::windows::Id, _title: Option<&str>) -> Result<String, Fault> {
+        Err(Fault::no_window("window"))
+    }
+    /// Close window `id` and forget it, as Close window does.
+    fn close_window(&self, _id: crate::windows::Id) -> Result<(), Fault> {
+        Err(Fault::no_window("window"))
+    }
+    /// Raise window `id`.
+    fn focus_window(&self, _id: crate::windows::Id) -> Result<(), Fault> {
+        Err(Fault::no_window("window"))
+    }
     /// What is selected on chart `pane` of the chartbook on screen: held by
     /// the window and nowhere else, so nothing without one.
     fn selection(&self, _pane: u32) -> Option<Selection> {
@@ -346,9 +387,21 @@ pub trait Live {
     fn reload_watchlists(&self);
     /// Re-read the theme and bar scheme, and repaint.
     fn adopt_theming(&self);
-    /// Chart from the feed the settings now name, if it is not the one on
-    /// screen. Nothing to do without a window.
+    /// Chart from the feeds each window charts from, as the settings now
+    /// have them, in every window: what a login or a feed set up changes.
+    /// Nothing to do without a window.
     fn adopt_feed(&self) {}
+    /// This window charts from the order the settings now name, which a
+    /// command has just chosen for it, and every other window from the one
+    /// it charted from. Nothing to do without a window.
+    fn adopt_feed_order(&self) {
+        self.adopt_feed();
+    }
+    /// This window trades in `account`, by its key, which is the default
+    /// for new windows now too; every other window keeps the account it
+    /// trades in. Nothing to do without a window: see
+    /// [`crate::windows::choose_account`].
+    fn choose_account(&self, _account: &str) {}
     /// Show the header the settings now name on every chart on screen.
     /// Nothing to do without a window.
     fn adopt_header(&self) {}
@@ -510,6 +563,19 @@ pub trait Live {
     }
 }
 
+/// A window, as `omacharts windows` lists it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WindowInfo {
+    pub id: crate::windows::Id,
+    pub title: String,
+    /// Whether the title is its own, rather than the focused chart's symbol.
+    pub custom: bool,
+    /// The chartbook it is showing.
+    pub chartbook: String,
+    /// Whether it is the one used last, which a command acts on.
+    pub last_used: bool,
+}
+
 /// A command line with its launch options taken off, and what they said.
 #[derive(Debug)]
 pub struct Launched {
@@ -522,6 +588,9 @@ pub struct Launched {
     /// store by [`watchlist_named`] where there is one: peeling happens
     /// before any database is open.
     pub watchlist: Option<String>,
+    /// The window `--window` named, as typed: resolved against the windows
+    /// open, or with none open, the windows written down.
+    pub window: Option<String>,
 }
 
 /// Takes the options in [`spec::LAUNCH`] off a command line.
@@ -542,6 +611,7 @@ pub fn peel_launch(args: &[String]) -> Result<Launched, Fault> {
     let mut kept: Vec<String> = Vec::with_capacity(args.len());
     let mut provider = None;
     let mut watchlist = None;
+    let mut window = None;
     let mut rest = args.iter();
 
     while let Some(arg) = rest.next() {
@@ -563,6 +633,7 @@ pub fn peel_launch(args: &[String]) -> Result<Launched, Fault> {
         match option.long {
             "provider" => provider = Some(feed_named(&value)?),
             "watchlist" => watchlist = Some(value),
+            "window" => window = Some(value),
             // Unreachable while every entry in LAUNCH has an arm, and the
             // compiler cannot know that. A new launch option lands here.
             other => return Err(Fault::usage(format!("--{other} is not handled"))),
@@ -580,7 +651,7 @@ pub fn peel_launch(args: &[String]) -> Result<Launched, Fault> {
         ));
     }
 
-    Ok(Launched { args: kept, provider, watchlist })
+    Ok(Launched { args: kept, provider, watchlist, window })
 }
 
 /// The watchlist `--watchlist` named, a name or `id:N`, as its id and name.
@@ -652,6 +723,95 @@ pub fn tells_the_window(args: &[String]) -> bool {
 /// same commands work with nothing running, which is what makes this usable
 /// over ssh and out of a script.
 pub fn run(args: &[String], store: &Store, live: Option<&dyn Live>, caller: &dyn Caller) -> Outcome {
+    run_for(args, store, live, caller, None)
+}
+
+/// [`run`], on the window `window` names when no window is open to say: see
+/// [`spec::LAUNCH`]'s `--window`. With one open, the caller has already
+/// picked it among the windows open, and `live` is it.
+pub fn run_for(
+    args: &[String],
+    store: &Store,
+    live: Option<&dyn Live>,
+    caller: &dyn Caller,
+    window: Option<&str>,
+) -> Outcome {
+    let target = match (live.and_then(Live::window_id), window) {
+        (Some(id), _) => Some(id),
+        (None, Some(named)) => match pick_window(&crate::windows::named(store), named) {
+            Ok(id) => Some(id),
+            Err(fault) => return Outcome::failed(fault),
+        },
+        (None, None) => None,
+    };
+    let before = charts::aim(target);
+    let mut outcome = run_aimed(args, store, live, caller);
+    charts::aim(before);
+    if outcome.code == EXIT_OK && names_its_window(args) {
+        name_the_window(&mut outcome, store, live, target);
+    }
+    outcome
+}
+
+/// The window `selector` names among `windows`, or why none does.
+pub fn pick_window(windows: &[crate::windows::Named], selector: &str) -> Result<crate::windows::Id, Fault> {
+    crate::windows::pick(windows, selector).map_err(|why| match why {
+        crate::windows::NotFound::None => Fault::not_found(format!(
+            "no window is called {selector:?}; `omacharts windows` lists them"
+        )),
+        crate::windows::NotFound::Several(several) => Fault::ambiguous(format!(
+            "{} windows are called {selector:?}: {}; name one by its id",
+            several.len(),
+            several.iter().map(|window| format!("id {}", window.id)).collect::<Vec<_>>().join(" and ")
+        )),
+    })
+}
+
+/// Does this command act on one window, and so say which in its answer?
+/// The chart and chartbook commands, and the feed and trading ones, which
+/// a window chooses for itself.
+fn names_its_window(args: &[String]) -> bool {
+    let words: Vec<&str> = args.iter().skip(1).map(String::as_str).filter(|word| !word.starts_with('-')).collect();
+    match words.as_slice() {
+        ["chart" | "chartbook" | "trading", ..] => true,
+        ["config", "set", key, ..] => *key == crate::feeds::SETTING || *key == crate::feeds::ONE_FEED,
+        _ => false,
+    }
+}
+
+/// Say which window a command acted on, once there is more than one it
+/// could have been: "…, window NQ" on a line, or a `window` field in an
+/// object of JSON. With one window there is no wrong one to catch it going
+/// to, and the answer is as it always was.
+fn name_the_window(outcome: &mut Outcome, store: &Store, live: Option<&dyn Live>, target: Option<crate::windows::Id>) {
+    let (count, id, title) = match live {
+        Some(live) => (live.window_count(), live.window_id(), live.window_title()),
+        None => {
+            let id = target.or_else(|| crate::windows::last_used(store));
+            let title = id.and_then(|id| crate::windows::entry(store, id)).map(|entry| crate::windows::title(&entry));
+            (crate::windows::entries(store).len(), id, title)
+        }
+    };
+    let (Some(id), Some(title)) = (id, title) else { return };
+    if count < 2 || outcome.out.trim().is_empty() {
+        return;
+    }
+    let text = outcome.out.trim_end();
+    if let Ok(serde_json::Value::Object(mut fields)) = serde_json::from_str::<serde_json::Value>(text) {
+        fields.insert("window".into(), serde_json::json!({"id": id, "title": title}));
+        outcome.out = format!("{}\n", serde_json::Value::Object(fields));
+        return;
+    }
+    if text.starts_with('{') || text.starts_with('[') {
+        return;
+    }
+    outcome.out = match text.contains('\n') {
+        false => format!("{text}, window {title}\n"),
+        true => format!("window {title} (id {id})\n{text}\n"),
+    };
+}
+
+fn run_aimed(args: &[String], store: &Store, live: Option<&dyn Live>, caller: &dyn Caller) -> Outcome {
     // A command runs inside the window when there is one, and a panic there
     // does not merely fail: GLib calls us from C, so unwinding through that
     // frame aborts the process. The window goes, and the arrangement somebody
@@ -1417,6 +1577,57 @@ impl Live for Rc<crate::ui::Window> {
         crate::ui::Window::save_workspace(self);
     }
 
+    fn flush_every_workspace(&self) {
+        for window in self.shared().windows() {
+            window.save_workspace();
+        }
+    }
+
+    fn window_id(&self) -> Option<crate::windows::Id> {
+        Some(crate::ui::Window::window_id(self))
+    }
+
+    fn window_title(&self) -> Option<String> {
+        Some(crate::ui::Window::title(self))
+    }
+
+    fn window_count(&self) -> usize {
+        self.shared().windows().len()
+    }
+
+    fn windows(&self) -> Vec<WindowInfo> {
+        self.shared().window_infos()
+    }
+
+    fn new_window(&self, title: Option<&str>) -> Result<crate::windows::Named, Fault> {
+        let made = crate::ui::Window::new_window(self)
+            .ok_or_else(|| Fault::new(EXIT_ERROR, "the window could not be copied".into()))?;
+        if let Some(title) = title {
+            made.rename(Some(title));
+        }
+        Ok(crate::windows::Named { id: crate::ui::Window::window_id(&made), title: crate::ui::Window::title(&made) })
+    }
+
+    fn rename_window(&self, id: crate::windows::Id, title: Option<&str>) -> Result<String, Fault> {
+        let window = self.shared().window_by_id(id).ok_or_else(|| Fault::not_found(format!("no window {id} is open")))?;
+        window.rename(title);
+        Ok(window.title())
+    }
+
+    fn close_window(&self, id: crate::windows::Id) -> Result<(), Fault> {
+        let window = self.shared().window_by_id(id).ok_or_else(|| Fault::not_found(format!("no window {id} is open")))?;
+        // After the answer has gone back: closing the last window ends the
+        // app, and the terminal that asked is still waiting to hear.
+        gtk::glib::idle_add_local_once(move || gtk::prelude::GtkWindowExt::close(&window.window));
+        Ok(())
+    }
+
+    fn focus_window(&self, id: crate::windows::Id) -> Result<(), Fault> {
+        let window = self.shared().window_by_id(id).ok_or_else(|| Fault::not_found(format!("no window {id} is open")))?;
+        window.raise();
+        Ok(())
+    }
+
     fn reload_workspace(&self) {
         crate::ui::Window::reload_workspace(self);
     }
@@ -1425,24 +1636,34 @@ impl Live for Rc<crate::ui::Window> {
         crate::ui::Window::adopt_indicators(self);
     }
 
+    // What a command changes for the whole app reaches every window.
+
     fn reload_watchlists(&self) {
-        crate::ui::Window::reload_watchlists(self);
+        self.shared().each(crate::ui::Window::reload_watchlists);
     }
 
     fn adopt_theming(&self) {
-        crate::ui::Window::adopt_theming(self);
+        self.shared().adopt_theming();
     }
 
     fn adopt_feed(&self) {
-        crate::ui::Window::adopt_feed(self);
+        self.shared().adopt_feeds(None);
+    }
+
+    fn adopt_feed_order(&self) {
+        self.shared().adopt_feeds(Some(self));
+    }
+
+    fn choose_account(&self, account: &str) {
+        crate::ui::Window::choose_account_here(self, account);
     }
 
     fn adopt_header(&self) {
-        crate::ui::Window::apply_header(self);
+        self.shared().each(crate::ui::Window::apply_header);
     }
 
     fn adopt_clock(&self) {
-        crate::ui::Window::adopt_clock(self);
+        self.shared().each(crate::ui::Window::adopt_clock);
     }
 
     fn adopt_zoom(&self) {
@@ -1450,15 +1671,15 @@ impl Live for Rc<crate::ui::Window> {
     }
 
     fn adopt_timeframes(&self) {
-        crate::ui::Window::adopt_timeframes(self);
+        self.shared().each(crate::ui::Window::adopt_timeframes);
     }
 
     fn adopt_pnl(&self) {
-        crate::ui::Window::adopt_pnl_display(self);
+        self.shared().each(crate::ui::Window::adopt_pnl_display);
     }
 
     fn adopt_features(&self) {
-        crate::ui::Window::adopt_features(self);
+        self.shared().each(crate::ui::Window::adopt_features);
     }
 
     fn show_sidebar(&self, shown: bool) {
@@ -1529,7 +1750,7 @@ impl Live for Rc<crate::ui::Window> {
     }
 
     fn adopt_trading(&self) {
-        crate::ui::Window::adopt_trading_settings(self);
+        self.shared().each(crate::ui::Window::adopt_trading_settings);
     }
 
     fn trade(&self, act: trading::Act) -> Result<trading::Said, Fault> {

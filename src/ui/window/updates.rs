@@ -156,8 +156,15 @@ impl Window {
         notice.revealer.set_margin_bottom(12 + strip + self.trading_clearance() + error);
     }
 
+    /// Put the notice away, in every window: it is the app's news, and
+    /// dismissed once it is dismissed.
     fn dismiss_update(&self) {
         self.shared.said.update_dismissed.set(self.shared.said.update_shown.take());
+        self.shared.each(|window| window.take_update_notice());
+        self.take_update_notice();
+    }
+
+    fn take_update_notice(&self) {
         let notice = self.messages.update.borrow_mut().take();
         if let (Some(notice), Some(overlay)) = (notice, self.trade.overlay.borrow().as_ref()) {
             overlay.remove_overlay(&notice.revealer);
@@ -176,17 +183,17 @@ impl Window {
             self.say(crate::log_words::trouble("Updates", "Could not restart", &error));
             return;
         }
-        self.close_dialogs();
-        let Some(app) = self.window.application() else { return };
-        let main: gtk::Window = self.window.clone().upcast();
-        for window in app.windows().into_iter().filter(|window| *window != main) {
+        let app = self.window.application();
+        // Every window, each kept to open again in the new process.
+        self.shared.quit();
+        // And whatever else the app has up: the Log, About.
+        for window in app.map(|app| app.windows()).unwrap_or_default() {
             window.close();
         }
-        self.window.close();
     }
 
     /// Every dialog open over the window, at once and without asking.
-    fn close_dialogs(&self) {
+    pub(super) fn close_dialogs(&self) {
         while let Some(dialog) = self.window.visible_dialog() {
             dialog.force_close();
             // Gone at once; were it still up, trying again would not help.

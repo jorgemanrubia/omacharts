@@ -30,6 +30,7 @@ pub mod launch;
 pub mod listings;
 pub mod trading;
 pub mod update;
+pub mod windows;
 pub mod zoom;
 pub mod ui;
 

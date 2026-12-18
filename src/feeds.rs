@@ -178,11 +178,16 @@ pub fn order(store: &Store) -> Vec<String> {
 /// be asked for bars. Cheap: building them connects to nothing. See
 /// `omacharts_engine::providers`.
 pub fn ordered(store: &Store) -> Vec<Box<dyn Provider>> {
-    let order = order(store);
+    ordered_as(store, &order(store))
+}
+
+/// The feeds of `order`, top first, as [`ordered`] makes them: what a
+/// window with an order of its own charts from.
+pub fn ordered_as(store: &Store, order: &[String]) -> Vec<Box<dyn Provider>> {
     if order.iter().any(|id| of_a_login(id) || providers::listed(id).is_some_and(|feed| trades(feed) || kept_here(feed))) {
         remember_logins(store);
     }
-    providers::ordered(&order)
+    providers::ordered(order)
 }
 
 /// The setting what feeds are set up with lives in: a JSON object of what

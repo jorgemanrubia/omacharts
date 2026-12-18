@@ -525,7 +525,8 @@ entry.chart-title-entry > text { margin: 0; }
    the rail's band. Either stays up while its menu is open, when the pointer
    has left for the menu. */
 .legend-gear,
-.legend-link.quiet {
+.legend-link.quiet,
+.legend-link.crowded {
   opacity: 0;
   transition: opacity 120ms ease-out;
 }
@@ -533,6 +534,11 @@ entry.chart-title-entry > text { margin: 0; }
 .chart-pane:hover .legend-link.quiet,
 .rail-band:hover .legend-link.quiet,
 .legend-link.quiet.open { opacity: 0.45; }
+/* A group's dot on a chart too narrow for it beside the header's line
+   (see `pane::CROWDED`) waits for the pointer too, and then shows whole:
+   it is telling you something. */
+.chart-pane:hover .legend-link.crowded:not(.quiet),
+.legend-link.crowded.open:not(.quiet) { opacity: 1; }
 .chart-pane:hover .legend-gear:hover,
 .chart-pane:hover .legend-link.quiet:hover,
 .rail-band:hover .legend-link.quiet:hover { opacity: 1; }
@@ -595,6 +601,7 @@ entry.chart-title-entry > text { margin: 0; }
 .hushed .chart-pane:hover .legend-gear:hover,
 .hushed .chart-pane:hover .legend-link.quiet:not(.open),
 .hushed .chart-pane:hover .legend-link.quiet:not(.open):hover,
+.hushed .chart-pane:hover .legend-link.crowded:not(.open),
 .hushed .chart-pane:hover .pane-expand,
 .hushed .chart-pane:hover .pane-expand:hover { opacity: 0; }
 

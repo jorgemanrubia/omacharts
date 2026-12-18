@@ -17,18 +17,41 @@ use crate::store::Store;
 
 use super::{Fault, EXIT_ERROR, EXIT_NOT_FOUND};
 
-/// Where the arrangement is kept. The same key the window writes.
-const SETTING: &str = "workspace";
+thread_local! {
+    /// The window the command running now acts on, when something said
+    /// which: see [`aim`].
+    static TARGET: std::cell::Cell<Option<crate::windows::Id>> = const { std::cell::Cell::new(None) };
+}
 
+/// Point the command about to run at window `id`, or with `None` at the one
+/// used last, and say what it was pointed at before, to be put back.
+pub fn aim(id: Option<crate::windows::Id>) -> Option<crate::windows::Id> {
+    TARGET.with(|target| target.replace(id))
+}
+
+/// The window the command running now acts on: the one it was pointed at,
+/// otherwise the one used last, otherwise the first there will be.
+pub fn target(store: &Store) -> crate::windows::Id {
+    TARGET.with(|target| target.get()).or_else(|| crate::windows::last_used(store)).unwrap_or(1)
+}
+
+/// The arrangement of one window's charts: see [`crate::windows`].
 pub struct Workspace {
     pub value: Value,
+    /// Whose: where it was read from, and is written back to.
+    pub window: crate::windows::Id,
 }
 
 impl Workspace {
-    /// Read what the window last wrote, or an empty arrangement.
+    /// Read what the window the command acts on last wrote, or an empty
+    /// arrangement.
     pub fn load(store: &Store) -> Workspace {
-        let mut value = store
-            .setting(SETTING)
+        Workspace::load_of(store, target(store))
+    }
+
+    /// Read what window `window` last wrote, or an empty arrangement.
+    pub fn load_of(store: &Store, window: crate::windows::Id) -> Workspace {
+        let mut value = crate::windows::workspace_json(store, window)
             .and_then(|json| serde_json::from_str::<Value>(&json).ok())
             .filter(|value| value.get("books").is_some_and(Value::is_array))
             .unwrap_or_else(|| json!({ "books": [], "active": 0 }));
@@ -36,12 +59,12 @@ impl Workspace {
         // is carried over the way the window carries it, so both read the
         // same row the same way.
         crate::links::upgrade(&mut value);
-        Workspace { value }
+        Workspace { value, window }
     }
 
     pub fn save(&mut self, store: &Store) {
         self.carry_book_templates(store);
-        store.set_setting(SETTING, &self.value.to_string());
+        crate::windows::set_workspace(store, self.window, self.value.clone());
     }
 
     /// Carry what a command changed in a chartbook on a chartbook template
@@ -58,8 +81,7 @@ impl Workspace {
         }
         // What was written before the command, which has not been written
         // over yet: each book as it was, to say how it changed.
-        let before: Vec<Value> = store
-            .setting(SETTING)
+        let before: Vec<Value> = crate::windows::workspace_json(store, self.window)
             .and_then(|json| serde_json::from_str::<Value>(&json).ok())
             .and_then(|value| value["books"].as_array().cloned())
             .unwrap_or_default();
@@ -538,6 +560,7 @@ mod tests {
                 "books": [book(vec![1, 2], json!({"leaf": 1})), book(vec![7], json!({"leaf": 7}))],
                 "active": 0,
             }),
+            window: 1,
         };
         assert_eq!(workspace.next_pane(), 8);
     }
@@ -564,6 +587,7 @@ mod tests {
     fn a_chartbook_nobody_renamed_answers_to_its_position() {
         let workspace = Workspace {
             value: json!({"books": [book(vec![1], json!({"leaf": 1}))], "active": 0}),
+            window: 1,
         };
         assert_eq!(workspace.name_of(0), "Chartbook 1");
         assert_eq!(workspace.find("chartbook 1").unwrap(), 0);
@@ -575,6 +599,7 @@ mod tests {
         named["name"] = json!("Macro");
         let workspace = Workspace {
             value: json!({"books": [named.clone(), named], "active": 0}),
+            window: 1,
         };
         let fault = workspace.find("Macro").unwrap_err();
         assert!(fault.message.contains("id:0"), "{}", fault.message);
@@ -587,7 +612,7 @@ mod tests {
     fn editing_a_chartbook_keeps_fields_this_version_knows_nothing_about() {
         let store = Store::memory().unwrap();
         store.set_setting(
-            SETTING,
+            crate::windows::LEGACY,
             &json!({
                 "books": [{
                     "name": "Macro",

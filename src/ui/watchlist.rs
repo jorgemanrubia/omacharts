@@ -1288,10 +1288,12 @@ impl Watchlist {
         let keys = gtk::EventControllerKey::new();
         let this = self.clone();
         keys.connect_key_pressed(move |_, key, _, state| {
-            let wanted = gtk::gdk::ModifierType::CONTROL_MASK | gtk::gdk::ModifierType::SHIFT_MASK;
-            if !matches!(key, gtk::gdk::Key::n | gtk::gdk::Key::N)
-                || !state.contains(wanted)
-            {
+            // Exactly Ctrl and Shift: with Alt as well it is New window.
+            use gtk::gdk::ModifierType;
+            let wanted = ModifierType::CONTROL_MASK | ModifierType::SHIFT_MASK;
+            let held = state
+                & (ModifierType::CONTROL_MASK | ModifierType::SHIFT_MASK | ModifierType::ALT_MASK | ModifierType::SUPER_MASK);
+            if !matches!(key, gtk::gdk::Key::n | gtk::gdk::Key::N) || held != wanted {
                 return glib::Propagation::Proceed;
             }
             this.prompt_new_section(&this.list);

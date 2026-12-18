@@ -62,6 +62,7 @@ mod about;
 mod repaint_tests;
 mod agent;
 mod shared;
+mod several;
 use trade::Trade;
 pub use shared::Shared;
 
@@ -195,6 +196,13 @@ const SHORTCUT_SECTIONS: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl+Alt+← →", "Previous or next chartbook"),
             ("Double-click a tab", "Rename it"),
             ("Right-click a tab", "Rename, duplicate or remove it, or its chartbook template"),
+        ],
+    ),
+    (
+        "Windows",
+        &[
+            ("Ctrl+Alt+Shift+N", "New window, a copy of this one"),
+            ("Ctrl+Alt+Shift+R", "Rename this window"),
         ],
     ),
     (
@@ -500,9 +508,9 @@ mod tests {
         let book = book_of("Futures", vec![pinned, stored_pane(2, "NQ", LinkGroup::Unlinked)]);
         let json = serde_json::to_string(&Workspace { books: vec![book], active: 0 }).unwrap();
         assert_eq!(json.matches("\"source\"").count(), 1, "only the chosen one is written: {json}");
-        store.set_setting(SETTING_WORKSPACE, &json);
+        crate::windows::set_first_workspace(&store, &json);
 
-        let back = parse_workspace(&store.setting(SETTING_WORKSPACE).unwrap()).unwrap();
+        let back = parse_workspace(&crate::windows::first_workspace(&store).unwrap()).unwrap();
         let sources: Vec<Option<&str>> = back.books[0].panes.iter().map(|p| p.source.as_deref()).collect();
         assert_eq!(sources, vec![Some("rithmic"), None]);
         let old = parse_workspace(ONE_ARRANGEMENT).unwrap();
@@ -788,9 +796,9 @@ mod tests {
         bare.shows_legend = false;
         let book = book_of("Macro", vec![bare, stored_pane(2, "QQQ", LinkGroup::Unlinked)]);
         let json = serde_json::to_string(&Workspace { books: vec![book], active: 0 }).unwrap();
-        store.set_setting(SETTING_WORKSPACE, &json);
+        crate::windows::set_first_workspace(&store, &json);
 
-        let back = parse_workspace(&store.setting(SETTING_WORKSPACE).unwrap()).unwrap();
+        let back = parse_workspace(&crate::windows::first_workspace(&store).unwrap()).unwrap();
         let legends: Vec<bool> = back.books[0].panes.iter().map(|p| p.shows_legend).collect();
         assert_eq!(legends, vec![false, true]);
     }
@@ -820,9 +828,9 @@ mod tests {
         held.auto_scale = false;
         let book = book_of("Macro", vec![held, stored_pane(2, "QQQ", LinkGroup::Unlinked)]);
         let json = serde_json::to_string(&Workspace { books: vec![book], active: 0 }).unwrap();
-        store.set_setting(SETTING_WORKSPACE, &json);
+        crate::windows::set_first_workspace(&store, &json);
 
-        let back = parse_workspace(&store.setting(SETTING_WORKSPACE).unwrap()).unwrap();
+        let back = parse_workspace(&crate::windows::first_workspace(&store).unwrap()).unwrap();
         let scales: Vec<bool> = back.books[0].panes.iter().map(|p| p.auto_scale).collect();
         assert_eq!(scales, vec![false, true], "each chart keeps its own answer");
     }
@@ -839,9 +847,9 @@ mod tests {
         let book = book_of("Macro", vec![held, stored_pane(2, "QQQ", LinkGroup::Unlinked)]);
         let json = serde_json::to_string(&Workspace { books: vec![book], active: 0 }).unwrap();
         assert_eq!(json.matches("price_window").count(), 1, "only the held chart writes one");
-        store.set_setting(SETTING_WORKSPACE, &json);
+        crate::windows::set_first_workspace(&store, &json);
 
-        let back = parse_workspace(&store.setting(SETTING_WORKSPACE).unwrap()).unwrap();
+        let back = parse_workspace(&crate::windows::first_workspace(&store).unwrap()).unwrap();
         let windows: Vec<_> = back.books[0].panes.iter().map(|p| p.price_window).collect();
         assert_eq!(windows, vec![Some([412.5, 431.25]), None]);
 
@@ -993,8 +1001,8 @@ mod tests {
         held.template = Some(3);
         let book = book_of("Macro", vec![held]);
         let json = serde_json::to_string(&Workspace { books: vec![book], active: 0 }).unwrap();
-        store.set_setting(SETTING_WORKSPACE, &json);
-        let back = parse_workspace(&store.setting(SETTING_WORKSPACE).unwrap()).unwrap();
+        crate::windows::set_first_workspace(&store, &json);
+        let back = parse_workspace(&crate::windows::first_workspace(&store).unwrap()).unwrap();
         assert_eq!(back.books[0].panes[0].template, Some(3));
     }
 
@@ -1077,9 +1085,9 @@ mod tests {
         macro_book.maximized = Some(2);
         let energy = book_of("Energy", vec![stored_pane(3, "CL", LinkGroup::Unlinked)]);
         let workspace = Workspace { books: vec![macro_book, energy], active: 0 };
-        store.set_setting(SETTING_WORKSPACE, &serde_json::to_string(&workspace).unwrap());
+        crate::windows::set_first_workspace(&store, &serde_json::to_string(&workspace).unwrap());
 
-        let back = parse_workspace(&store.setting(SETTING_WORKSPACE).unwrap()).unwrap();
+        let back = parse_workspace(&crate::windows::first_workspace(&store).unwrap()).unwrap();
         assert_eq!(back.books[0].maximized, Some(2));
         assert_eq!(back.books[1].maximized, None, "the other book is left as it was");
     }
@@ -1579,7 +1587,7 @@ mod strip_window_tests {
             let store = Rc::new(Store::memory().expect("a store"));
             let first = window(&store);
             first.save_workspace();
-            let stored = || -> serde_json::Value { serde_json::from_str(&store.setting(SETTING_WORKSPACE).unwrap()).unwrap() };
+            let stored = || -> serde_json::Value { serde_json::from_str(&crate::windows::first_workspace(&store).unwrap()).unwrap() };
             let mut workspace = stored();
             let chart = &mut workspace["books"][0]["panes"][0];
             assert!(chart.get("strip_windows").is_none(), "nothing zoomed, nothing written");
@@ -1593,7 +1601,7 @@ mod strip_window_tests {
                 "8": { "kind": "cvd", "window": [-1500.0, 2500.0] },
                 "99": { "window": [1.0, 2.0] },
             });
-            store.set_setting(SETTING_WORKSPACE, &workspace.to_string());
+            crate::windows::set_first_workspace(&store, &workspace.to_string());
             drop(first);
 
             let again = window(&store);
@@ -1649,12 +1657,12 @@ mod strip_window_tests {
             let store = Rc::new(Store::memory().expect("a store"));
             let first = window(&store);
             first.save_workspace();
-            let stored = || -> serde_json::Value { serde_json::from_str(&store.setting(SETTING_WORKSPACE).unwrap()).unwrap() };
+            let stored = || -> serde_json::Value { serde_json::from_str(&crate::windows::first_workspace(&store).unwrap()).unwrap() };
             let mut workspace = stored();
             let chart = &mut workspace["books"][0]["panes"][0];
             chart["indicators"] = serde_json::json!([Indicator::new(7, omacharts_engine::IndicatorKind::Cvd)]);
             chart["strip_windows"] = serde_json::json!({ "7": [-1500.0, 2500.0] });
-            store.set_setting(SETTING_WORKSPACE, &workspace.to_string());
+            crate::windows::set_first_workspace(&store, &workspace.to_string());
             drop(first);
 
             let again = window(&store);
@@ -1675,13 +1683,13 @@ mod strip_window_tests {
             let store = Rc::new(Store::memory().expect("a store"));
             let first = window(&store);
             first.save_workspace();
-            let stored = || -> serde_json::Value { serde_json::from_str(&store.setting(SETTING_WORKSPACE).unwrap()).unwrap() };
+            let stored = || -> serde_json::Value { serde_json::from_str(&crate::windows::first_workspace(&store).unwrap()).unwrap() };
             let mut workspace = stored();
             workspace["books"][0]["name"] = serde_json::json!("Energy");
             let chart = &mut workspace["books"][0]["panes"][0];
             chart["symbol"] = serde_json::json!("NQ");
             chart["strip_windows"] = serde_json::json!("garbage");
-            store.set_setting(SETTING_WORKSPACE, &workspace.to_string());
+            crate::windows::set_first_workspace(&store, &workspace.to_string());
             drop(first);
 
             let again = window(&store);
@@ -3123,16 +3131,16 @@ mod outside_change_tests {
             assert_eq!(pane.view.held_price_window(), None);
             window.save_workspace();
             let written: serde_json::Value =
-                serde_json::from_str(&store.setting(SETTING_WORKSPACE).expect("written")).expect("a workspace");
+                serde_json::from_str(&crate::windows::first_workspace(&store).expect("written")).expect("a workspace");
             assert_eq!(written["books"][0]["panes"][0]["auto_scale"], true, "written back held");
 
             // Held again, and other prices written down for it.
             pane.view.hold_price_window(100.0, 120.0);
             window.save_workspace();
             let mut workspace: serde_json::Value =
-                serde_json::from_str(&store.setting(SETTING_WORKSPACE).expect("written")).expect("a workspace");
+                serde_json::from_str(&crate::windows::first_workspace(&store).expect("written")).expect("a workspace");
             workspace["books"][0]["panes"][0]["price_window"] = serde_json::json!([80.0, 90.0]);
-            store.set_setting(SETTING_WORKSPACE, &workspace.to_string());
+            crate::windows::set_first_workspace(&store, &workspace.to_string());
             window.reload_workspace();
             assert!(charted(&window), "the bars never came back");
             assert_eq!(at(&window, 0).view.held_price_window(), Some((80.0, 90.0)), "the old prices came back");
@@ -4818,7 +4826,6 @@ pub enum NotShown {
 }
 
 /// The whole arrangement of charts, as one stored value.
-const SETTING_WORKSPACE: &str = "workspace";
 /// Whether the drawing tools are on screen.
 pub const SHOW_DRAWING_TOOLS: &str = "show_drawing_tools";
 /// Whether a pointer on a chart draws a line on the other charts of its
@@ -5677,6 +5684,28 @@ pub struct Window {
     /// Which window this is among the app's, for the shared feeds to tell
     /// its charts from another's: see [`Window::watcher`].
     tag: u32,
+    /// Which window this is among those written down, by which the command
+    /// line names it: see [`crate::windows`]. Kept across launches, which
+    /// `tag` is not.
+    id: Cell<crate::windows::Id>,
+    /// The title it was given, if it was given one. Without one it is named
+    /// after the focused chart's symbol: see [`Window::retitle`].
+    custom_title: RefCell<Option<String>>,
+    /// The feeds this window charts from, by id, top first, once it has an
+    /// order of its own; `None` while it follows the stored one, which is
+    /// what Preferences sets for every window that has not chosen.
+    feed_order: RefCell<Option<Vec<String>>>,
+    /// Closed with Close window and written down nowhere any more: a save
+    /// queued before it closed must not put it back.
+    forgotten: Cell<bool>,
+    /// The Windows submenu's list of the windows open, filled again whenever
+    /// one opens, closes or changes its title.
+    window_list: gio::Menu,
+    /// Whether the trading panel is out, as this window last left it.
+    trading_panel_shown: Cell<bool>,
+    /// What the window said in a toast of its own, for a test to read.
+    #[cfg(test)]
+    toasted: RefCell<Vec<String>>,
     /// Every chart on screen. One of them is focused, and that is the one the
     /// keyboard, the menus and the symbol search act on.
     panes: RefCell<Vec<Rc<ChartPane>>>,
@@ -5840,8 +5869,15 @@ pub struct Window {
 }
 
 impl Window {
-    /// A window of `shared`'s, charting from the feeds the settings name.
+    /// A window of `shared`'s: the first written down that is not open yet,
+    /// or a new one, charting from the feeds it charted from.
     pub fn build(app: &adw::Application, shared: &Rc<Shared>) -> Rc<Window> {
+        Window::open(app, shared, shared.unopened_window())
+    }
+
+    /// The window written down as `id`, or a new one with `None`, charting
+    /// from the feeds it chose, or the ones the settings name.
+    pub fn open(app: &adw::Application, shared: &Rc<Shared>, id: Option<crate::windows::Id>) -> Rc<Window> {
         // The process holding the window is the one that may open a session
         // a login may have only one of; any other passes such a feed over
         // rather than open a second. A flag: no feed is built by setting it.
@@ -5850,11 +5886,20 @@ impl Window {
         // all to the order until they are read, and the window would open on
         // the feeds under it.
         crate::features::adopt(&shared.store);
-        let feeds = crate::feeds::ordered(&shared.store).into_iter().map(Arc::from).collect();
-        Window::build_with(app, shared, feeds)
+        let own = id
+            .and_then(|id| crate::windows::entry(&shared.store, id))
+            .and_then(|entry| serde_json::from_value::<Vec<String>>(entry["feeds"].clone()).ok())
+            .filter(|order| !order.is_empty());
+        // `--provider` is the whole launch's, whatever a window chose.
+        let feeds = match own.filter(|_| crate::feeds::for_this_launch().is_none()) {
+            Some(order) => crate::feeds::ordered_as(&shared.store, &order),
+            None => crate::feeds::ordered(&shared.store),
+        };
+        Window::build_for(app, shared, feeds.into_iter().map(Arc::from).collect(), id)
     }
 
-    /// A window of `shared`'s on feeds of the caller's choosing, top first.
+    /// A window of `shared`'s on feeds of the caller's choosing, top first:
+    /// the first written down that is not open yet, or a new one.
     ///
     /// Apart from [`Window::build`] so that something other than the stored
     /// setting can decide the feeds: `examples/live_window.rs` opens the real
@@ -5865,7 +5910,21 @@ impl Window {
         shared: &Rc<Shared>,
         providers: Vec<Arc<dyn Provider>>,
     ) -> Rc<Window> {
+        let id = shared.unopened_window();
+        Window::build_for(app, shared, providers, id)
+    }
+
+    /// The window written down as `id`, or a new one with `None`, on feeds
+    /// of the caller's choosing.
+    pub fn build_for(
+        app: &adw::Application,
+        shared: &Rc<Shared>,
+        providers: Vec<Arc<dyn Provider>>,
+        id: Option<crate::windows::Id>,
+    ) -> Rc<Window> {
         let store = shared.store.clone();
+        let id = id.unwrap_or_else(|| shared.new_window_id());
+        let entry = crate::windows::entry(&store, id);
         if let Some(top) = providers.first() {
             crate::feeds::note_running(top.id());
         }
@@ -5880,9 +5939,9 @@ impl Window {
         let feeds: Vec<Rc<Feed>> = providers.into_iter().map(|provider| shared.feed(provider)).collect();
 
         let window = adw::ApplicationWindow::new(app);
-        // Just the name. Which symbol you are looking at is written over each
-        // chart, and with several of them the title could only ever name one.
-        window.set_title(Some("Omacharts"));
+        // Named after what it shows until the charts are up: see
+        // `Window::retitle`.
+        window.set_title(Some(crate::windows::UNTITLED));
         window.set_default_size(1280, 800);
 
         let split = gtk::Paned::new(gtk::Orientation::Horizontal);
@@ -5900,6 +5959,16 @@ impl Window {
             window: window.clone(),
             shared: shared.clone(),
             tag: shared.next_tag(),
+            id: Cell::new(id),
+            custom_title: RefCell::new(entry.as_ref().and_then(crate::windows::custom_title)),
+            feed_order: RefCell::new(entry.as_ref().and_then(|entry| {
+                serde_json::from_value::<Vec<String>>(entry["feeds"].clone()).ok().filter(|order| !order.is_empty())
+            })),
+            forgotten: Cell::new(false),
+            window_list: gio::Menu::new(),
+            trading_panel_shown: Cell::new(crate::windows::flag(&store, entry.as_ref(), trade::SHOW_TRADING_PANEL, false)),
+            #[cfg(test)]
+            toasted: RefCell::new(Vec::new()),
             panes: RefCell::new(Vec::new()),
             layout: RefCell::new(Node::leaf(1)),
             focused: Cell::new(1),
@@ -5945,7 +6014,7 @@ impl Window {
             feeds: RefCell::new(feeds),
             desk: shared.desk.clone(),
             trading: RefCell::new(crate::trading::View::load(&store)),
-            trades_with: RefCell::new(None),
+            trades_with: RefCell::new(entry.as_ref().and_then(|entry| entry["trades_with"].as_str().map(String::from))),
             trade: Trade::default(),
             agent: agent::Agent::default(),
             messages: log::Messages::new(),
@@ -6002,7 +6071,7 @@ impl Window {
         split.set_resize_start_child(true);
         split.set_resize_end_child(false);
         split.set_shrink_end_child(false);
-        watchlist.widget.set_visible(store.setting_bool(SHOW_WATCHLIST, true));
+        watchlist.widget.set_visible(crate::windows::flag(&store, entry.as_ref(), SHOW_WATCHLIST, true));
 
         // The tools stand beside the charts and push them over, the way the
         // rail does on the right: laid over them, they hid the first bars and
@@ -6042,7 +6111,7 @@ impl Window {
         bar.toggle.add_css_class("tools-toggle");
         bar.toggle.set_halign(gtk::Align::Start);
         bar.toggle.set_valign(gtk::Align::End);
-        bar.set_shown(store.setting_bool(SHOW_DRAWING_TOOLS, false));
+        bar.set_shown(crate::windows::flag(&store, entry.as_ref(), SHOW_DRAWING_TOOLS, false));
         *this.drawing_bar.borrow_mut() = Some(bar.clone());
         split.set_start_child(Some(&with_tools));
 
@@ -6137,6 +6206,15 @@ impl Window {
         // restore anything, so a window that came back with its charts came
         // back without the names of what was drawn on them.
         this.rebuild_indicator_legend();
+        // Named, written down as one of the windows, and in every Windows
+        // submenu.
+        this.retitle();
+        this.save_workspace();
+        shared.windows_changed();
+        // Another window may already be saying a new version is ready.
+        if let Some(version) = shared.said.update_shown.get() {
+            this.offer_restart(version);
+        }
         this
     }
 
@@ -6758,6 +6836,8 @@ impl Window {
         {
             watchlist.highlight(instrument);
         }
+        // A window with no title of its own is named after this chart.
+        self.retitle();
     }
 
     /// Divide the focused chart in two, the new one showing the same thing.
@@ -7853,15 +7933,15 @@ impl Window {
         self.carry_book_template();
         let workspace =
             Workspace { books: self.books.borrow().clone(), active: self.active.get() };
-        if let Ok(json) = serde_json::to_string(&workspace) {
-            self.store.set_setting(SETTING_WORKSPACE, &json);
+        if let Ok(value) = serde_json::to_value(&workspace) {
+            self.write_down(Some(value));
         }
     }
 
     /// Put the chartbooks back. `false` when there was nothing written down,
     /// or when what was written cannot be rebuilt.
     fn restore_workspace(self: &Rc<Self>) -> bool {
-        let Some(mut json) = self.store.setting(SETTING_WORKSPACE) else { return false };
+        let Some(mut json) = crate::windows::workspace_json(&self.store, self.id.get()) else { return false };
         if let Ok(mut value) = serde_json::from_str::<serde_json::Value>(&json)
             && crate::links::upgrade(&mut value)
         {
@@ -7946,6 +8026,7 @@ impl Window {
         // A command can add or remove a whole chartbook, which is the one
         // change that shows outside the charts themselves.
         self.rebuild_book_strip();
+        self.retitle();
         self.chart_changed_elsewhere();
     }
 
@@ -7959,7 +8040,7 @@ impl Window {
     /// a chart missing, another chartbook open — is not a change of
     /// indicators, and is rebuilt as any other command's would be.
     pub fn adopt_indicators(self: &Rc<Self>) {
-        let stored = self.store.setting(SETTING_WORKSPACE).and_then(|json| parse_workspace(&json));
+        let stored = crate::windows::workspace_json(&self.store, self.id.get()).and_then(|json| parse_workspace(&json));
         let Some(workspace) = stored.filter(|w| w.active == self.active.get()) else {
             return self.reload_workspace();
         };
@@ -8696,6 +8777,7 @@ impl Window {
             self.mount_single_chart(None);
         }
         self.rebuild_book_strip();
+        self.retitle();
         self.save_workspace();
         // The keyboard to the chart that was focused in this book, once its
         // panes are on screen. Left where GTK put it, it lands on the first
@@ -9327,6 +9409,7 @@ impl Window {
         let books = gio::Menu::new();
         shortcuts::append(&books, "New chartbook", "win.new-chartbook");
         menu.append_section(None, &books);
+        menu.append_submenu(Some(several::WINDOWS_MENU), &self.windows_menu());
         shortcuts::append(&menu, "Preferences", "win.preferences");
         shortcuts::append(&menu, "Log", "win.log");
         shortcuts::append(&menu, "Keyboard Shortcuts", "win.shortcuts");
@@ -9632,6 +9715,8 @@ impl Window {
         preferences.connect_activate(move |_, _| this.open_preferences());
         self.window.add_action(&preferences);
 
+        self.wire_window_actions();
+
         let shortcuts = gio::SimpleAction::new("shortcuts", None);
         let this = self.clone();
         shortcuts.connect_activate(move |_, _| this.show_shortcuts());
@@ -9870,7 +9955,7 @@ impl Window {
                 // and what every tabbed application does with the last tab.
                 // Ctrl+Q skips the question and quits.
                 Key::q if ctrl => {
-                    this.window.close();
+                    this.shared.quit();
                     return glib::Propagation::Stop;
                 }
                 // Ctrl+Alt+Shift and an arrow resizes the focused chart,
@@ -10292,11 +10377,11 @@ impl Window {
             // A change on the panel is a change to the theme or to the feed,
             // and both are read back from the store rather than passed in.
             Rc::new(move || {
-                this.restyle();
-                this.adopt_feed();
+                this.shared.each(Window::restyle);
+                this.shared.adopt_feeds(Some(&this));
             }),
             Rc::new(move || editor.edit_timeframes()),
-            Rc::new(move || restorer.adopt_restored()),
+            Rc::new(move || restorer.shared.each(Window::adopt_restored)),
             self.clone(),
             charts_tab,
         );
@@ -10578,6 +10663,7 @@ impl Window {
         // back when the catalogue lands.
         *pane.pending.borrow_mut() = None;
         pane.write_readout();
+        self.retitle();
         self.write_header_of(pane);
         if pane.id == self.focused.get() {
             self.store.set_setting(LAST_SYMBOL, &instrument.symbol);
@@ -10827,6 +10913,7 @@ impl Window {
         self.apply_marks_to(pane);
         *pane.pending.borrow_mut() = None;
         pane.write_readout();
+        self.retitle();
         self.write_feed_of(pane, None, &[]);
         pane.served.replace(None);
         // Whatever this chart was streaming, it is not showing it now.
@@ -10859,6 +10946,7 @@ impl Window {
         self.apply_marks_to(pane);
         *pane.pending.borrow_mut() = None;
         pane.write_readout();
+        self.retitle();
         self.write_header_of(pane);
         self.write_account_of(pane);
         let part = self.feed_part_of(|part| {
@@ -10897,6 +10985,7 @@ impl Window {
         self.apply_marks_to(pane);
         *pane.pending.borrow_mut() = None;
         pane.write_readout();
+        self.retitle();
         self.write_header_of(pane);
         self.write_refused_feed(pane, &refused.feed);
         pane.served.replace(None);
@@ -12025,7 +12114,7 @@ impl Window {
     /// `config set provider` call.
     pub fn adopt_feed(self: &Rc<Self>) {
         crate::feeds::remember_logins(&self.store);
-        let wanted = providers::ordered(&crate::feeds::stored_order(&self.store));
+        let wanted = providers::ordered(&self.own_order());
         let same = {
             let feeds = self.feeds.borrow();
             feeds.len() == wanted.len()
@@ -14436,11 +14525,14 @@ impl Window {
         let Some(bar) = self.drawing_bar.borrow().clone() else { return };
         let shown = !bar.is_shown();
         bar.set_shown(shown);
+        // The window's own, written down with it, and what a window written
+        // before it kept one reads.
         self.store.set_setting_bool(SHOW_DRAWING_TOOLS, shown);
         self.mark_sidebar("drawing-tools", shown);
         // Putting the tools away drops their toggle onto the bottom-left
         // chart, beside its first date.
         self.sync_corner_clearance();
+        self.save_soon();
     }
 
     /// Put the drawing tools out or away, for a command: the key's own

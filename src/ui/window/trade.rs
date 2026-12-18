@@ -540,7 +540,7 @@ impl Window {
 
         self.ensure_toasts();
 
-        if self.store.setting_bool(SHOW_TRADING_PANEL, false) {
+        if self.trading_panel_shown.get() {
             toggle.set_active(true);
         }
     }
@@ -655,7 +655,11 @@ impl Window {
         if !self.trade.shown.get() {
             return;
         }
+        // The window's own, and what a window written before it kept one
+        // reads.
+        self.trading_panel_shown.set(shown);
         self.store.set_setting_bool(SHOW_TRADING_PANEL, shown);
+        self.save_soon();
         match shown {
             true => {
                 let panel = self.mount_panel();
@@ -3854,7 +3858,7 @@ pub(super) mod tests {
             assert_eq!(held(), Some(2), "Ctrl+S sold two");
 
             // The size is the chart's, written down with it.
-            let stored = window.store.setting(super::super::SETTING_WORKSPACE).unwrap_or_default();
+            let stored = crate::windows::first_workspace(&window.store).unwrap_or_default();
             assert!(stored.contains("\"trading_size\""), "{stored}");
 
             // An order working in it too, then Ctrl+F: nothing left either way.
@@ -4782,7 +4786,7 @@ pub(super) mod tests {
             let pane = window.focused_pane();
             assert_eq!(pane.feed.borrow().as_deref(), Some("sierra"), "the choice survives a restart");
             assert_eq!(pane.view.trouble_said().as_deref(), Some("NVDA isn't in Sierra Chart's data"));
-            let stored = super::super::parse_workspace(&store.setting(super::super::SETTING_WORKSPACE).expect("saved")).expect("parses");
+            let stored = super::super::parse_workspace(&crate::windows::first_workspace(&store).expect("saved")).expect("parses");
             assert_eq!(stored.books[0].panes[0].source.as_deref(), Some("sierra"));
 
             pane.menu_actions.activate_action("feed", Some(&"yahoo".to_variant()));
@@ -5168,7 +5172,7 @@ pub(super) mod tests {
             // As a chart saved trading M6E, which no index here names.
             pane.trading_pending.replace(Some(("M6E".into(), None)));
             window.save_workspace();
-            assert!(store.setting("workspace").is_some_and(|json| json.contains("\"trading_symbol\":\"M6E\"")));
+            assert!(crate::windows::first_workspace(&store).is_some_and(|json| json.contains("\"trading_symbol\":\"M6E\"")));
 
             let again = self::window(&store);
             let pane = again.focused_pane();
@@ -5178,7 +5182,7 @@ pub(super) mod tests {
             let refused = again.order_target(&pane).expect_err("an order with its trading symbol unknown");
             assert!(refused.contains("M6E"), "{refused}");
             again.save_workspace();
-            assert!(store.setting("workspace").is_some_and(|json| json.contains("\"trading_symbol\":\"M6E\"")), "lost on the next save");
+            assert!(crate::windows::first_workspace(&store).is_some_and(|json| json.contains("\"trading_symbol\":\"M6E\"")), "lost on the next save");
 
             // Named at last: traded.
             pane.trading_pending.replace(Some(("ESZ6".into(), None)));

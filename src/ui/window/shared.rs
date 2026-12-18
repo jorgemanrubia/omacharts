@@ -88,6 +88,9 @@ pub struct Shared {
     /// The first window's first frame has started what waits for one:
     /// signing in, the update checks.
     started: Cell<bool>,
+    /// The app is quitting: every window closing now is kept, to open again
+    /// next launch, rather than forgotten as Close window forgets one.
+    quitting: Cell<bool>,
 }
 
 impl Shared {
@@ -139,6 +142,7 @@ impl Shared {
             retry_timer: RefCell::new(None),
             refresh_timer_on: Cell::new(false),
             started: Cell::new(false),
+            quitting: Cell::new(false),
         });
         shared.watch_trading();
         shared.watch_log();
@@ -166,16 +170,30 @@ impl Shared {
     pub(super) fn adopt_window(self: &Rc<Self>, window: &Rc<Window>) {
         self.windows.borrow_mut().push(Rc::downgrade(window));
         *self.last_used.borrow_mut() = Rc::downgrade(window);
-        // Whichever window has the keyboard is the one used last.
+        // Whichever window has the keyboard is the one used last: the one a
+        // command acts on, now and, written down, with no window open.
         let shared = Rc::downgrade(self);
         let used = Rc::downgrade(window);
         window.window.connect_is_active_notify(move |shown| {
             if shown.is_active()
                 && let Some(shared) = shared.upgrade()
+                && let Some(window) = used.upgrade()
             {
-                *shared.last_used.borrow_mut() = used.clone();
+                shared.used(&window);
             }
         });
+    }
+
+    /// `window` is the one used last.
+    fn used(&self, window: &Rc<Window>) {
+        *self.last_used.borrow_mut() = Rc::downgrade(window);
+        if !window.forgotten.get() {
+            crate::windows::set_last_used(&self.store, window.window_id());
+        }
+        // What `provider status` calls the feed in use is this window's.
+        if let Some(top) = window.feeds.borrow().first() {
+            crate::feeds::note_running(top.provider.id());
+        }
     }
 
     /// A number for a window about to be built, never one in use.
@@ -212,6 +230,140 @@ impl Shared {
         self.last_used.borrow().upgrade().or_else(|| self.windows().into_iter().next())
     }
 
+    /// Do `act` to every window open, in the order they were opened: what a
+    /// change to the whole app — a preference, the theme, a watchlist —
+    /// asks of each.
+    pub fn each(&self, act: impl FnMut(&Rc<Window>)) {
+        self.each_window(act);
+    }
+
+    /// The window open with this id.
+    pub fn window_by_id(&self, id: crate::windows::Id) -> Option<Rc<Window>> {
+        self.windows().into_iter().find(|window| window.window_id() == id)
+    }
+
+    /// The first window written down that is not open, which is what a
+    /// window built without being told which is: see [`Window::build`].
+    pub fn unopened_window(&self) -> Option<crate::windows::Id> {
+        let open: Vec<crate::windows::Id> = self.windows().iter().map(|window| window.window_id()).collect();
+        crate::windows::entries(&self.store).iter().filter_map(|entry| entry["id"].as_u64()).find(|id| !open.contains(id))
+    }
+
+    /// An id for a new window: none written down has it, nor any open.
+    pub(super) fn new_window_id(&self) -> crate::windows::Id {
+        let open: Vec<crate::windows::Id> = self.windows().iter().map(|window| window.window_id()).collect();
+        crate::windows::next_id(&self.store, &open)
+    }
+
+    /// Open every window written down, in the order they were opened, each
+    /// as it was left; or one new window when there are none. The one used
+    /// last is used last again, and is the one handed back, for the caller
+    /// to put up last, over the others.
+    pub fn open_windows(self: &Rc<Self>, app: &adw::Application) -> Option<Rc<Window>> {
+        self.open_windows_with(|shared, id| Window::open(app, shared, id))
+    }
+
+    /// [`Shared::open_windows`], each window built by `build`.
+    pub(super) fn open_windows_with(
+        self: &Rc<Self>,
+        build: impl Fn(&Rc<Shared>, Option<crate::windows::Id>) -> Rc<Window>,
+    ) -> Option<Rc<Window>> {
+        let remembered = crate::windows::last_used(&self.store);
+        let ids: Vec<crate::windows::Id> =
+            crate::windows::entries(&self.store).iter().filter_map(|entry| entry["id"].as_u64()).collect();
+        if ids.is_empty() {
+            build(self, None);
+        }
+        for id in ids {
+            build(self, Some(id));
+        }
+        let last = remembered.and_then(|id| self.window_by_id(id)).or_else(|| self.last_used());
+        if let Some(last) = &last {
+            *self.last_used.borrow_mut() = Rc::downgrade(last);
+            for window in self.windows().iter().filter(|window| !Rc::ptr_eq(window, last)) {
+                window.window.present();
+            }
+        }
+        last
+    }
+
+    /// The window `selector` names among those open: a title or an id.
+    pub fn window_named(&self, selector: &str) -> Result<Rc<Window>, crate::cli::Fault> {
+        let named: Vec<crate::windows::Named> = self
+            .windows()
+            .iter()
+            .map(|window| crate::windows::Named { id: window.window_id(), title: window.title() })
+            .collect();
+        let id = crate::cli::pick_window(&named, selector)?;
+        self.window_by_id(id).ok_or_else(|| crate::cli::Fault::not_found(format!("no window {id} is open")))
+    }
+
+    /// Every window open, as `omacharts windows` lists them.
+    pub fn window_infos(&self) -> Vec<crate::cli::WindowInfo> {
+        let last = self.last_used();
+        self.windows()
+            .iter()
+            .map(|window| crate::cli::WindowInfo {
+                id: window.window_id(),
+                title: window.title(),
+                custom: window.custom_title.borrow().is_some(),
+                chartbook: window.book_label(window.active.get()),
+                last_used: last.as_ref().is_some_and(|last| Rc::ptr_eq(last, window)),
+            })
+            .collect()
+    }
+
+    /// A window opened, closed or changed its title: every Windows submenu
+    /// lists the windows again.
+    pub(super) fn windows_changed(&self) {
+        self.each_window(|window| window.fill_window_list());
+    }
+
+    /// Quit: every window is written down as it is and closed, and every one
+    /// of them opens again next launch. What Ctrl+Q does, from any window.
+    pub fn quit(&self) {
+        self.quitting.set(true);
+        for window in self.windows() {
+            window.save_workspace();
+        }
+        for window in self.windows() {
+            window.close_dialogs();
+            window.window.close();
+        }
+    }
+
+    /// Is the app quitting, rather than a window being closed?
+    pub fn quitting(&self) -> bool {
+        self.quitting.get()
+    }
+
+    /// Chart from the feeds each window charts from, as the settings now
+    /// have them: a login signed in or out, a feed set up, a flag switched.
+    ///
+    /// With `origin`, the stored order was just chosen in that window, which
+    /// charts from it now; every other window that followed the stored order
+    /// keeps the one it charted from, so a window's feeds change only in
+    /// that window. Preferences still chooses for every window opened after.
+    pub fn adopt_feeds(&self, origin: Option<&Rc<Window>>) {
+        if let Some(origin) = origin {
+            for window in self.windows() {
+                match Rc::ptr_eq(&window, origin) {
+                    true => window.follow_stored_order(),
+                    false => window.keep_own_order(),
+                }
+            }
+        }
+        for window in self.windows() {
+            window.adopt_feed();
+        }
+    }
+
+    /// Read the theme and the bar scheme again, and repaint every window.
+    pub fn adopt_theming(&self) {
+        self.theming.borrow_mut().reload_selection(&self.store);
+        self.each_window(|window| window.restyle());
+    }
+
     /// The windows charting from `feed`.
     fn windows_on(&self, feed: &Rc<Feed>) -> Vec<Rc<Window>> {
         self.windows()
@@ -227,6 +379,14 @@ impl Shared {
     /// session is signed out too, so a closed app leaves nothing signed in
     /// at the trading service, waiting no longer than the data session does.
     pub(super) fn window_closing(&self, window: &Rc<Window>) {
+        // Closed by itself, with others open, a window is forgotten: Close
+        // window, or the desktop's own key for it. The last one, or every
+        // one on the way out, is kept as it was, to open again.
+        let others = self.windows().iter().any(|open| !Rc::ptr_eq(open, window));
+        match others && !self.quitting.get() {
+            true => window.forget(),
+            false => window.save_workspace(),
+        }
         self.windows.borrow_mut().retain(|open| open.upgrade().is_some_and(|open| !Rc::ptr_eq(&open, window)));
         if self.last_used.borrow().upgrade().is_some_and(|used| Rc::ptr_eq(&used, window)) {
             *self.last_used.borrow_mut() = Weak::new();
@@ -242,6 +402,7 @@ impl Shared {
             self.desk.sign_out_all(crate::trading::SIGN_OUT_WAIT);
             self.stop_dictation();
         }
+        self.windows_changed();
     }
 
     // -- feeds -------------------------------------------------------------
@@ -869,9 +1030,7 @@ impl Shared {
                 }
                 shared.desk.note(&shared.store);
                 if fed {
-                    for window in shared.windows() {
-                        window.adopt_feed();
-                    }
+                    shared.adopt_feeds(None);
                 }
                 shared.desk.tell();
             }

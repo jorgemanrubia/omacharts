@@ -97,7 +97,14 @@ pub struct Panel {
     notes: RefCell<HashMap<String, String>>,
     /// Keeps the desk's call to redraw alive as long as the page is.
     redraw: RefCell<Option<Rc<dyn Fn()>>>,
+    /// The account the window the page was opened from trades in, when it
+    /// chose one of its own, and what Make default does in that window: see
+    /// [`Panel::set_account_chooser`].
+    account_chooser: RefCell<Option<AccountChooser>>,
 }
+
+/// The window's account, and how to make one its own and the default.
+type AccountChooser = (Rc<dyn Fn() -> Option<String>>, Rc<dyn Fn(String)>);
 
 /// Fills the Trading section.
 pub fn build(page: &adw::PreferencesPage, store: Rc<Store>, desk: Rc<Desk>, on_change: Rc<dyn Fn()>) -> Rc<Panel> {
@@ -128,6 +135,7 @@ impl Panel {
             groups: RefCell::new(Vec::new()),
             notes: RefCell::new(HashMap::new()),
             redraw: RefCell::new(None),
+            account_chooser: RefCell::new(None),
         });
         // A sign-in coming back, a balance arriving, or a session ending by
         // itself redraws the page, and the Data page whose row follows the
@@ -167,6 +175,15 @@ impl Panel {
     /// charts.
     pub fn set_pnl_changed(&self, changed: Rc<dyn Fn()>) {
         *self.pnl_changed.borrow_mut() = Some(changed);
+    }
+
+    /// Whose default the page shows and sets: the window it was opened
+    /// from, which trades in `own` when it has an account of its own, and
+    /// makes one its own and the default for new windows with `choose`.
+    /// Without one, the stored default, as a page with no window has it.
+    pub fn set_account_chooser(self: &Rc<Self>, own: Rc<dyn Fn() -> Option<String>>, choose: Rc<dyn Fn(String)>) {
+        *self.account_chooser.borrow_mut() = Some((own, choose));
+        rebuild(self);
     }
 
     /// The Data page's redraw, for when a login changes what it says.
@@ -218,8 +235,10 @@ fn rebuild(panel: &Rc<Panel>) {
     }
     let logins = trading::logins(&panel.store);
     let accounts = trading::accounts(&panel.store);
-    let default = trading::default_account(&accounts, panel.store.setting(trading::DEFAULT_ACCOUNT).as_deref())
-        .map(Account::key);
+    // The window's own account, before the stored default.
+    let own = panel.account_chooser.borrow().as_ref().and_then(|(own, _)| own());
+    let stored = own.or_else(|| panel.store.setting(trading::DEFAULT_ACCOUNT));
+    let default = trading::default_account(&accounts, stored.as_deref()).map(Account::key);
     let accounts_group = adw::PreferencesGroup::new();
     accounts_group.set_title("Trading services");
     for login in &logins {
@@ -346,7 +365,11 @@ fn account_row(panel: &Rc<Panel>, account: &Account, default: bool) -> adw::Acti
         let panel = panel.clone();
         let key = account.key();
         make.connect_clicked(move |_| {
-            trading::set_default_account(&panel.store, &key);
+            let choose = panel.account_chooser.borrow().as_ref().map(|(_, choose)| choose.clone());
+            match choose {
+                Some(choose) => choose(key.clone()),
+                None => trading::set_default_account(&panel.store, &key),
+            }
             panel.changed();
         });
         row.add_suffix(&make);

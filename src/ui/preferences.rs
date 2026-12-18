@@ -1741,6 +1741,17 @@ fn build_data_page(context: &Rc<Context>) {
     trading.set_labels_moved(Rc::new(move || window.adopt_order_labels()));
     let window = context.window.clone();
     trading.set_pnl_changed(Rc::new(move || window.adopt_pnl_display()));
+    // Make default is for the window Preferences was opened from, and for
+    // the windows opened after it.
+    let (own, choosing) = (Rc::downgrade(&context.window), Rc::downgrade(&context.window));
+    trading.set_account_chooser(
+        Rc::new(move || own.upgrade().and_then(|window| window.trades_with())),
+        Rc::new(move |account: String| {
+            if let Some(window) = choosing.upgrade() {
+                window.choose_account_here(&account);
+            }
+        }),
+    );
     let adding = trading.clone();
     let redraw = crate::ui::feed_settings::build(
         &context.data_page,
@@ -2135,6 +2146,56 @@ fn ask_for_text(
 
     dialog.present(Some(anchor));
     name.grab_focus();
+}
+
+/// A window's own title, asked for in one field that says, while it is
+/// empty, what leaving it empty does: `hint`. Blank is an answer, and goes
+/// back to the automatic title.
+///
+/// A plain entry rather than the entry row a name is asked in: a row's
+/// title is a label that rises out of the way as you type, and this one is
+/// a sentence about the empty field, not the field's name.
+pub(crate) fn ask_window_title(
+    anchor: &impl IsA<gtk::Widget>,
+    initial: &str,
+    hint: &str,
+    done: impl Fn(String) + 'static,
+) {
+    let field = gtk::Entry::new();
+    field.set_text(initial);
+    field.set_placeholder_text(Some(hint));
+
+    let dialog = adw::AlertDialog::new(Some("Rename window"), None);
+    // Wide enough for the hint to be read whole: by name, as it is newer
+    // than the libadwaita this is built against, and passed over where it
+    // is older still.
+    if dialog.find_property("prefer-wide-layout").is_some() {
+        dialog.set_property("prefer-wide-layout", true);
+    }
+    dialog.set_extra_child(Some(&field));
+    dialog.add_response("cancel", "Cancel");
+    dialog.add_response("ok", "Rename");
+    dialog.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
+    dialog.set_default_response(Some("ok"));
+    dialog.set_close_response("cancel");
+
+    let finish = dialog.clone();
+    field.connect_activate(move |_| {
+        finish.emit_by_name::<()>("response", &[&"ok"]);
+        finish.close();
+    });
+
+    let typed = field.clone();
+    let answered = std::cell::Cell::new(false);
+    dialog.connect_response(None, move |_, response| {
+        if response != "ok" || answered.replace(true) {
+            return;
+        }
+        done(typed.text().trim().to_string());
+    });
+
+    dialog.present(Some(anchor));
+    field.grab_focus();
 }
 
 /// An id for a theme called `name`, clear of every id in `taken`. Two themes

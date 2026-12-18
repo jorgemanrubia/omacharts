@@ -65,6 +65,8 @@ const KEYS: &[(&str, Kind)] = &[
     // Whether the panel's Orders tab was left on the open orders or all.
     ("orders_filter", Kind::Bookkeeping),
     ("show_drawing_tools", Kind::Bookkeeping),
+    // Which window was used last, for a command with no window to ask.
+    (crate::windows::LAST_USED, Kind::Bookkeeping),
     // That new charts were taken off the "Default" template seeding put
     // them on: the app's note, done once.
     (crate::templates::UNSEEDED, Kind::Bookkeeping),
@@ -81,6 +83,7 @@ const SHARED: &[&str] = &[
     "ohlc_thickness",
     "coloured_bar_scheme",
     "workspace",
+    "windows",
     "timeframes",
     "indicators",
     "providers",

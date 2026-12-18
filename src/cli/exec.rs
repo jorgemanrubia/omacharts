@@ -87,10 +87,14 @@ pub fn dispatch(
         if super::spec::verb(noun, verb).is_some_and(|spec| spec.workspace)
             && let Some(live) = live
         {
-            live.flush_workspace();
+            live.flush_every_workspace();
         }
         return match (noun, *verb) {
             ("links", "list") => match links_list(store, false) {
+                Ok(out) => Outcome::ok(out),
+                Err(fault) => Outcome::failed(fault),
+            },
+            ("windows", "list") => match super::windows::run(store, "list", rest, false, live) {
                 Ok(out) => Outcome::ok(out),
                 Err(fault) => Outcome::failed(fault),
             },
@@ -118,7 +122,12 @@ pub fn dispatch(
     // by the next save. Both are the same hand-off, so both happen here
     // rather than in every arm that could forget.
     if let Some(live) = live.filter(|_| spec.workspace) {
-        live.flush_workspace();
+        // What every window holds, for the commands that read or change
+        // more than the one they act on.
+        match (noun, verb) {
+            ("links", _) | ("windows", _) => live.flush_every_workspace(),
+            _ => live.flush_workspace(),
+        }
     }
 
     let json = flag(m, "json");
@@ -162,6 +171,12 @@ pub fn dispatch(
         ("watchlist", "import") => watchlist_import(store, m, json, caller),
         ("watchlist", "link") => watchlist_link(store, m, json),
         ("links", "list") => links_list(store, json),
+        // They tell the windows themselves, which open, close and retitle
+        // as the menu would have them.
+        ("windows", _) => return match super::windows::run(store, verb, m, json, live) {
+            Ok(out) => Outcome::ok(out),
+            Err(fault) => Outcome::failed(fault),
+        },
 
         ("section", "list") => section_list(store, m, json),
         ("section", "create") => section_create(store, m, json),
@@ -239,7 +254,17 @@ pub fn dispatch(
         ("config", "list") => config_list(store, json),
         ("config", "get") => config_get(store, m, json),
         ("config", "set") => {
+            let was_order = crate::feeds::stored_order(store);
             let outcome = config_set(store, m, json);
+            // With no window open, the window it acts on is written down as
+            // following the order now stored, and every other window keeps
+            // the one it charted from: see `windows::choose_feeds`.
+            if outcome.is_ok()
+                && live.is_none()
+                && required(m, "KEY").is_ok_and(|key| key == crate::feeds::SETTING || key == crate::feeds::ONE_FEED)
+            {
+                crate::windows::follow_stored_feeds(store, charts::target(store), &was_order);
+            }
             // The settings a window acts on the moment they change: the feed,
             // whose charts switch with nothing to restart, and the header,
             // which every chart on screen shows.
@@ -247,8 +272,10 @@ pub fn dispatch(
                 && let Some(live) = live
             {
                 match required(m, "KEY") {
+                    // Chosen for the window it was typed at, and for new
+                    // windows; the others keep what they chart from.
                     Ok(key) if key == crate::feeds::SETTING || key == crate::feeds::ONE_FEED => {
-                        live.adopt_feed()
+                        live.adopt_feed_order()
                     }
                     // A login changed: which charts it can serve may have
                     // too.
@@ -1115,34 +1142,53 @@ fn watchlist_link(store: &Store, m: &clap::ArgMatches, as_json: bool) -> Result<
 /// its colour in the theme in force, what it shows, and its charts, by
 /// chartbook and position, and its watchlists.
 fn links_list(store: &Store, as_json: bool) -> Result<String, Fault> {
-    let workspace = Workspace::load(store);
+    // Every window's: a group spans them all. Each named by its title once
+    // there is more than one to tell apart.
+    let mut every: Vec<(crate::windows::Id, String, Workspace)> = crate::windows::entries(store)
+        .iter()
+        .filter_map(|entry| {
+            let id = entry["id"].as_u64()?;
+            Some((id, crate::windows::title(entry), Workspace::load_of(store, id)))
+        })
+        .collect();
+    if every.is_empty() {
+        let workspace = Workspace::load(store);
+        every.push((workspace.window, String::new(), workspace));
+    }
+    let several = every.len() > 1;
     let lists: Vec<(i64, String, LinkGroup)> =
         store.watchlists().into_iter().map(|(id, name)| (id, name.clone(), store.watchlist_group(id))).collect();
-    let groups = links::in_use(links::charts(workspace.books()).map(|chart| chart.group()), lists.iter().map(|(_, _, group)| *group));
+    let groups = links::in_use(
+        every.iter().flat_map(|(_, _, workspace)| links::charts(workspace.books()).map(|chart| chart.group())),
+        lists.iter().map(|(_, _, group)| *group),
+    );
     let theme = crate::theming::Theming::load(store).theme();
     let mut rows = Vec::new();
     let mut text = String::new();
     for group in &groups {
-        let charts: Vec<(String, String)> = workspace
-            .books()
+        let charts: Vec<(String, String, Option<(crate::windows::Id, String)>)> = every
             .iter()
-            .enumerate()
-            .flat_map(|(at, book)| {
-                let name = workspace.name_of(at);
-                charts::panes(book)
-                    .iter()
-                    .filter(|pane| pane.group() == *group)
-                    .map(|pane| {
-                        let id = pane["id"].as_u64().unwrap_or(0) as u32;
-                        let at = charts::position_of(book, id).map(|at| format!("pos:{at}")).unwrap_or_default();
-                        (name.clone(), at)
-                    })
-                    .collect::<Vec<_>>()
+            .flat_map(|(window, title, workspace)| {
+                workspace.books().iter().enumerate().flat_map(move |(at, book)| {
+                    let name = workspace.name_of(at);
+                    charts::panes(book)
+                        .iter()
+                        .filter(|pane| pane.group() == *group)
+                        .map(|pane| {
+                            let id = pane["id"].as_u64().unwrap_or(0) as u32;
+                            let at = charts::position_of(book, id).map(|at| format!("pos:{at}")).unwrap_or_default();
+                            (name.clone(), at, several.then(|| (*window, title.clone())))
+                        })
+                        .collect::<Vec<_>>()
+                })
             })
             .collect();
         let watchlists: Vec<&str> =
             lists.iter().filter(|(_, _, on)| on == group).map(|(_, name, _)| name.as_str()).collect();
-        let shows = workspace.group_shows(*group, None).map(|(symbol, suffix)| spell(&symbol, suffix.as_deref()));
+        let shows = every
+            .iter()
+            .find_map(|(_, _, workspace)| workspace.group_shows(*group, None))
+            .map(|(symbol, suffix)| spell(&symbol, suffix.as_deref()));
         let colour = group.colour(&theme).unwrap_or_default();
         rows.push(
             json!({
@@ -1150,11 +1196,24 @@ fn links_list(store: &Store, as_json: bool) -> Result<String, Fault> {
                 "colour": group.swatch(),
                 "hex": colour,
                 "symbol": shows,
-                "charts": charts.iter().map(|(book, at)| json!({"chartbook": book, "chart": at})).collect::<Vec<_>>(),
+                "charts": charts
+                    .iter()
+                    .map(|(book, at, window)| match window {
+                        Some((id, title)) => json!({"chartbook": book, "chart": at, "window": {"id": id, "title": title}}),
+                        None => json!({"chartbook": book, "chart": at}),
+                    })
+                    .collect::<Vec<_>>(),
                 "watchlists": watchlists,
             })
             .to_string(),
         );
+        let charts: Vec<(String, String)> = charts
+            .into_iter()
+            .map(|(book, at, window)| match window {
+                Some((_, title)) => (format!("{book}, window {title}"), at),
+                None => (book, at),
+            })
+            .collect();
         text.push_str(&format!(
             "{group}  {} {colour}  {}\n",
             group.swatch().unwrap_or(""),
@@ -7800,7 +7859,7 @@ fn status(store: &Store, window_open: bool, as_json: bool) -> Result<String, Fau
             super::json_string(&format!("id:{at}")),
             book["watchlist"],
             sidebar_of(store, &book),
-            store.setting_bool(SHOW_DRAWING_TOOLS, false),
+            tools_out(store),
             match position {
                 Some(at) => at.to_string(),
                 None => "null".to_string(),
@@ -7824,7 +7883,7 @@ fn status(store: &Store, window_open: bool, as_json: bool) -> Result<String, Fau
     out.push_str(&format!(
         "sidebar {}, drawing tools {}\n",
         switch_word(sidebar_of(store, &book)),
-        switch_word(store.setting_bool(SHOW_DRAWING_TOOLS, false)),
+        switch_word(tools_out(store)),
     ));
     for (i, id) in order.iter().enumerate() {
         let Some(pane) = charts::panes(&book).iter().find(|p| p["id"].as_u64() == Some(*id as u64))
@@ -7873,7 +7932,17 @@ fn switch_word(on: bool) -> &'static str {
 /// Whether a stored chartbook shows the sidebar. A book written before it
 /// remembered opens as the window's own setting says, as the window does.
 fn sidebar_of(store: &Store, book: &Value) -> bool {
-    book["sidebar_shown"].as_bool().unwrap_or_else(|| store.setting_bool(SHOW_WATCHLIST, true))
+    book["sidebar_shown"].as_bool().unwrap_or_else(|| {
+        let window = crate::windows::entry(store, charts::target(store));
+        crate::windows::flag(store, window.as_ref(), SHOW_WATCHLIST, true)
+    })
+}
+
+/// Whether the drawing tools are out in the window a command acts on, as it
+/// last wrote down.
+fn tools_out(store: &Store) -> bool {
+    let window = crate::windows::entry(store, charts::target(store));
+    crate::windows::flag(store, window.as_ref(), SHOW_DRAWING_TOOLS, false)
 }
 
 /// Whether the drawing tools are out down the left of the window.
@@ -7883,7 +7952,10 @@ fn sidebar_of(store: &Store, book: &Value) -> bool {
 /// does, and writes the setting doing it.
 fn drawing_tools(store: &Store, m: &clap::ArgMatches, as_json: bool, live: Option<&dyn Live>) -> Result<String, Fault> {
     let Some(state) = arg(m, "STATE") else {
-        let on = store.setting_bool(SHOW_DRAWING_TOOLS, false);
+        if let Some(live) = live {
+            live.flush_workspace();
+        }
+        let on = tools_out(store);
         return match as_json {
             true => Ok(format!("{}\n", json!({"drawingTools": on}))),
             false => Ok(format!("{}\n", switch_word(on))),
@@ -7892,7 +7964,10 @@ fn drawing_tools(store: &Store, m: &clap::ArgMatches, as_json: bool, live: Optio
     let on = state == "on";
     match live {
         Some(live) => live.show_drawing_tools(on),
-        None => store.set_setting_bool(SHOW_DRAWING_TOOLS, on),
+        None => {
+            store.set_setting_bool(SHOW_DRAWING_TOOLS, on);
+            crate::windows::update(store, charts::target(store), |window| window[SHOW_DRAWING_TOOLS] = json!(on));
+        }
     }
     said(
         as_json,
@@ -9120,14 +9195,14 @@ fn update_reset(as_json: bool, all: bool) -> Result<String, Fault> {
 ///
 /// A mutation that printed nothing would leave a caller that cannot look at
 /// the screen with no way to tell a success from a no-op but to go and ask.
-fn said(as_json: bool, value: Value, text: String) -> Result<String, Fault> {
+pub(super) fn said(as_json: bool, value: Value, text: String) -> Result<String, Fault> {
     match as_json {
         true => Ok(format!("{value}\n")),
         false => Ok(format!("{text}\n")),
     }
 }
 
-fn wrap_list(name: &str, rows: Vec<String>) -> String {
+pub(super) fn wrap_list(name: &str, rows: Vec<String>) -> String {
     format!("{{\"{name}\":[{}]}}\n", rows.join(","))
 }
 
@@ -9137,7 +9212,7 @@ fn wrap_list(name: &str, rows: Vec<String>) -> String {
 /// arms below are shared between verbs that take a chartbook and verbs that
 /// do not. Asking politely is the difference between a missing flag and a
 /// crash.
-fn arg<'a>(m: &'a clap::ArgMatches, id: &str) -> Option<&'a String> {
+pub(super) fn arg<'a>(m: &'a clap::ArgMatches, id: &str) -> Option<&'a String> {
     m.try_get_one::<String>(id).ok().flatten()
 }
 
@@ -9150,7 +9225,7 @@ fn arg<'a>(m: &'a clap::ArgMatches, id: &str) -> Option<&'a String> {
 /// crosses GLib's C trampoline and aborts the process rather than unwinding:
 /// the arrangement on screen is gone, from a bug in a command that could have
 /// just failed.
-fn required<'a>(m: &'a clap::ArgMatches, id: &str) -> Result<&'a String, Fault> {
+pub(super) fn required<'a>(m: &'a clap::ArgMatches, id: &str) -> Result<&'a String, Fault> {
     arg(m, id).ok_or_else(|| {
         Fault::new(
             super::EXIT_ERROR,
@@ -9159,7 +9234,7 @@ fn required<'a>(m: &'a clap::ArgMatches, id: &str) -> Result<&'a String, Fault> 
     })
 }
 
-fn flag(m: &clap::ArgMatches, id: &str) -> bool {
+pub(super) fn flag(m: &clap::ArgMatches, id: &str) -> bool {
     m.try_get_one::<bool>(id).ok().flatten().copied().unwrap_or(false)
 }
 
@@ -10638,12 +10713,12 @@ mod tests {
         let store = bare();
         run("chartbook create Macro --symbol SPY --switch", &store);
         let stored = |store: &Store| -> serde_json::Value {
-            serde_json::from_str(&store.setting("workspace").unwrap()).unwrap()
+            serde_json::from_str(&crate::windows::first_workspace(&store).unwrap()).unwrap()
         };
         let mut workspace = stored(&store);
         workspace["books"][0]["panes"][0]["auto_scale"] = serde_json::json!(false);
         workspace["books"][0]["panes"][0]["price_window"] = serde_json::json!([410.0, 450.0]);
-        store.set_setting("workspace", &workspace.to_string());
+        crate::windows::set_first_workspace(&store, &workspace.to_string());
 
         run("chart set --book Macro --log-scale on", &store);
         assert_eq!(stored(&store)["books"][0]["panes"][0]["price_window"][1], 450.0, "kept while held");
@@ -10857,11 +10932,11 @@ mod tests {
         run("chart split horizontal --book Macro", &store);
         run("chart split horizontal --book Macro", &store);
         let stored = |store: &Store| -> serde_json::Value {
-            serde_json::from_str(&store.setting("workspace").unwrap()).unwrap()
+            serde_json::from_str(&crate::windows::first_workspace(&store).unwrap()).unwrap()
         };
         let mut workspace = stored(&store);
         workspace["books"][0]["maximized"] = serde_json::json!(2);
-        store.set_setting("workspace", &workspace.to_string());
+        crate::windows::set_first_workspace(&store, &workspace.to_string());
 
         run("chart close --book Macro --chart 3", &store);
         assert_eq!(stored(&store)["books"][0]["maximized"], 2, "another chart went, not this one");

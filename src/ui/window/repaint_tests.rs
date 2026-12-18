@@ -15,7 +15,7 @@ use omacharts_engine::theme::ColorChoice;
 use omacharts_engine::{Indicator, IndicatorKind};
 
 use super::trade::tests::window;
-use super::{ChartPane, Window, SETTING_WORKSPACE};
+use super::{ChartPane, Window};
 use crate::store::Store;
 
 fn settle(done: impl Fn() -> bool) -> bool {
@@ -191,9 +191,9 @@ fn a_colour_set_by_a_command_repaints_the_chart_on_screen() {
         let (before, ..) = drawn(&pane, 1).expect("the profile");
 
         let mut workspace: serde_json::Value =
-            serde_json::from_str(&store.setting(SETTING_WORKSPACE).expect("written")).expect("json");
+            serde_json::from_str(&crate::windows::first_workspace(&store).expect("written")).expect("json");
         workspace["books"][0]["panes"][0]["indicators"][0]["color"] = serde_json::json!({"kind": "fixed", "hex": "#c0392b"});
-        store.set_setting(SETTING_WORKSPACE, &workspace.to_string());
+        crate::windows::set_first_workspace(&store, &workspace.to_string());
         window.adopt_indicators();
 
         assert!(Rc::ptr_eq(&window.focused_pane(), &pane), "the same chart");
@@ -204,7 +204,7 @@ fn a_colour_set_by_a_command_repaints_the_chart_on_screen() {
         // And written down as it is now, the colour kept.
         window.save_workspace();
         let written: serde_json::Value =
-            serde_json::from_str(&store.setting(SETTING_WORKSPACE).expect("written")).expect("json");
+            serde_json::from_str(&crate::windows::first_workspace(&store).expect("written")).expect("json");
         assert_eq!(written["books"][0]["panes"][0]["indicators"][0]["color"], serde_json::json!({"kind": "fixed", "hex": "#c0392b"}));
     });
 }
@@ -454,7 +454,7 @@ fn a_market_profile_expands_and_collapses_one_profile_at_a_time() {
 
         // Kept with the chart, and there after a restart.
         let written: serde_json::Value =
-            serde_json::from_str(&store.setting(SETTING_WORKSPACE).expect("written"))
+            serde_json::from_str(&crate::windows::first_workspace(&store).expect("written"))
                 .expect("json");
         let kept = &written["books"][0]["panes"][0]["profile_expanded"][0];
         assert_eq!(kept["indicator"], 1, "{kept}");

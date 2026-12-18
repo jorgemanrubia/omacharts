@@ -128,6 +128,11 @@ pub const BINDINGS: &[Binding] = &[
     global("chart.maximize", &["<Ctrl>m"]),
     global("win.new-chartbook", &["<Ctrl>n"]),
     global("win.rename-chartbook", &["<Ctrl><Shift>r"]),
+    // A window is the chartbook's bigger sibling, so its keys are the
+    // chartbook's with every modifier: Ctrl+N and Ctrl+Shift+R, with Alt
+    // and Shift as well. Closing one is the desktop's own key.
+    global("win.new-window", &["<Ctrl><Alt><Shift>n"]),
+    global("win.rename-window", &["<Ctrl><Alt><Shift>r"]),
     // Everything that arranges charts is on Ctrl+Alt, which is where the
     // rest of "go to another chart" already lives: Ctrl+Alt and an arrow
     // walks the chartbooks and the symbols. It moved there when Ctrl+C,

@@ -105,6 +105,13 @@ pub const LAUNCH: &[Launch] = &[
         values: &[],
     },
     Launch {
+        long: "window",
+        value: "WINDOW",
+        help: "the window a command acts on, or a symbol opens in, by its title or id; \
+               the one used last otherwise. `omacharts windows` lists them",
+        values: &[],
+    },
+    Launch {
         long: "watchlist",
         value: "LIST",
         help: "show this watchlist, switching to the chartbook showing it, and \
@@ -188,7 +195,7 @@ pub const IN_THE_CALLER: &[(&str, &str)] =
 /// `omacharts links` is `omacharts links list`. The verb is listed as
 /// usual; this only lets the group stand alone, for the one question it is
 /// asked most.
-pub const BARE: &[(&str, &str)] = &[("links", "list")];
+pub const BARE: &[(&str, &str)] = &[("links", "list"), ("windows", "list")];
 
 /// The groups the parser accepts and no listing shows: not `--help`, not
 /// `surface --json`, not the completions, the man page or the skill, all of
@@ -662,6 +669,71 @@ pub const SURFACE: &[Noun] = &[
             writes: false,
             workspace: true,
         }],
+    },
+    Noun {
+        name: "windows",
+        about: "The windows: each its own chartbooks, rail, feeds and trading account",
+        local: false,
+        verbs: &[
+            Verb {
+                name: "list",
+                about: "Every window: its id, its title and whether the title is its own, the chartbook \
+                        it shows, and which was used last, which is the one a command acts on; \
+                        `omacharts windows` alone does the same",
+                args: &[],
+                flags: &[],
+                example: "omacharts windows list --json",
+                json: true,
+                writes: false,
+                workspace: true,
+            },
+            Verb {
+                name: "new",
+                about: "Open a copy of a window, as New window does: the same chartbooks, symbols and \
+                        rail, each link group it uses moved to one nobody uses. Of the window used \
+                        last, or the one --window names",
+                args: &[],
+                flags: &[Flag::valued("title", "TITLE", "the new window's own title; without one it is named after its focused chart's symbol")],
+                example: "omacharts windows new --title Metals",
+                json: true,
+                writes: true,
+                workspace: true,
+            },
+            Verb {
+                name: "rename",
+                about: "Give a window a title of its own, or with \"\" go back to naming it after its focused \
+                        chart's symbol",
+                args: &[
+                    Arg::req("WINDOW", "the window, by its title or id"),
+                    Arg::req("TITLE", "its title; \"\" for the focused chart's symbol"),
+                ],
+                flags: &[],
+                example: "omacharts windows rename 1 Equities",
+                json: true,
+                writes: true,
+                workspace: true,
+            },
+            Verb {
+                name: "close",
+                about: "Close a window and forget it, as Close window does: it does not come back next launch",
+                args: &[Arg::req("WINDOW", "the window, by its title or id")],
+                flags: &[],
+                example: "omacharts windows close Metals",
+                json: true,
+                writes: true,
+                workspace: true,
+            },
+            Verb {
+                name: "focus",
+                about: "Raise a window, which makes it the one used last",
+                args: &[Arg::req("WINDOW", "the window, by its title or id")],
+                flags: &[],
+                example: "omacharts windows focus 1",
+                json: true,
+                writes: false,
+                workspace: false,
+            },
+        ],
     },
     Noun {
         name: "symbol",
