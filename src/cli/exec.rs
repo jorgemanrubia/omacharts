@@ -9977,8 +9977,7 @@ mod tests {
     /// A file exported while lists drove the nine link groups says which one
     /// each drove. A file carries a list's symbols, not how this machine's
     /// charts are linked, so the field is read past rather than refused, and
-    /// nothing is written for it: the list goes beside the one on screen,
-    /// as one made here does.
+    /// nothing is written for it: a list has no group, its rail does.
     #[test]
     fn a_file_that_names_a_link_group_imports_as_one_that_does_not() {
         let file = r#"{"omacharts": "watchlists", "version": 1, "watchlists": [
@@ -9987,7 +9986,7 @@ mod tests {
         let out = import(file, "", &store);
         assert_eq!(out.code, 0, "{}", out.err);
         assert!(!out.out.contains("link"), "{}", out.out);
-        let (fx, _) = super::find_list(&store, "FX").unwrap();
+        assert!(super::find_list(&store, "FX").is_ok());
         assert!(!run("watchlist export FX", &store).out.contains("link"));
     }
 
