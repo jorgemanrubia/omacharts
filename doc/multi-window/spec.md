@@ -22,7 +22,8 @@ What the windows share and what they keep to themselves is the whole design:
 | Watchlists and their contents | Which watchlist each chartbook's rail shows |
 | Drawings, which belong to a symbol | Whether the rail, trading panel and drawing tools are showing |
 | Link groups: a group spans every chartbook and every window | Its title |
-| Preferences, theme, feeds, trading logins, accounts and orders | |
+| Preferences and theme | Which data feeds it charts from, in what order |
+| Connections and logins to feeds and trading services, accounts and orders | Which trading service and account its order entry, trading panel and chart orders use |
 | The clipboard, so a drawing or study copies between windows | |
 
 Symbols are separate unless a link group joins them. Charts on no group
@@ -225,6 +226,33 @@ the About and Log windows, update checks, the bar widget, backups and the
 cache sweep. A window is what is drawn and what it holds: its charts,
 chartbooks, rail, drawing tools and trading panel. Quotes, order updates and
 feed news go to every window that wants them.
+
+### Feeds and trading services per window
+
+Each window picks its own data feeds and its own trading service and account,
+as the window's settings, set from the same places as today (Preferences,
+the feed picker, the trading panel) but applied to the window they are
+chosen in:
+
+- **Data feeds.** One window can chart from Rithmic and another from
+  thinkorswim or the default feed. Switching a window's feed changes only
+  that window, which is already how a running window switches feed today.
+  Preferences keeps choosing the feed for new windows.
+- **Trading.** One window can trade one account on one service, and another
+  window a different account, or a different service. The account and
+  service a window trades with are written down with the window. The window
+  shows which one it trades with wherever it does today, so two windows
+  cannot be mixed up. Placing an order, flattening and the trading keys act
+  on the window's own account.
+- **What is shared** is the connection, never the choice: two windows on the
+  same Rithmic login use one session, and two windows charting the same
+  symbol from the same feed read and stream it once. A login is signed in
+  once for the app and offered to every window. A connection closes only
+  when no window uses it.
+- **New window** copies the window's feeds and trading account along with
+  everything else.
+- **CLI:** the feed and trading commands take `--window` like every other
+  command and say which window they acted on.
 
 A series two windows both chart is read and streamed once.
 
