@@ -518,33 +518,27 @@ entry.chart-title-entry {
 entry.chart-title-entry > text { margin: 0; }
 
 /* The legend sits over the drawing, and the drawing is the point. The gear
-   strikes the maximize corner's bargain: not there until the pointer is on
-   the chart. A chart's link group chain is shown on the focused chart alone,
-   whatever its group: one chain on screen, on the chart the keys act on,
-   rather than one in every corner. Solid for a group, and for Unlinked its
-   empty outline, a little quieter. The rail's chain stays up over the rail's
-   band, quiet when Unlinked. Either stays up while its menu is open, when the
-   pointer has left for the menu. */
+   and a chart's link group chain strike the maximize corner's bargain: not
+   there until the pointer is on the chart. The chain is solid for a group,
+   and for Unlinked its empty outline, a little quieter. The rail's chain
+   waits for the pointer on the rail the same way. Either stays up while its
+   menu is open, when the pointer has left for the menu. */
 .legend-gear,
 .chart-pane .legend-link,
-.rail-band .legend-link.quiet {
+.watchlist-rail .legend-link {
   opacity: 0;
   transition: opacity 120ms ease-out;
 }
 .chart-pane:hover .legend-gear,
-.chart-pane.focused .legend-link.quiet,
-.rail-band:hover .legend-link.quiet,
+.chart-pane:hover .legend-link.quiet,
+.watchlist-rail:hover .legend-link.quiet,
 .legend-link.quiet.open { opacity: 0.6; }
-.chart-pane.focused .legend-link:not(.quiet),
+.chart-pane:hover .legend-link:not(.quiet),
+.watchlist-rail:hover .legend-link:not(.quiet),
 .legend-link.open:not(.quiet) { opacity: 1; }
-/* On a focused chart too narrow for the chain beside the header's line
-   (see `pane::CROWDED`) it waits for the pointer, and then shows. */
-.chart-pane.focused .legend-link.crowded:not(.open) { opacity: 0; }
-.chart-pane.focused:hover .legend-link.crowded.quiet { opacity: 0.6; }
-.chart-pane.focused:hover .legend-link.crowded:not(.quiet) { opacity: 1; }
 .chart-pane:hover .legend-gear:hover,
-.chart-pane.focused .legend-link:hover,
-.rail-band:hover .legend-link.quiet:hover { opacity: 1; }
+.chart-pane:hover .legend-link:hover,
+.watchlist-rail:hover .legend-link:hover { opacity: 1; }
 /* The data feed's dot, beside the chart's name: eight pixels across, so it
    is a light and not a stray wick, in the palette's red, orange or green
    for not connected, connecting and connected. The button around it is
@@ -602,7 +596,8 @@ entry.chart-title-entry > text { margin: 0; }
    happens to be resting over. */
 .hushed .chart-pane:hover .legend-gear,
 .hushed .chart-pane:hover .legend-gear:hover,
-.hushed .chart-pane:hover .legend-link.crowded:not(.open),
+.hushed .chart-pane:hover .legend-link:not(.open),
+.hushed .chart-pane:hover .legend-link:not(.open):hover,
 .hushed .chart-pane:hover .pane-expand,
 .hushed .chart-pane:hover .pane-expand:hover { opacity: 0; }
 

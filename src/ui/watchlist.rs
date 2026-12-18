@@ -750,6 +750,8 @@ impl Watchlist {
         pages.set_vexpand(true);
 
         let widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        // The pointer anywhere on the rail brings up its link group's chain.
+        widget.add_css_class("watchlist-rail");
         widget.set_size_request(248, -1);
         widget.append(&band);
         widget.append(&gtk::Separator::new(gtk::Orientation::Horizontal));

@@ -235,10 +235,10 @@ The colours come from the theme's palette, so they change with the theme.
 
 ### Choosing a group
 
-The focused chart shows a chain in its top-right corner: solid in its
-group's colour, or an empty outline when it is unlinked. The other charts
-show none, so there is one chain on screen, on the chart the keys act on. The sidebar wears the same chain in its
-header, after the list's name.
+A chart shows a chain in its top-right corner while the pointer is over
+it: solid in its group's colour, or an empty outline when it is unlinked.
+The sidebar shows the same chain in its header, after the list's name,
+while the pointer is over the sidebar.
 
 <!-- regenerate:
 theme: tokyo-night
