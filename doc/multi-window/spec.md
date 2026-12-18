@@ -126,139 +126,71 @@ own symbols and groups by position. A chart the template adds is split from a
 chart already in the chartbook. It copies that chart's symbol and takes its
 group the way any new chart does (see [Link groups](#link-groups)).
 
-## Link groups
+## Linking: one symbol per window
 
-Link groups replace the link modes. Focus, Follow and Pinned all go, along with
-everything built around them. The model is the usual one in trading platforms:
-numbered, coloured groups. Charts that share a group share a symbol, and a
-rail linked to a group sends its clicks to that group.
+Decided 2026-12-18, replacing the link groups this branch first built (and the
+Focus / Follow / Pinned modes on main). Simple on purpose: two options.
 
-### The groups
+### The idea
 
-- **Unlinked** comes first. An unlinked chart changes only when somebody
-  changes that chart.
-- **A new chart's group.** A new chart, whether split off or added by a
-  chartbook or a template, goes on the group linked to the watchlist its
-  chartbook's rail shows. So in a chartbook whose list drives Group 1, every
-  new chart follows that list from the start. When that watchlist has no
-  group, a split copies the group of the chart it came from, and any other
-  new chart is Unlinked.
-- **Watchlist**, for a chart only, comes second: the chart is in whatever
-  group its chartbook's rail is linked to, and keeps following the rail. See
-  [Watchlist](#watchlist).
-- **Group 1 to Group 10**, each with its own colour. The colours come from
-  the theme's palette, so they look right in every theme and are easy to tell
-  apart. A group is named by its number, nothing more.
-- Groups span the whole app: every chartbook and every window. A group is not
-  owned by any chartbook.
+- Every window has **one symbol**, the window's symbol.
+- A chart is **Linked** or **Unlinked**. Nothing else.
+- Every linked chart in a window shows the window's symbol, in every chartbook
+  of that window, the ones not on screen included.
+- Clicking a symbol in any sidebar of the window, or typing a symbol on a
+  linked chart, sets the window's symbol, and every linked chart in the
+  window follows. Unlinked charts keep their own symbol and are moved only by
+  changing them directly.
+- Other windows are never touched: each has its own symbol. That is what
+  keeps the ES, NQ and GC windows apart, with nothing to set up.
+- The window's automatic title is the window's symbol.
+- A new chart starts Linked. Linking a chart takes the window's symbol.
+- New window copies the window, its symbol included; change the copy's
+  symbol and it goes its own way.
+- A chart's resolution, studies and everything else stay its own.
 
-### What a group does
-
-- **Charts in a group show the same symbol.** Changing the symbol of any
-  chart in a group changes every chart in that group, wherever it is: in a
-  chartbook not on screen, or in another window. That covers the symbol
-  search, a command, or a click in a linked watchlist. The resolution,
-  studies and everything else stay each chart's own.
-- **Joining a group** takes the symbol the group already shows. A group with
-  no charts in it yet takes the symbol of the chart that joins.
-- **A rail is linked to a group**, or to none. A click on a symbol in the
-  rail changes every chart in that group. A rail linked to none changes
-  nothing when clicked, apart from showing its selection. The link belongs to
-  the rail, which is each chartbook's rail and is stored with the chartbook
-  like the list it shows, not to the watchlist. So the same "Futures" list
-  can drive Group 1 in the ES window and Group 2 in the NQ window. Changing
-  the list a rail shows keeps the rail's group. *Link all charts to group…*
-  links the chartbook's rail as well as its charts.
-
-### Watchlist
-
-A chart on **Watchlist** joins the group its chartbook's rail is linked to,
-and keeps following the rail: when the rail's group changes, the chart is
-in the new group, and takes that group's symbol, since joining a group takes
-its symbol. While the rail is Unlinked, a Watchlist chart behaves as
-Unlinked, until the rail gets a group.
-
-- **It is stored as itself** (`"link": "watchlist"`), never resolved to the
-  group it means at the time and frozen there.
-- **Everywhere a chart's group is worked out, a Watchlist chart's group is
-  its chartbook's rail's**: a symbol moving across chartbooks and windows, a
-  click in a rail, `links list`, a new window's groups, templates, and the
-  colour of the chart's chain.
-- **Charts only.** The rail's own picker keeps Unlinked and the groups, with
-  no Watchlist row: the rail is what Watchlist follows.
-- **On the chart** the chain is drawn in the colour of the group it is in,
-  and as the empty outline while the rail is unlinked. Its tooltip and its
-  label say "Watchlist".
-- **The picker** has it in a section of its own between Unlinked and the
-  groups: [Unlinked] — [Watchlist] — [Group 1 … Group 10]. Its row's chain
-  is the colour of the rail group it would join, or the outline when the
-  rail is unlinked.
-- **Keys:** Ctrl+L and Ctrl+Shift+L step through it right after Unlinked.
-  There is no Alt+Shift digit for it.
-- **A new window** keeps a Watchlist chart on Watchlist: its rail gets a
-  group of its own, and the chart follows it there.
-- **Link all charts to group…** offers Watchlist too: every chart goes on
-  Watchlist, and the rail stays where it is.
-- **New charts** get the group they always did; nothing starts on Watchlist
-  unless it was split from a chart on it while the rail is unlinked.
+A click in a sidebar with no linked chart in the window changes the window's
+symbol and nothing else.
 
 ### Where it shows
 
-- **On the chart:** where the link chain is today, a small dot in the group's
-  colour, with its number. Clicking it opens the picker: Unlinked, then
-  Watchlist, then Group 1 to Group 10, each with its colour. An unlinked chart shows no dot until
-  the pointer is over it, so a chart that links to nothing looks as it does
-  today. The chart menu has the same picker.
-- **On the watchlist:** the same dot and picker in the rail's header.
-- **Chartbook tab, right-click:** *Link all charts to group…* opens a submenu
-  of Unlinked, Watchlist and Group 1 to Group 10 and puts every chart in that
-  chartbook on the one chosen. Linking every chart in a chartbook to a group that
-  already has charts moves them all to its symbol. That is how a window
-  becomes the NQ window in one step: link each of its chartbooks to Group 2
-  and pick NQ once.
-- **Keyboard:** Alt+Shift and a number on the number row links straight to
-  that group: 1 to 9 for Group 1 to Group 9, and **0 for Unlinked**. It acts
-  on the focused chart, or on the watchlist when the rail has the keyboard.
-  Make a chart and Alt+Shift+0 unlinks it at once. Like the other digit
-  chords, it goes by where the key is, not what it types, so it works on
-  any layout. Group 10 has no number key: reach it from the picker, or with
-  Ctrl+L and Ctrl+Shift+L, which step through Unlinked and the groups the
-  way they step through the modes today. The shortcuts sheet lists the new
-  chord. (Ctrl+Alt+Shift and a number was the first choice, but it already
-  picks the chart template, and every other Ctrl digit chord is taken too.)
+- **On a chart:** the chain in the corner, while the pointer is over the
+  chart, solid when Linked and an empty outline when Unlinked, in one colour:
+  the theme's accent, muted the way the groups were. Clicking it toggles.
+  The chart menu has a Linked check item.
+- **Keys:** Ctrl+L toggles the focused chart. (Alt+Shift+digit goes.)
+- **Chartbook tab, right-click:** **Link all charts** and **Unlink all charts**
+  in that chartbook.
+- **Main menu → Windows:** **Link all charts** and **Unlink all charts** in
+  the window, in their own section.
+- **The sidebar** shows no chain and has no link setting: every sidebar of a
+  window drives the window's symbol.
 
 ### What goes
 
-Link modes and everything built on them: the `LinkMode` enum
-(`crates/omacharts-engine/src/link.rs`); focus-takes-the-click; Follow charts
-leading when a chart is made Follow; the pin lighting up when a click moves
-nothing; the per-watchlist `watchlist_link_` settings and their old upgrade
-path; `omacharts SYMBOL` exiting 5 because nothing took the symbol; and the
-pages in the manual and `doc/cli.md` that explain them.
+Link groups and their colours, the group picker, rail groups, the Watchlist
+option, Alt+Shift+digit, New window's group remapping, `rail link`, `links
+list`'s groups. The chain glyph, its hover-only showing, the muted colour
+work (now for one accent) and the symmetric header corner stay.
 
 ### Bringing old layouts forward
 
-A chart saved as Follow goes on Group 1, and every chartbook's rail goes on Group 1,
-so what used to follow the list still follows it. Focus and Pinned charts
-become Unlinked. Old saved layouts that still have the nine numbered groups
-are read straight into the new groups.
+From main: Follow → Linked; Focus and Pinned → Unlinked. From this branch's
+groups (never released, but the author's test profile has them): any group
+or Watchlist → Linked, Unlinked → Unlinked. Each window's symbol starts as
+the symbol of the focused chart in its active chartbook if that chart is
+linked, else of the first linked chart, else the focused chart's.
 
 ### From the command line
 
-- `omacharts chart set --link unlinked|watchlist|1..10` (`--chart pos:N` as
-  usual). `chart list` shows each chart's group, a Watchlist chart as
-  "Watchlist (Group N)".
-- `omacharts chartbook link GROUP [NAME]`, which is *Link all charts to
-  group…*; `watchlist` puts the charts on Watchlist and leaves the rail.
-- `omacharts rail link GROUP|unlinked [--book NAME]`: the rail of the chartbook
-  showing, or the one named. It replaces `watchlist link`, which a rail-level
-  link makes meaningless.
-- `omacharts SYMBOL` (the bar widget's click) acts like a click in the
-  active chartbook's rail: it moves the rail's group. When the rail is linked
-  to no group, it refuses and says so.
-- `omacharts links` lists every group in use: its colour, its symbol, and
-  its charts and rails, with the chartbook and window each is in. A
-  Watchlist chart is listed under its rail's group, marked "(Watchlist)".
+- `omacharts chart set --link on|off` (`--chart pos:N`); `chart list` shows
+  linked or not.
+- `omacharts chartbook link on|off [--book NAME]`: every chart in it.
+- `omacharts windows link on|off [--window W]`: every chart in the window.
+- `omacharts windows` lists each window's symbol; `omacharts symbol SYM
+  [--window W]` (or the existing verb a sidebar click uses) sets it.
+- `omacharts SYMBOL`, the bar widget's click, sets the symbol of the window
+  used last.
 
 ## One app, several windows
 
