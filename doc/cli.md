@@ -487,9 +487,9 @@ Macro — watchlist "Default"
   [exit 0]
 ```
 
-In the window, the dot in a chart's top-right corner shows its group, in
-the group's colour with its number, and picks another; an unlinked chart
-shows a faint ring there only while the pointer is over it. The chart menu
+In the window, the chain in a chart's top-right corner shows its group,
+solid in the group's colour, and picks another; an unlinked chart shows an
+empty outline of it there only while the pointer is over it. The chart menu
 has the same picker under Link group. Alt+Shift+1 to Alt+Shift+9 link the
 focused chart to Group 1 to Group 9, Alt+Shift+0 unlinks it, and Ctrl+L and
 Ctrl+Shift+L step it to the next or previous group round Unlinked. With the

@@ -40,7 +40,7 @@ wider or narrower. Whether it is open, and how wide, is saved with each
 chartbook. From a terminal, `omacharts chartbook sidebar on` or `off` ([Command line](/manual/cli/showing-and-hiding-the-sidebars/)).
 
 Across its top are the button for the
-[page of watchlists](#the-page-of-watchlists), the list's name, the dot of its
+[page of watchlists](#the-page-of-watchlists), the list's name, the chain of its
 [link group](#choosing-a-group), and **+**,
 with **Add a symbol** and **Add a section**. An empty list offers
 the same two, with their keys.
@@ -235,10 +235,10 @@ The colours come from the theme's palette, so they change with the theme.
 
 ### Choosing a group
 
-The dot in a chart's top-right corner is in its group's colour, with the
-group's number on it. An unlinked chart shows no dot until the pointer is
-over the chart, and then a faint ring. The sidebar wears the same dot in
-its header, after the list's name.
+The chain in a chart's top-right corner is solid in its group's colour.
+An unlinked chart shows its chain only while the pointer is over the chart,
+and then as an empty outline. The sidebar wears the same chain in its
+header, after the list's name.
 
 <!-- regenerate:
 theme: tokyo-night
@@ -259,9 +259,9 @@ crop: 0,0,1120,370
 
 | Where | How |
 |---|---|
-| The dot | Click it for **Unlinked**, then **Group 1** to **Group 10**, each with its coloured dot. |
+| The chain | Click it for **Unlinked**, then **Group 1** to **Group 10**, each with its coloured chain. |
 | The chart menu | Right-click the chart › **Link group** ([Charts](/manual/charts/)). |
-| The sidebar's header | The dot after the list's name links the sidebar. It is not shown on the page of watchlists. |
+| The sidebar's header | The chain after the list's name links the sidebar. It is not shown on the page of watchlists. |
 | The chartbook's tab | Right-click › **Link all charts to group…** puts every chart in the chartbook, and its sidebar, on one group ([Chartbooks](/manual/chartbooks/#linking-every-chart-in-a-chartbook)). |
 | <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>1</kbd> … <kbd>9</kbd> | Links the focused chart to Group 1 to Group 9, or the sidebar when it has the keyboard. On the number row, whatever your layout prints there. |
 | <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>0</kbd> | Unlinks the focused chart, or the sidebar when it has the keyboard. |

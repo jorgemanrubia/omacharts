@@ -19,7 +19,7 @@ use std::fmt;
 use serde::de::Visitor;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::theme::{apca_contrast, held_to, ContrastBand, Oklch, Theme, NEUTRAL};
+use crate::theme::{held_to, ContrastBand, Oklch, Theme, NEUTRAL};
 
 /// How many groups there are. Ten: the number row reaches nine of them,
 /// and the tenth is in the picker and on Ctrl+L.
@@ -164,21 +164,6 @@ impl LinkGroup {
         match self {
             LinkGroup::Unlinked => "Unlinked".to_string(),
             LinkGroup::Group(n) => format!("Group {n}"),
-        }
-    }
-
-    /// What the number on a dot of colour `fill` is written in: black or
-    /// white, whichever reads more plainly on it.
-    ///
-    /// The dot keeps the group's colour exactly, unlike a tag, whose fill
-    /// moves until its label reads: the colour is how the group is told
-    /// apart, and a darker Blue on one chart beside the Blue on another would
-    /// be two groups.
-    pub fn figure_on(fill: &str) -> &'static str {
-        let (dark, light) = ("#000000", "#ffffff");
-        match apca_contrast(dark, fill).abs() >= apca_contrast(light, fill).abs() {
-            true => dark,
-            false => light,
         }
     }
 }
@@ -401,13 +386,6 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn the_number_on_a_dot_is_written_in_whichever_reads() {
-        assert_eq!(LinkGroup::figure_on("#ffffff"), "#000000");
-        assert_eq!(LinkGroup::figure_on("#000000"), "#ffffff");
-        assert_eq!(LinkGroup::figure_on("#f5c542"), "#000000");
     }
 
     #[test]

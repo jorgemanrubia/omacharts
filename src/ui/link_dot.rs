@@ -1,11 +1,12 @@
 //! The link group a chart or a watchlist is on: the dot that shows it, and
 //! the picker behind the dot.
 //!
-//! One dot for both, because they are one idea: a chart in Group 3 and a
-//! list driving Group 3 should be seen to belong together across the
+//! One mark for both, because they are one idea: a chart in Group 3 and a
+//! rail driving Group 3 should be seen to belong together across the
 //! window, and the only way to see that is for them to wear the same mark.
-//! A dot in the group's colour with its number on it — the colour to find
-//! the others at a glance, the number to be sure.
+//! A chain, solid in the group's colour: the colour is how the others are
+//! found at a glance. Unlinked is the same chain as an outline, with nothing
+//! inside it.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -78,47 +79,80 @@ impl LinkDot {
 
 const KIND: &str = "omacharts-link-kind";
 
-/// The dot itself: the group's colour, its number written over it in black
-/// or white, whichever reads on that colour. Unlinked is a ring in the
-/// legend's own colour, which dims with it.
+/// The mark itself: a chain solid in the group's colour, or for Unlinked the
+/// same chain as an outline in the legend's own colour, which dims with it.
 fn dot(group: Rc<Cell<LinkGroup>>, colour: Rc<RefCell<Option<String>>>) -> gtk::DrawingArea {
     let area = gtk::DrawingArea::new();
     area.set_content_width(18);
     area.set_content_height(18);
     area.set_draw_func(move |area, cr, width, height| {
-        let (cx, cy) = (width as f64 / 2.0, height as f64 / 2.0);
-        let (group, colour) = (group.get(), colour.borrow().clone());
-        let (Some(number), Some(fill)) = (group.is_linked().then(|| group.number()), colour) else {
-            let ink = area.color();
-            cr.set_source_rgba(ink.red() as f64, ink.green() as f64, ink.blue() as f64, ink.alpha() as f64);
-            cr.set_line_width(1.3);
-            cr.arc(cx, cy, 5.6, 0.0, std::f64::consts::TAU);
-            let _ = cr.stroke();
-            return;
-        };
-        crate::ui::colors::set_source(cr, &fill);
-        cr.arc(cx, cy, 7.5, 0.0, std::f64::consts::TAU);
-        let _ = cr.fill();
-
-        // The number, centred on its ink rather than on its line, so a 1
-        // sits in the middle of the dot and not to the left of it. Ten is
-        // two figures, set a little smaller to stay inside.
-        let text = number.to_string();
-        let layout = area.create_pango_layout(Some(&text));
-        let mut font = gtk::pango::FontDescription::new();
-        font.set_weight(gtk::pango::Weight::Bold);
-        let size = if text.len() > 1 { 7.5 } else { 9.0 };
-        font.set_absolute_size(size * gtk::pango::SCALE as f64);
-        layout.set_font_description(Some(&font));
-        let (ink, _) = layout.pixel_extents();
-        crate::ui::colors::set_source(cr, LinkGroup::figure_on(&fill));
-        cr.move_to(
-            cx - ink.x() as f64 - ink.width() as f64 / 2.0,
-            cy - ink.y() as f64 - ink.height() as f64 / 2.0,
-        );
-        pangocairo::functions::show_layout(cr, &layout);
+        let colour = group.get().is_linked().then(|| colour.borrow().clone()).flatten();
+        draw_chain(cr, area, width as f64, height as f64, colour.as_deref(), 1.0);
     });
     area
+}
+
+/// Two links of a chain on the diagonal, filling a box `w` by `h`.
+///
+/// Each link is a band: a rounded outline with a rounded hole in it. With a
+/// colour the bands are filled solid in it. Without one, which is Unlinked,
+/// only their edges are drawn, in the widget's own colour at `ink_alpha` of
+/// its strength: the same chain, empty.
+pub fn draw_chain(
+    cr: &gtk::cairo::Context,
+    widget: &impl IsA<gtk::Widget>,
+    w: f64,
+    h: f64,
+    colour: Option<&str>,
+    ink_alpha: f64,
+) {
+    let side = w.min(h);
+    // One link, its band and the two links' overlap, against the box: sized so
+    // the pair fills it corner to corner on the diagonal.
+    let (link_w, link_h) = (side * 0.6, side * 0.4);
+    let band = (side * 0.13).max(1.6);
+    let overlap = link_h * 0.5;
+    let total = link_w * 2.0 - overlap;
+
+    cr.save().ok();
+    cr.translate(w / 2.0, h / 2.0);
+    cr.rotate(-std::f64::consts::FRAC_PI_4);
+    match colour {
+        Some(hex) => crate::ui::colors::set_source(cr, hex),
+        None => {
+            let ink = widget.as_ref().color();
+            cr.set_source_rgba(ink.red() as f64, ink.green() as f64, ink.blue() as f64, ink.alpha() as f64 * ink_alpha);
+        }
+    }
+    for x in [-total / 2.0, -total / 2.0 + link_w - overlap] {
+        let y = -link_h / 2.0;
+        rounded(cr, x, y, link_w, link_h, link_h / 2.0);
+        let (iw, ih) = (link_w - band * 2.0, link_h - band * 2.0);
+        rounded(cr, x + band, y + band, iw, ih, ih / 2.0);
+        match colour {
+            Some(_) => {
+                cr.set_fill_rule(gtk::cairo::FillRule::EvenOdd);
+                let _ = cr.fill();
+            }
+            None => {
+                cr.set_line_width((side / 18.0).max(0.9));
+                let _ = cr.stroke();
+            }
+        }
+    }
+    cr.restore().ok();
+}
+
+/// A rectangle with its ends rounded by `r`, as a closed sub-path of its own.
+fn rounded(cr: &gtk::cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
+    use std::f64::consts::{FRAC_PI_2, PI};
+    let r = r.min(w / 2.0).min(h / 2.0);
+    cr.new_sub_path();
+    cr.arc(x + w - r, y + r, r, -FRAC_PI_2, 0.0);
+    cr.arc(x + w - r, y + h - r, r, 0.0, FRAC_PI_2);
+    cr.arc(x + r, y + h - r, r, FRAC_PI_2, PI);
+    cr.arc(x + r, y + r, r, PI, 3.0 * FRAC_PI_2);
+    cr.close_path();
 }
 
 /// A group picker as a menu: its model, and the rows that stand in for the
@@ -166,7 +200,7 @@ pub fn picker(theme: &Theme, current: Option<LinkGroup>, chosen: Rc<dyn Fn(LinkG
     Picker { menu, rows }
 }
 
-/// One row: the tick when it is the group in force, the group's dot, and
+/// One row: the tick when it is the group in force, the group's chain, and
 /// its name.
 fn pick_row(group: LinkGroup, colour: Option<String>, current: bool, chosen: Rc<dyn Fn(LinkGroup)>) -> gtk::Widget {
     let tick = gtk::Image::from_icon_name("object-select-symbolic");
@@ -174,25 +208,11 @@ fn pick_row(group: LinkGroup, colour: Option<String>, current: bool, chosen: Rc<
     tick.set_opacity(if current { 1.0 } else { 0.0 });
 
     let dot = gtk::DrawingArea::new();
-    dot.set_content_width(12);
-    dot.set_content_height(12);
+    dot.set_content_width(16);
+    dot.set_content_height(16);
     dot.set_valign(gtk::Align::Center);
     dot.set_draw_func(move |area, cr, width, height| {
-        let (cx, cy) = (width as f64 / 2.0, height as f64 / 2.0);
-        match colour.as_deref() {
-            Some(hex) => {
-                crate::ui::colors::set_source(cr, hex);
-                cr.arc(cx, cy, 5.0, 0.0, std::f64::consts::TAU);
-                let _ = cr.fill();
-            }
-            None => {
-                let ink = area.color();
-                cr.set_source_rgba(ink.red() as f64, ink.green() as f64, ink.blue() as f64, ink.alpha() as f64 * 0.55);
-                cr.set_line_width(1.2);
-                cr.arc(cx, cy, 4.4, 0.0, std::f64::consts::TAU);
-                let _ = cr.stroke();
-            }
-        }
+        draw_chain(cr, area, width as f64, height as f64, colour.as_deref(), 0.7);
     });
 
     let label = gtk::Label::new(Some(&group.label()));
