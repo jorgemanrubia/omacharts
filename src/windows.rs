@@ -331,15 +331,14 @@ pub fn regroup(workspace: &mut Value, used: &[omacharts_engine::LinkGroup]) -> (
         if !was.is_linked() {
             return was;
         }
-        let now = match given.iter().find(|(from, _)| *from == was) {
+        match given.iter().find(|(from, _)| *from == was) {
             Some((_, to)) => *to,
             None => {
                 let to = free.next().unwrap_or(LinkGroup::Unlinked);
                 given.push((was, to));
                 to
             }
-        };
-        now
+        }
     };
     let (mut charts, mut rails) = (0, 0);
     let books: Vec<&mut Value> = match workspace.get("books").is_some() {
