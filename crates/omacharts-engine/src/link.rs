@@ -19,7 +19,7 @@ use std::fmt;
 use serde::de::Visitor;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::theme::{held_to, ContrastBand, Oklch, Theme, NEUTRAL};
+use crate::theme::{delta_e, held_to, ContrastBand, Oklch, Theme, NEUTRAL};
 
 /// How many groups there are. Ten: the number row reaches nine of them,
 /// and the tenth is in the picker and on Ctrl+L.
@@ -128,10 +128,7 @@ impl LinkGroup {
         Some(match name {
             NEUTRAL => theme.neutral(),
             GREY => grey(theme),
-            name => muted(
-                &theme.swatch(name).map(|swatch| swatch.hex.clone()).unwrap_or_else(|| theme.ui.accent.clone()),
-                theme,
-            ),
+            name => muted(&palette(name, theme), theme, strength(theme)),
         })
     }
 
@@ -298,13 +295,51 @@ const MUTED_LIGHT: (f64, f64) = (0.85, 0.0);
 /// corner, and the palette at full strength is the strength of a line on the
 /// chart; a group has only to be told from the other groups, not to compete
 /// with the drawing.
-fn muted(hex: &str, theme: &Theme) -> String {
+fn muted(hex: &str, theme: &Theme, (chroma, towards): (f64, f64)) -> String {
     let (Some(colour), Some(ground)) = (Oklch::of(hex), Oklch::of(&theme.ui.background)) else {
         return hex.to_string();
     };
-    let (chroma, towards) = if ground.l < 0.5 { MUTED_DARK } else { MUTED_LIGHT };
     Oklch { l: colour.l + (ground.l - colour.l) * towards, c: colour.c * chroma, h: colour.h }.hex()
 }
+
+/// A palette colour by name, or the accent for a theme missing it.
+fn palette(name: &str, theme: &Theme) -> String {
+    theme.swatch(name).map(|swatch| swatch.hex.clone()).unwrap_or_else(|| theme.ui.accent.clone())
+}
+
+/// How far a theme's groups are muted: as far as [`MUTED_DARK`] or
+/// [`MUTED_LIGHT`] says, unless that brings two groups so close they read as
+/// one — a palette whose teal and green are near neighbours, as
+/// Catppuccin's are. Then a little less, a step at a time, until every
+/// group stands apart again. Telling the groups apart is the point; the
+/// quiet is only how they wear it.
+fn strength(theme: &Theme) -> (f64, f64) {
+    let dark = Oklch::of(&theme.ui.background).is_none_or(|ground| ground.l < 0.5);
+    let (mut chroma, mut towards) = if dark { MUTED_DARK } else { MUTED_LIGHT };
+    loop {
+        let colours: Vec<String> = GROUP_SWATCHES
+            .iter()
+            .map(|name| match *name {
+                NEUTRAL => theme.neutral(),
+                GREY => grey(theme),
+                name => muted(&palette(name, theme), theme, (chroma, towards)),
+            })
+            .collect();
+        let apart = colours
+            .iter()
+            .enumerate()
+            .all(|(i, a)| colours[i + 1..].iter().all(|b| delta_e(a, b) > DISTINCT));
+        if apart || chroma >= 1.0 {
+            return (chroma, towards);
+        }
+        chroma = (chroma + 0.05).min(1.0);
+        towards = (towards - 0.02).max(0.0);
+    }
+}
+
+/// Two groups closer than this read as one colour: where `delta_e` puts two
+/// lines the eye takes for the same, with a little room above it.
+const DISTINCT: f64 = 0.065;
 
 /// The last group's colour: a grey halfway in lightness between the chart's
 /// ground and the neutral, with no hue at all.
@@ -585,7 +620,7 @@ mod tests {
     fn a_theme_missing_a_swatch_still_shows_which_group_a_chart_is_in() {
         let mut theme = builtin_themes()[0].clone();
         theme.swatches.retain(|s| s.name != "Violet");
-        assert_eq!(LinkGroup::Group(3).colour(&theme), Some(muted(&theme.ui.accent, &theme)));
+        assert_eq!(LinkGroup::Group(3).colour(&theme), Some(muted(&theme.ui.accent, &theme, strength(&theme))));
     }
 
 
