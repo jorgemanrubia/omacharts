@@ -517,30 +517,33 @@ entry.chart-title-entry {
 }
 entry.chart-title-entry > text { margin: 0; }
 
-/* The legend sits over the drawing, and the drawing is the point. The gear,
-   and the link group's dot while the chart is on none (the default, so
-   nothing to report), strike the maximize corner's bargain: not there until
-   the pointer is on the chart. A chart in a group keeps its dot showing,
-   since then it is telling you something. The rail's dot does the same over
-   the rail's band. Either stays up while its menu is open, when the pointer
-   has left for the menu. */
+/* The legend sits over the drawing, and the drawing is the point. The gear
+   strikes the maximize corner's bargain: not there until the pointer is on
+   the chart. A chart's link group chain is shown on the focused chart alone,
+   whatever its group: one chain on screen, on the chart the keys act on,
+   rather than one in every corner. Solid for a group, and for Unlinked its
+   empty outline, a little quieter. The rail's chain stays up over the rail's
+   band, quiet when Unlinked. Either stays up while its menu is open, when the
+   pointer has left for the menu. */
 .legend-gear,
-.legend-link.quiet,
-.legend-link.crowded {
+.chart-pane .legend-link,
+.rail-band .legend-link.quiet {
   opacity: 0;
   transition: opacity 120ms ease-out;
 }
 .chart-pane:hover .legend-gear,
-.chart-pane:hover .legend-link.quiet,
+.chart-pane.focused .legend-link.quiet,
 .rail-band:hover .legend-link.quiet,
-.legend-link.quiet.open { opacity: 0.45; }
-/* A group's dot on a chart too narrow for it beside the header's line
-   (see `pane::CROWDED`) waits for the pointer too, and then shows whole:
-   it is telling you something. */
-.chart-pane:hover .legend-link.crowded:not(.quiet),
-.legend-link.crowded.open:not(.quiet) { opacity: 1; }
+.legend-link.quiet.open { opacity: 0.6; }
+.chart-pane.focused .legend-link:not(.quiet),
+.legend-link.open:not(.quiet) { opacity: 1; }
+/* On a focused chart too narrow for the chain beside the header's line
+   (see `pane::CROWDED`) it waits for the pointer, and then shows. */
+.chart-pane.focused .legend-link.crowded:not(.open) { opacity: 0; }
+.chart-pane.focused:hover .legend-link.crowded.quiet { opacity: 0.6; }
+.chart-pane.focused:hover .legend-link.crowded:not(.quiet) { opacity: 1; }
 .chart-pane:hover .legend-gear:hover,
-.chart-pane:hover .legend-link.quiet:hover,
+.chart-pane.focused .legend-link:hover,
 .rail-band:hover .legend-link.quiet:hover { opacity: 1; }
 /* The data feed's dot, beside the chart's name: eight pixels across, so it
    is a light and not a stray wick, in the palette's red, orange or green
@@ -599,8 +602,6 @@ entry.chart-title-entry > text { margin: 0; }
    happens to be resting over. */
 .hushed .chart-pane:hover .legend-gear,
 .hushed .chart-pane:hover .legend-gear:hover,
-.hushed .chart-pane:hover .legend-link.quiet:not(.open),
-.hushed .chart-pane:hover .legend-link.quiet:not(.open):hover,
 .hushed .chart-pane:hover .legend-link.crowded:not(.open),
 .hushed .chart-pane:hover .pane-expand,
 .hushed .chart-pane:hover .pane-expand:hover { opacity: 0; }

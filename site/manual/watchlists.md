@@ -235,9 +235,9 @@ The colours come from the theme's palette, so they change with the theme.
 
 ### Choosing a group
 
-The chain in a chart's top-right corner is solid in its group's colour.
-An unlinked chart shows its chain only while the pointer is over the chart,
-and then as an empty outline. The sidebar wears the same chain in its
+The focused chart shows a chain in its top-right corner: solid in its
+group's colour, or an empty outline when it is unlinked. The other charts
+show none, so there is one chain on screen, on the chart the keys act on. The sidebar wears the same chain in its
 header, after the list's name.
 
 <!-- regenerate:

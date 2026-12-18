@@ -60,7 +60,7 @@ crop: 1060,0,1500,170
 |---|---|---|
 | Gear | While the pointer is on the chart | Opens **Chart settings** for that chart. See [Chart settings](/manual/chart-settings/). |
 | **Maximize** (two diagonal arrows) | While the pointer is on the chart and the chartbook has two charts or more | Gives the chart the whole window, or puts it back. The arrows point inward while it is maximised. See [Maximising a chart](/manual/layouts/#maximising-a-chart). |
-| Link group's chain | Always on a chart in a link group, solid in the group's colour. On an unlinked chart, an empty outline while the pointer is on the chart | Opens the picker: **Unlinked**, then **Group 1** to **Group 10**. See [Choosing a group](/manual/watchlists/#choosing-a-group). |
+| Link group's chain | On the focused chart only: solid in the group's colour, or an empty outline when it is unlinked | Opens the picker: **Unlinked**, then **Group 1** to **Group 10**. See [Choosing a group](/manual/watchlists/#choosing-a-group). |
 | Watchlist toggle | Always, in the window's corner | Shows or hides the sidebar, like <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>B</kbd>. The key also puts the keyboard in the sidebar, and gives it back to the chart when hiding it. Lit while the sidebar is out. |
 | Main menu | Always, in the window's corner | Opens the [main menu](#the-main-menu). <kbd>F10</kbd> opens it too. |
 | Drawing tools' toggle | Always, in the window's bottom-left corner, level with the dates, and in the same place whether the tools are out or not: over the bottom-left chart, left of its first date, while they are hidden, and at their foot while they are out | Shows or hides the tools, like <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>D</kbd>. Faint while the tools are hidden. |

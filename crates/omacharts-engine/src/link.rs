@@ -128,7 +128,10 @@ impl LinkGroup {
         Some(match name {
             NEUTRAL => theme.neutral(),
             GREY => grey(theme),
-            name => theme.swatch(name).map(|swatch| swatch.hex.clone()).unwrap_or_else(|| theme.ui.accent.clone()),
+            name => muted(
+                &theme.swatch(name).map(|swatch| swatch.hex.clone()).unwrap_or_else(|| theme.ui.accent.clone()),
+                theme,
+            ),
         })
     }
 
@@ -166,6 +169,27 @@ impl LinkGroup {
             LinkGroup::Group(n) => format!("Group {n}"),
         }
     }
+}
+
+/// How much of a palette colour's chroma a group keeps, and how far its
+/// lightness is drawn towards the chart's ground, on a dark chart and on a
+/// light one. A light theme's palette is already darker and quieter, and
+/// muting it as far as a dark one's brings its teal onto the grey and its
+/// orange onto the amber.
+const MUTED_DARK: (f64, f64) = (0.6, 0.12);
+const MUTED_LIGHT: (f64, f64) = (0.85, 0.0);
+
+/// A palette colour, quietened for a group: the same hue, less of it, and on
+/// a dark chart a step towards the ground. The chain is furniture in a
+/// corner, and the palette at full strength is the strength of a line on the
+/// chart; a group has only to be told from the other groups, not to compete
+/// with the drawing.
+fn muted(hex: &str, theme: &Theme) -> String {
+    let (Some(colour), Some(ground)) = (Oklch::of(hex), Oklch::of(&theme.ui.background)) else {
+        return hex.to_string();
+    };
+    let (chroma, towards) = if ground.l < 0.5 { MUTED_DARK } else { MUTED_LIGHT };
+    Oklch { l: colour.l + (ground.l - colour.l) * towards, c: colour.c * chroma, h: colour.h }.hex()
 }
 
 /// The last group's colour: a grey halfway in lightness between the chart's
@@ -392,6 +416,6 @@ mod tests {
     fn a_theme_missing_a_swatch_still_shows_which_group_a_chart_is_in() {
         let mut theme = builtin_themes()[0].clone();
         theme.swatches.retain(|s| s.name != "Violet");
-        assert_eq!(LinkGroup::Group(3).colour(&theme), Some(theme.ui.accent.clone()));
+        assert_eq!(LinkGroup::Group(3).colour(&theme), Some(muted(&theme.ui.accent, &theme)));
     }
 }
