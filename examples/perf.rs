@@ -212,7 +212,12 @@ fn startup(home: &Path, rows: &mut Vec<Row>) {
 fn fixture(path: &Path) -> Store {
     let store = Store::open_at(path).expect("a database");
     store.seed_watchlist_if_empty(omacharts::ui::watchlist::DEFAULTS);
+    // Where an app that has saved once keeps it: in the list of windows,
+    // as the first window's, since there have been several, and on its own
+    // before. Both, and as plain settings, so that the revision this is
+    // compared with builds this same harness and reads its own.
     store.set_setting("workspace", &arrangement());
+    store.set_setting("windows", &format!(r#"[{{"id":1,"title":null,"workspace":{}}}]"#, arrangement()));
     store.write_bars(CACHED, Timeframe::days(1), &bench::series(3_000));
     store
 }
