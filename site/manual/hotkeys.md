@@ -102,9 +102,9 @@ From anywhere:
 | <kbd>Alt</kbd> + <kbd>←</kbd> <kbd>→</kbd> | Focuses the previous or next chart, row by row, wrapping at either end | [Layouts](/manual/layouts/) |
 | <kbd>Alt</kbd> + <kbd>↑</kbd> <kbd>↓</kbd> | Focuses the chart above or below | [Layouts](/manual/layouts/) |
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> | Grows the focused chart in that direction, by moving the divider it sits against | [Layouts](/manual/layouts/) |
-| <kbd>Ctrl</kbd> + <kbd>L</kbd> / <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>L</kbd> | The focused chart's next or previous link group, round Unlinked, Group 1 to Group 10. With the sidebar holding the keyboard, the watchlist's | [Choosing a group](/manual/watchlists/#choosing-a-group) |
-| <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>1</kbd> … <kbd>9</kbd> | Links the focused chart to Group 1 to Group 9, or the watchlist when the sidebar has the keyboard, on the number row whatever your layout prints there | [Choosing a group](/manual/watchlists/#choosing-a-group) |
-| <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>0</kbd> | Unlinks the focused chart, or the watchlist when the sidebar has the keyboard | [Choosing a group](/manual/watchlists/#choosing-a-group) |
+| <kbd>Ctrl</kbd> + <kbd>L</kbd> / <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>L</kbd> | The focused chart's next or previous link group, round Unlinked, Group 1 to Group 10. With the sidebar holding the keyboard, the sidebar's | [Choosing a group](/manual/watchlists/#choosing-a-group) |
+| <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>1</kbd> … <kbd>9</kbd> | Links the focused chart to Group 1 to Group 9, or the sidebar when it has the keyboard, on the number row whatever your layout prints there | [Choosing a group](/manual/watchlists/#choosing-a-group) |
+| <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>0</kbd> | Unlinks the focused chart, or the sidebar when it has the keyboard | [Choosing a group](/manual/watchlists/#choosing-a-group) |
 | <kbd>Ctrl</kbd> + <kbd>O</kbd> | A screenshot of the focused chart, to the clipboard | [Screenshots](/manual/screenshots/) |
 
 ## The focused chart
@@ -308,7 +308,7 @@ Around the window:
 | Double-click a tab | Renames it | [Chartbooks](/manual/chartbooks/) |
 | Drag a tab | Moves it along the strip | [Chartbooks](/manual/chartbooks/) |
 | Right-click a tab | **Rename**, **Duplicate**, **Remove**, **Take screenshot**, **Template** | [Chartbooks](/manual/chartbooks/) |
-| Click a symbol in the sidebar | Shows it on every chart in the watchlist's link group | [Link groups](/manual/watchlists/#link-groups) |
+| Click a symbol in the sidebar | Shows it on every chart in the sidebar's link group | [Link groups](/manual/watchlists/#link-groups) |
 | Drag a symbol or a section's name | Moves it, within a section or into another | [Watchlists](/manual/watchlists/) |
 | Click a column's title | Sorts by it, low to high, then high to low, then the list's own order | [Watchlists](/manual/watchlists/) |
 | Drag a column's title | Moves the column | [Watchlists](/manual/watchlists/) |

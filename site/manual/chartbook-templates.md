@@ -108,7 +108,7 @@ chart (the first chart keeps the first chart's symbol and group, and so on).
 When the template has more charts than the chartbook, each extra chart is a
 copy of the chart beside it (or of the focused chart), with no drawings, and
 goes on a link group as any new chart does
-([New charts and new watchlists](/manual/watchlists/#new-charts-and-new-watchlists)). Charts past the template's last one
+([New charts and new chartbooks](/manual/watchlists/#new-charts-and-new-chartbooks)). Charts past the template's last one
 are removed, with their drawings. A maximised chart is restored.
 
 When no template holds the arrangement being replaced, a dialog asks
@@ -120,8 +120,8 @@ Its charts keep their symbols.*, naming the charts that would go, with
 
 Splitting or closing a chart, dragging a divider, or changing a chart's
 resolution, indicators or chart template in one chartbook on the template
-changes it in all of them. A chart added in one appears beside the same chart
-in the others.
+changes it in all of them, in every window, the ones not on screen too. A
+chart added in one appears beside the same chart in the others.
 
 ## See also
 

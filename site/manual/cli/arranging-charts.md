@@ -23,9 +23,8 @@ split chart 6 horizontally; the new chart is 7
   [exit 0]
 ```
 
-The new chart goes on the link group of the watchlist the chartbook shows,
-or, with that watchlist unlinked, on the group of the chart it was split
-from. When that is another group than its source's, the reply says so:
+The new chart goes on the link group of the chartbook's rail, or, with the
+rail unlinked, on the group of the chart it was split from. When that is another group than its source's, the reply says so:
 
 ```
 $ omacharts chart split horizontal

@@ -95,8 +95,9 @@ omacharts: no such data feed: "bogus"; the feeds are yahoo, tos
 ```
 
 An unknown option prints the usage and exits `1`. The symbol moves every
-chart in the watchlist's link group. When the watchlist is linked to no
-group, no chart takes the symbol, and the launch exits `5` and says so; see
+chart in the link group of the open chartbook's rail, its sidebar, in every
+window. When the rail is linked to no group, no chart takes the symbol, and
+the launch exits `5` and says so; see
 [Link groups](/manual/cli/linking/).
 
 ## Where a command runs
@@ -342,7 +343,8 @@ codes](#exit-codes).
 | `chartbook` | Chartbooks | [Chartbooks](/manual/cli/chartbooks/); `chartbook template` under [Chartbook templates](/manual/cli/chartbook-templates/); `chartbook sidebar` under [Showing and hiding the sidebars](/manual/cli/showing-and-hiding-the-sidebars/); `chartbook screenshot` under [Screenshots](/manual/cli/screenshots/) |
 | `chart` | The charts in a chartbook | [Charts](/manual/cli/charts/) (`set`, `range`), [Indicators](/manual/cli/indicators/), [Drawings](/manual/cli/drawings/), [Measure](/manual/cli/drawings/measure/), [Zoom](/manual/cli/drawings/zoom/), [Arranging charts](/manual/cli/arranging-charts/) (`list`, `split`, `close`, `focus`), [Linking](/manual/cli/linking/), [Sharing the crosshair](/manual/cli/sharing-the-crosshair/) (`crosshair`), [Showing and hiding the sidebars](/manual/cli/showing-and-hiding-the-sidebars/) (`drawing-tools`), [Screenshots](/manual/cli/screenshots/) |
 | `template` | Chart templates | [Chart templates](/manual/cli/chart-templates/) |
-| `links` | Link groups: the charts that share a symbol, and the watchlists that move them | [Link groups](/manual/cli/linking/) |
+| `rail` | A chartbook's rail: the watchlist down its right, and the link group a click in it moves | [Link groups](/manual/cli/linking/#linking-a-rail) |
+| `links` | Link groups: the charts that share a symbol, and the rails that move them | [Link groups](/manual/cli/linking/) |
 | `windows` | The windows: listing, opening, renaming, closing and raising them | [Windows](/manual/cli/windows/) |
 | `provider` | The data feed, and signing in to one | [Market data](/manual/cli/market-data/) |
 | `trading` | Trading logins, accounts, positions and orders | [Trading](/manual/cli/trading/) |

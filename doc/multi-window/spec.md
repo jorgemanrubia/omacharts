@@ -131,7 +131,7 @@ group the way any new chart does (see [Link groups](#link-groups)).
 Link groups replace the link modes. Focus, Follow and Pinned all go, along with
 everything built around them. The model is the usual one in trading platforms:
 numbered, coloured groups. Charts that share a group share a symbol, and a
-watchlist linked to a group sends its clicks to that group.
+rail linked to a group sends its clicks to that group.
 
 ### The groups
 
@@ -218,10 +218,10 @@ are read straight into the new groups.
   showing, or the one named. It replaces `watchlist link`, which a rail-level
   link makes meaningless.
 - `omacharts SYMBOL` (the bar widget's click) acts like a click in the
-  active watchlist: it moves that list's group. When the list is linked to no
-  group, it refuses and says so.
+  active chartbook's rail: it moves the rail's group. When the rail is linked
+  to no group, it refuses and says so.
 - `omacharts links` lists every group in use: its colour, its symbol, and
-  its charts and watchlists, with the chartbook and window each is in.
+  its charts and rails, with the chartbook and window each is in.
 
 ## One app, several windows
 

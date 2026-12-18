@@ -84,7 +84,7 @@ crop: 0,0,2000,1440, resized to 1600 wide
 
 Press <kbd>↓</kbd>. Both charts move to the next symbol in the watchlist,
 AAPL, each at its own resolution, and <kbd>↑</kbd> brings them back. They
-are on Group 1, the link group of the Default watchlist, and charts in one
+are on Group 1, the link group of the chartbook's sidebar, and charts in one
 group show the same symbol. The dot with a 1 in each chart's top-right
 corner says so. <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>0</kbd> unlinks the
 focused chart, and from then on it changes only when you change it. See

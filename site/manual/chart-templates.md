@@ -5,7 +5,7 @@ section: charting
 nav_order: 16
 ---
 
-A chart template is a saved set of indicators with a name. Put several charts on the same template and they all show those indicators. Change the template and they all change, in every chartbook. Out of the box there is one template, **Default**, which holds [Volume](/manual/indicators/volume/volume/) and [Session Times](/manual/indicators/session-times/) with ETH. New charts open on no template until you choose one for them.
+A chart template is a saved set of indicators with a name. Put several charts on the same template and they all show those indicators. Change the template and they all change, in every chartbook and every window. Out of the box there is one template, **Default**, which holds [Volume](/manual/indicators/volume/volume/) and [Session Times](/manual/indicators/session-times/) with ETH. New charts open on no template until you choose one for them.
 
 <!-- regenerate:
 theme: tokyo-night
@@ -37,7 +37,7 @@ To make a template from what a chart already shows, right-click the chart › **
 
 | Change | What happens |
 |---|---|
-| The template's indicators change | Every chart on it, in every chartbook, changes at once |
+| The template's indicators change | Every chart on it, in every chartbook and every window, changes at once |
 | You change an indicator from the chart: its [Indicators page](/manual/indicators/#the-indicators-page) or settings, the legend's eye or bin, a strip's corner, or `omacharts chart indicator` | The template changes, and so does every chart on it |
 | You drag a strip's edge on the chart | The template takes the new height, and so does every chart on it |
 | You put the chart on another template | It shows that template's indicators in place of its own |

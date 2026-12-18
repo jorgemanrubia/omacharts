@@ -102,12 +102,12 @@ through the list with <kbd>↑</kbd> and <kbd>↓</kbd>, and the charts change t
 it. On a chart, <kbd>↑</kbd> and <kbd>↓</kbd> move to the previous or next
 symbol of the watchlist without opening the sidebar.
 
-Charts and watchlists are put on link groups, **Group 1** to **Group 10**,
-each with its own colour. Charts in one group show the same symbol, in every
-chartbook: change the symbol on one and the others change with it. A
-watchlist linked to a group moves that group's charts when you click in it.
-An **Unlinked** chart changes only when you change it. New charts join the
-group of the watchlist beside them.
+Charts and each chartbook's sidebar are put on link groups, **Group 1** to
+**Group 10**, each with its own colour. Charts in one group show the same
+symbol, in every chartbook and every window: change the symbol on one and the
+others change with it. A sidebar linked to a group moves that group's charts
+when you click in it. An **Unlinked** chart changes only when you change it.
+New charts join the group of the sidebar beside them.
 
 <!-- regenerate:
 theme: tokyo-night

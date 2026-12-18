@@ -13,13 +13,12 @@ with no list given acts on the default watchlist.
 |---|---|
 | `watchlist list` | Every watchlist, with its id and how many symbols it holds. |
 | `watchlist show [LIST]` | Its sections and symbols. |
-| `watchlist create NAME` | An empty watchlist, on the link group of the list the open chartbook shows. |
+| `watchlist create NAME` | An empty watchlist. |
 | `watchlist rename LIST NAME` | Renames it. |
 | `watchlist delete LIST` | Deletes it and everything in it. The default is refused, exit `5`. |
 | `watchlist add LIST SYMBOL…` | Puts symbols in it, at the end. `--section NAME` puts them in a section rather than at the top; `--suffix S` applies a venue suffix to every symbol given ([Symbols](/manual/cli/symbols/)). A ticker that is not an instrument is skipped and named; when none is, exit `3`. |
 | `watchlist remove LIST SYMBOL…` | Takes symbols out of the top of the list, or with `--section NAME` out of that section. `--suffix S` as for `add`. |
 | `watchlist move LIST SYMBOL` | Moves one symbol. `--section SECTION` into another section, `--before SYMBOL` in front of another, or both; `--from SECTION` when it is in two; `--suffix S`. |
-| `watchlist link LIST GROUP` | Links it to a link group, `1` to `10`, or to none with `unlinked`. Nothing moves until the next click in it ([Link groups](/manual/cli/linking/#linking-a-watchlist)). |
 | `watchlist sort LIST [COLUMN]` | Sorts it within each section by `symbol`, `last` or `change_pct`, low to high, or high to low with `--descending`; `none` for its own order. With no column, prints the sort. |
 | `watchlist export [LIST…]` | Writes watchlists as JSON to stdout. Default: every one. |
 | `watchlist import FILE` | Brings in an export, adding what is missing. `-` reads stdin; `--replace` makes each list exactly as exported. |
@@ -27,17 +26,19 @@ with no list given acts on the default watchlist.
 | `section create LIST NAME` | Adds a section, last. |
 | `section rename LIST SECTION NAME` | Renames it. |
 | `section delete LIST SECTION` | Removes it and the symbols in it. |
-| `section promote LIST SECTION` | Turns it into a watchlist of its own, carrying its symbols, on the link group of the list it was in. |
+| `section promote LIST SECTION` | Turns it into a watchlist of its own, carrying its symbols. |
 | `section order LIST SECTION…` | Puts the sections in this order, first to last; any left out keep their order behind them. |
 
 A chartbook's watchlist is set with `chartbook watchlist`
-([Chartbooks](/manual/cli/chartbooks/)).
+([Chartbooks](/manual/cli/chartbooks/)). A watchlist has no link group: the
+group a click moves is the rail's, set with `rail link`
+([Link groups](/manual/cli/linking/#linking-a-rail)).
 
 ## Making and filling a list
 
 ```
 $ omacharts watchlist create Semis
-created watchlist "Semis" (id 2), linked to Group 1
+created watchlist "Semis" (id 2)
   [exit 0]
 
 $ omacharts watchlist add Semis NVDA AMD AVGO

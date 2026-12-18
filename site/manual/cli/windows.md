@@ -57,10 +57,10 @@ object with its `id` and `title` in `--json`.
 ## A copy's link groups
 
 `windows new` copies the window's chartbooks, symbols, sidebar, data feeds
-and trading account, never its title. Each link group its charts are in
-becomes the next group no chart and no watchlist uses, the same one for every
-chart that was in it. When no group is free the rest of its charts are
-unlinked, and the new window says so.
+and trading account, never its title. Each link group its charts and rails
+are in becomes the next group no chart and no rail uses, in any window, the
+same one for every chart and rail that was in it. When no group is free the
+rest of its charts and rails are unlinked, and the new window says so.
 
 ## Feeds and accounts
 

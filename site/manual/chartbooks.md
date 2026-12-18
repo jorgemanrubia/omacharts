@@ -91,10 +91,11 @@ crop: 0,1080,720,360   (the menu with 20px layout margin, the strip under it)
 ## A new chartbook
 
 **New chartbook** asks for a name, a template and a watchlist, then opens
-the chartbook with one chart. That chart goes on the
-[link group](/manual/watchlists/#link-groups) of the watchlist and shows
-what the group shows. With the watchlist unlinked, it is unlinked and shows
-the symbol the focused chart was showing.
+the chartbook with one chart. Its sidebar goes on the
+[link group](/manual/watchlists/#link-groups) of the sidebar of the chartbook
+you were in, and the chart goes on that group and shows what the group
+shows. With that sidebar unlinked, both are unlinked and the chart shows the
+symbol the focused chart was showing.
 
 <!-- regenerate:
 theme: tokyo-night
@@ -114,7 +115,7 @@ crop: 890,355,780,730
 |---|---|
 | **Name** | Filled in with the next number and selected, so typing replaces it. |
 | **Template** | **None**, or a chartbook template to build the chartbook from and keep it on. Shown only once a template exists. |
-| **Watchlist** | The list the sidebar shows. Lists other chartbooks are using are left out. The last choice, **Create a new watchlist**, makes an empty list named after the chartbook when **Create** is pressed, on the link group of the list the sidebar showed. Cancelling leaves nothing behind. |
+| **Watchlist** | The list the sidebar shows. Lists other chartbooks are using are left out. The last choice, **Create a new watchlist**, makes an empty list named after the chartbook when **Create** is pressed. Cancelling leaves nothing behind. |
 
 <kbd>Enter</kbd> in the name, or <kbd>Ctrl</kbd> + <kbd>Enter</kbd>
 anywhere, creates it. <kbd>Esc</kbd> cancels.
@@ -134,13 +135,13 @@ watchlist, which any number of chartbooks may show.
 ## Linking every chart in a chartbook
 
 **Link all charts to group…** in a tab's menu puts every chart in that
-chartbook on the group you pick
+chartbook, and its sidebar, on the group you pick
 ([Link groups](/manual/watchlists/#link-groups)). To a group that already has
 charts, they all move to its symbol. To a group with none, they take the
 focused chart's symbol. **Unlinked** unlinks them all and moves nothing.
 
-Groups reach every chartbook, so this is how several chartbooks become one
-market's set. Link each of them to Group 2 and pick NQ once, and every chart
+Groups reach every chartbook and every window, so this is how several
+chartbooks become one market's set. Link each of them to Group 2 and pick NQ once, and every chart
 in them shows NQ.
 
 ## Duplicating a chartbook

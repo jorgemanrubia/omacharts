@@ -8,7 +8,7 @@ nav_order: 11
 
 A chartbook template is a chartbook's arrangement saved under a name: the
 splits, and each chart's resolution and indicators, without the symbols.
-Chartbooks on the same template change together. What following one means
+Chartbooks on the same template change together, in every window. What following one means
 is in [Chartbook templates](/manual/chartbook-templates/).
 
 Names and `id:N` work as under [Naming things](/manual/cli/#naming-things); the ids are in

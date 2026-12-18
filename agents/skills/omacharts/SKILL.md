@@ -277,14 +277,14 @@ omacharts watchlist add Spreads 'GC/SI' '(SPY+QQQ)/2' '3*CL - HO*42'
 
 **Charts in one link group show one symbol.** There are ten groups, `1` to
 `10`, and `unlinked`. Changing the symbol of any chart in a group changes
-every chart in that group, in every chartbook, including ones not on screen:
-from the window, from `chart set --symbol`, or from a click in a watchlist
-linked to the group. Resolution and indicators stay each chart's own. A
+every chart in that group, in every chartbook and every window, including
+ones not on screen: from the window, from `chart set --symbol`, or from a
+click in a rail (a chartbook's sidebar) linked to the group. Resolution and indicators stay each chart's own. A
 chart joining a group takes the symbol the group shows; leaving one moves
 nothing. So before `chart set --symbol` on a chart in a group, know that the
 rest of the group goes with it; `chart list` shows each chart's group and
 `omacharts links` shows every group in use, where its charts are and which
-watchlists drive it.
+chartbooks' rails drive it.
 
 **A group is one symbol across several resolutions** — a daily and an hourly
 that walk the watchlist together. Never put charts meant to show different
@@ -298,23 +298,27 @@ omacharts chart split vertical --chart pos:0
 omacharts chart set --chart pos:1 --resolution 1h
 ```
 
-**A new chart goes on the group of the watchlist beside it** and shows what
+**A new chart goes on the group of its chartbook's rail** and shows what
 that group shows: a split, a new chartbook's chart, a chart a chartbook
-template adds. When that watchlist is unlinked, a split keeps the group of
-the chart it came from and anything else starts unlinked. `chartbook create
+template adds. When the rail is unlinked, a split keeps the group of the
+chart it came from and anything else starts unlinked. A new chartbook's rail
+starts on the group of the rail of the chartbook showing. `chartbook create
 --symbol` with a symbol the group is not showing starts unlinked rather than
 moving the group, and says so.
 
-**A watchlist drives one group, or none.** A click in it moves every chart
-in its group; a click in an unlinked list moves nothing, and `omacharts
-SYMBOL` (the bar widget's click) then exits 5 and says to link the list.
-Linking moves nothing until the next click. To make the open chartbook
-follow the list beside it, put every chart in it on one group and link the
-list to that group:
+**A chartbook's rail drives one group, or none.** The group is the rail's,
+kept with its chartbook, not the watchlist's: one list can drive Group 1 in
+one chartbook and Group 2 in another, and showing another list keeps the
+rail's group. A click in the rail moves every chart in its group; a click in
+an unlinked rail moves nothing, and `omacharts SYMBOL` (the bar widget's
+click) then exits 5 and says to link the rail. Linking moves nothing until
+the next click. To make the open chartbook follow the list beside it, link
+its rail to a group and put every chart in it on that group
+(`chartbook link` links the rail as well):
 
 ```
+omacharts rail link 2
 omacharts chartbook link 2
-omacharts watchlist link Default 2
 omacharts links
 ```
 

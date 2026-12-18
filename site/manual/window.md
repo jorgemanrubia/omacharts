@@ -157,6 +157,8 @@ crop: 490,68,1580,1304   (the whole dialog, 16px layout margin above and below, 
 
 Omacharts can have several windows open at once. Each is a whole window, with its own chartbooks and strip, its own sidebar, drawing tools and Trading panel, its own data feeds and the account it trades in. Watchlists, drawings, chart templates, chartbook templates, link groups, preferences and the theme are shared by every window, and so are the logins: two windows on one login use one session.
 
+Link groups and templates reach every window. Moving a group's symbol, from any window or a command, moves its charts in every window, and a chart joining a group takes the symbol the group shows in any of them. A change to a chart template or a chartbook template reaches every chartbook on it, in every window.
+
 ### The Windows menu
 
 <!-- regenerate:
@@ -183,7 +185,7 @@ The main menu's **Windows** submenu:
 | **Close window** | Omarchy's own key for closing a window | Closes the window and forgets it. |
 | Each window, by its title | | Brings that window to the front. The window you are in is checked. |
 
-A copy starts out on link groups of its own. Each group its charts are in becomes the next group no chart and no watchlist uses, the same one for every chart that was in it, so charts that moved together still move together, and never with the window they were copied from. When there are not enough free groups, the rest of its charts are unlinked, and the new window says so.
+A copy starts out on link groups of its own. Each group its charts and sidebars are in becomes the next group no chart and no sidebar uses, in any window, the same one for every chart and sidebar that was in it. So charts that moved together still move together, and never with the window they were copied from. When there are not enough free groups, the rest of its charts and sidebars are unlinked, and the new window says so.
 
 Where a new window goes on screen is up to Omarchy.
 

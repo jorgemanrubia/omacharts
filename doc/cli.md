@@ -107,10 +107,11 @@ $ omacharts windows
 | `windows focus WINDOW` | Raises the window, which makes it the one used last. Needs a window open. |
 
 A copy has the same chartbooks, symbols, sidebar, feeds and trading account,
-and no title of its own. Each link group its charts are in becomes the next
-group no chart and no watchlist uses, the same group for every chart that
-was in it. With no group free, the rest of its charts are unlinked, and the
-new window says so.
+and no title of its own. Each link group its charts and its chartbooks'
+rails are in becomes the next group no chart and no rail uses, in any
+window, the same group for every chart and rail that was in it. With no
+group free, the rest of its charts and rails are unlinked, and the new
+window says so.
 
 ## Worked example: fine-tuning the chart in front of you
 
@@ -331,7 +332,7 @@ read as the command having worked.
 
 A chart template is a named set of indicators that charts share. A chart on a
 template shows the template's indicators, and changing the template changes
-every chart on it at once, in every chartbook. A new profile has one called
+every chart on it at once, in every chartbook and every window. A new profile has one called
 **Default**, holding the volume study. New charts open on no template until
 one is chosen with `template default`.
 
@@ -439,16 +440,18 @@ Group 1 to Group 10, each with a colour from the theme's palette: 1 Blue,
 2 Amber, 3 Violet, 4 Teal, 5 Orange, 6 Cyan, 7 Green, 8 Rose, 9 the theme's
 neutral (white on a dark theme, black on a light one) and 10 a grey. A chart
 on no group is unlinked, and changes only when somebody changes that chart.
+Each chartbook's rail, the sidebar with its watchlist, is on a group too, or
+on none.
 
 Changing the symbol of any chart in a group changes every chart in that
-group, in every chartbook, the ones not on screen too: the symbol search,
-typing a symbol on the chart, ↑ and ↓ walking the watchlist from a chart, a
-command, or a click in a linked watchlist. The resolution, the indicators
-and everything else stay each chart's own.
+group, in every chartbook and every window, the ones not on screen too: the
+symbol search, typing a symbol on the chart, ↑ and ↓ walking the watchlist
+from a chart, a command, or a click in a linked rail. The resolution, the
+indicators and everything else stay each chart's own.
 
 `chart set --link` puts a chart on a group, `1` to `10`, or takes it off
 with `unlinked`. Joining a group takes the symbol the group already shows,
-and the reply says what it took:
+in whichever window it shows it, and the reply says what it took:
 
 ```
 $ omacharts chart set --chart pos:1 --link 3
@@ -461,7 +464,8 @@ Leaving a group moves nothing, and nor does naming the group a chart is
 already on. Anything other than `unlinked` or `1` to `10` is refused with
 exit 2, `0` and the old `follow` among them.
 
-`--symbol` on a chart in a group moves the whole group, in every chartbook:
+`--symbol` on a chart in a group moves the whole group, in every chartbook
+and every window:
 
 ```
 $ omacharts chart set --symbol NVDA
@@ -489,47 +493,52 @@ shows a faint ring there only while the pointer is over it. The chart menu
 has the same picker under Link group. Alt+Shift+1 to Alt+Shift+9 link the
 focused chart to Group 1 to Group 9, Alt+Shift+0 unlinks it, and Ctrl+L and
 Ctrl+Shift+L step it to the next or previous group round Unlinked. With the
-sidebar holding the keyboard, the same keys act on the watchlist.
+sidebar holding the keyboard, the same keys act on the chartbook's rail.
 
-### Linking a watchlist
+### Linking a rail
 
-A watchlist is linked to a group, or to none. A click on a symbol in a
-linked list moves every chart in that group. A click in a list on no group
-changes nothing but the selection. The link belongs to the watchlist,
-wherever it shows.
+A chartbook's rail is linked to a group, or to none. A click on a symbol in
+a linked rail moves every chart in that group. A click in a rail on no group
+changes nothing but the selection. The link belongs to the rail and is kept
+with its chartbook, not with the watchlist it shows: the same list can move
+Group 1 in one window and Group 2 in another, and giving the chartbook
+another list keeps the rail's group. A watchlist has no group, so
+`watchlist create`, `watchlist import` and `section promote` link nothing.
+
+`rail link` links the rail of the chartbook showing, or of the one
+`--book` names:
 
 ```
-$ omacharts watchlist link Semis 2
-watchlist "Semis" is linked to Group 2; a click in it moves that group's charts
+$ omacharts rail link 3 --book Macro
+the rail of chartbook "Macro" is linked to Group 3; a click in it moves that group's charts
+  [exit 0]
+
+$ omacharts rail link unlinked --book Macro
+the rail of chartbook "Macro" is linked to no group; a click in it moves no chart
   [exit 0]
 ```
 
-Nothing moves when you link it; the next click does. `unlinked` takes the
-list off its group.
-
-A new watchlist goes on the group of the list it was made beside: the one
-the open chartbook's sidebar shows, for `watchlist create`, the sidebar's +
-and the New chartbook dialog, or the list a section was promoted out of.
-The reply says which:
-
-```
-$ omacharts watchlist create Semis
-created watchlist "Semis" (id 3), linked to Group 3
-  [exit 0]
-```
+Nothing moves when you link it; the next click does. `--json` gives
+`{"chartbook": "Macro", "link": "3"}`, the link `unlinked` or `1` to `10`.
+With no `--book` and no window open there is no chartbook showing, and it
+exits 6.
 
 ### Every chart in a chartbook
 
-`chartbook link` puts every chart in a chartbook on one group, the open
-chartbook unless you name another. It is **Link all charts to group…** on
+`chartbook link` puts every chart in a chartbook, and its rail, on one
+group, the open chartbook unless you name another. It is **Link all charts to group…** on
 the chartbook tab's menu. To a group that already has charts, they all move
 to its symbol; to a group with none, they take the focused chart's.
 
 ```
 $ omacharts chartbook link 2 Chips
-linked every chart in "Chips" to Group 2, showing MU
+linked every chart in "Chips" and its rail to Group 2, showing MU
   [exit 0]
 ```
+
+To a group with no charts the reply is `linked every chart in "Chips" and
+its rail to Group 2`, and `unlinked` says `unlinked every chart in "Chips"
+and its rail`.
 
 `unlinked` unlinks them all and moves nothing. Linking each of several
 chartbooks to Group 2 and picking NQ once makes them all an NQ set.
@@ -537,28 +546,32 @@ chartbooks to Group 2 and picking NQ once makes them all an NQ set.
 ### Every group in use
 
 `omacharts links`, the same as `links list`, lists every group that has a
-chart or a watchlist on it: its colour, named and as the hex of the theme in
-force, the symbol it shows, its charts by chartbook and `pos:N`, and its
-watchlists.
+chart or a rail on it, in every window: its colour, named and as the hex of
+the theme in force, the symbol it shows, its charts by chartbook and
+`pos:N`, and its rails by chartbook (`rail:` when there is one).
 
 ```
 $ omacharts links
 Group 3  Violet #b48ead  AAPL
   Macro: pos:0 pos:1
-  watchlists: "Default", "Semis"
+  rails: "Macro", "Chips"
   [exit 0]
 ```
 
-With none in use it says `no link groups in use; every chart and watchlist
-is unlinked`. `links list --json` gives the same as a list of groups.
+With several windows each place is named with its window, as in `Macro,
+window NQ`. With none in use it says `no link groups in use; every chart
+and rail is unlinked`. `links list --json` gives the same as a list of
+groups, each with `"charts"`, such as `[{"chartbook": "Macro", "chart":
+"pos:0"}]`, and `"rails"`, such as `[{"chartbook": "Macro"}]`; with several
+windows each place adds `"window": {"id": 2, "title": "NQ"}`.
 
 ### New charts
 
 A new chart, whether a split, a new chartbook's chart or a chart a
-chartbook template adds, goes on the group linked to the watchlist its
-chartbook's sidebar shows, and shows what that group shows. When that
-watchlist is on no group, a split keeps the group of the chart it was split
-from, and any other new chart is unlinked. A split says when the new chart
+chartbook template adds, goes on the group of its chartbook's rail, and
+shows what that group shows. When the rail is on no group, a split keeps
+the group of the chart it was split from, and any other new chart is
+unlinked. A split says when the new chart
 went on another group than its source:
 
 ```
@@ -567,8 +580,9 @@ split chart 1 horizontally; the new chart is 4, on Group 2 showing MU
   [exit 0]
 ```
 
-`chartbook create` without `--symbol` puts its chart on the group of its
-watchlist, showing what that group shows. With a `--symbol` the group is not
+`chartbook create` puts the new chartbook's rail on the group of the rail
+of the chartbook showing. Without `--symbol` its chart goes on that group,
+showing what the group shows. With a `--symbol` the group is not
 showing, the chart starts unlinked rather than moving the group, and says
 so:
 
@@ -585,25 +599,25 @@ created chartbook "Futures" (id:4) showing ES, on Group 2
 ### `omacharts SYMBOL`
 
 `omacharts SYMBOL`, which is what a click in the bar widget runs, picks the
-symbol in the active watchlist the way a click does, and moves that list's
-group. When the list is linked to no group it moves no chart, so it refuses
-and exits 5:
+symbol in the open chartbook's rail the way a click does, and moves the
+rail's group, in every window. When the rail is linked to no group it moves
+no chart, so it refuses and exits 5:
 
 ```
 $ omacharts NVDA
-omacharts: NVDA not shown; watchlist "Default" is linked to no group, so it moves no chart. Link it with `omacharts watchlist link "Default" 1`
+omacharts: NVDA not shown; the rail of chartbook "Trading" is linked to no group, so it moves no chart. Link it with `omacharts rail link 1`
   [exit 5]
 ```
 
 ### Setups from before link groups
 
 The first launch of a version with link groups puts every chart that was
-Follow on Group 1, and every watchlist on Group 1, so what followed a list
-still follows it. Groups span chartbooks, so the Follow charts of every
+Follow on Group 1, and every chartbook's rail on Group 1, so what followed a
+list still follows it. Groups span chartbooks, so the Follow charts of every
 chartbook now move together. Focus and Pinned charts become unlinked. A
 chartbook saved with the nine numbered groups of older versions keeps them,
-read into the groups of the same numbers. On a fresh install the default
-watchlist is on Group 1 and the first chart joins it.
+read into the groups of the same numbers. On a fresh install the first
+chartbook's rail is on Group 1 and the first chart joins it.
 
 ## The crosshair across charts of one symbol
 
@@ -636,7 +650,7 @@ This is a real session, run exactly as written.
 
 ```
 $ omacharts watchlist create Semis
-created watchlist "Semis" (id 3), linked to Group 1
+created watchlist "Semis" (id 3)
   [exit 0]
 
 $ omacharts watchlist add Semis NVDA AMD AVGO TSM MU
@@ -983,7 +997,7 @@ omacharts chartbook template delete Quarters
 ```
 
 **A chartbook on a template stays on it, and every change to its arrangement
-goes to the template and to every other chartbook on it** — a split, a closed
+goes to the template and to every other chartbook on it, in every window, open or not** — a split, a closed
 chart, a dragged divider, a resolution, an indicator, a chart template — the
 way a change to a chart template reaches every chart on it. A command that changes one is no
 different from the window doing it. A chart that is added in one book is added
@@ -2225,7 +2239,8 @@ with no confirmation. Nothing here guards an order that was dictated.
 | `chartbook` | saved arrangements of charts |
 | `chart` | the charts inside a chartbook |
 | `template` | chart templates: named sets of indicators that charts share |
-| `links` | link groups: the charts that share a symbol, and the watchlists that move them |
+| `rail` | a chartbook's rail: the watchlist down its right, and the link group a click in it moves |
+| `links` | link groups: the charts that share a symbol, and the rails that move them |
 | `windows` | the windows: listing, opening, renaming, closing and raising them |
 | `provider` | the data feed, and signing in to one that needs it |
 | `trading` | trading logins, accounts, positions and orders (experimental) |
