@@ -23,12 +23,12 @@ split chart 6 horizontally; the new chart is 7
   [exit 0]
 ```
 
-The new chart goes on the link group of the chartbook's rail, or, with the
-rail unlinked, on the group of the chart it was split from. When that is another group than its source's, the reply says so:
+The new chart is linked and shows the window's symbol. When that is not
+what the chart it was split from shows, the reply says so:
 
 ```
 $ omacharts chart split horizontal
-split chart 1 horizontally; the new chart is 4, on Group 2 showing MU
+split chart 1 horizontally; the new chart is 4, linked, showing MU
   [exit 0]
 ```
 
@@ -76,15 +76,15 @@ omacharts: this chartbook has 3 charts, so there is no pos:7
 ## `chart list`
 
 Lists the charts in a chartbook: raw id, symbol, resolution, bar style
-(`none` while the bars are hidden), link group (`Group 1` or `unlinked`) and chart title, with `*` on the focused one. `--chart` takes these raw ids. The
+(`none` while the bars are hidden), whether it is `linked` or `unlinked`, and chart title, with `*` on the focused one. `--chart` takes these raw ids. The
 list is by id, not layout order; `status show` gives positions.
 
 ```
 $ omacharts chart list
 Desk — watchlist "Default"
 * 159  NVDA         1D     candles  unlinked "Semis desk"
-  160  AMD          1h     candles  Group 1
-  161  AMD          15m    candles  Group 1
+  160  AMD          1h     candles  linked
+  161  AMD          15m    candles  linked
   [exit 0]
 ```
 

@@ -77,7 +77,7 @@ out loud to a colleague, rewrite it.
 - **Says what happens at the edge**, plainly: what is refused, what changes
   nothing.
 - **Uses plain words, and the app's own.** Chartbook, watchlist, sidebar,
-  strip, chart template, link group, Omarchy plugin: the words the UI uses, the same word
+  strip, chart template, linked chart, Omarchy plugin: the words the UI uses, the same word
   every time. No synonyms for variety.
 - **British spelling** in prose: colour, licence, maximise, centre. Code is
   spelled as the code spells it: `--color`, `chart set --colouring`.

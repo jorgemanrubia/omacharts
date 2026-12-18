@@ -83,12 +83,11 @@ crop: 0,0,2000,1440, resized to 1600 wide
 {% include figure.html src="/assets/manual/quick-start/split.jpg" alt="Two NVDA charts stacked, the daily above the hourly, with the focus ring on the hourly" caption="NVDA daily above NVDA hourly, with the focus ring on the hourly." %}
 
 Press <kbd>↓</kbd>. Both charts move to the next symbol in the watchlist,
-AAPL, each at its own resolution, and <kbd>↑</kbd> brings them back. They
-are on Group 1, the link group of the chartbook's sidebar, and charts in one
-group show the same symbol. The dot with a 1 in each chart's top-right
-corner says so. <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>0</kbd> unlinks the
-focused chart, and from then on it changes only when you change it. See
-[Link groups](/manual/watchlists/#link-groups).
+AAPL, each at its own resolution, and <kbd>↑</kbd> brings them back. Both
+are linked to the window's symbol, which is what a click in the sidebar
+sets; the solid chain in each chart's top-right corner says so.
+<kbd>Ctrl</kbd> + <kbd>L</kbd> unlinks the focused chart, and from then on it
+changes only when you change it. See [Linking](/manual/watchlists/#linking).
 
 ## 6. Add an indicator
 

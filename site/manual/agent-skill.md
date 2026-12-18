@@ -13,8 +13,8 @@ are in [The CLI](/manual/cli/).
 
 ## What the skill teaches
 
-It covers how charts are named, how chart templates, link
-modes and drawings work, and that signing in to a feed needs you at a
+It covers how charts are named, how chart templates, linking,
+windows and drawings work, and that signing in to a feed needs you at a
 browser, so the agent does that only when asked.
 
 ## Installing the skill

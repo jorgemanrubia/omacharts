@@ -52,7 +52,7 @@ Each row shows the ticker, the name, the venue (NASDAQ, NYSE Arca, TWSE, BME and
 
 A ticker the search does not know, such as `ANT` on the day Anthropic listed, is offered at the top as **ANT: look it up on the feed**. The highlight stays on the best match below it, so <kbd>Enter</kbd> still charts that. Pick the row and the [feed](/manual/market-data/) is asked whether it has the symbol. If it does, the chart changes to it, with the name the feed gives, and the search finds it from then on. If not, the row says so, for example **Yahoo Finance does not know XYZQ**, and nothing changes. A name that matches nothing is not offered.
 
-Picking a symbol charts it on the focused chart, and on every other chart in the focused chart's link group, in every chartbook and every window ([Link groups](/manual/watchlists/#link-groups)).
+Picking a symbol charts it on the focused chart. On a linked chart it becomes the window's symbol, and every linked chart in the window, in every chartbook, shows it ([Linking](/manual/watchlists/#linking)).
 
 ## What the search covers
 

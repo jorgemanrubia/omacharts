@@ -30,9 +30,8 @@ with no list given acts on the default watchlist.
 | `section order LIST SECTION…` | Puts the sections in this order, first to last; any left out keep their order behind them. |
 
 A chartbook's watchlist is set with `chartbook watchlist`
-([Chartbooks](/manual/cli/chartbooks/)). A watchlist has no link group: the
-group a click moves is the rail's, set with `rail link`
-([Link groups](/manual/cli/linking/#linking-a-rail)).
+([Chartbooks](/manual/cli/chartbooks/)). A click in any rail sets the
+window's symbol ([Linking](/manual/cli/linking/)).
 
 ## Making and filling a list
 

@@ -94,11 +94,9 @@ omacharts: no such data feed: "bogus"; the feeds are yahoo, tos
   [exit 2]
 ```
 
-An unknown option prints the usage and exits `1`. The symbol moves every
-chart in the link group of the open chartbook's rail, its sidebar, in every
-window. When the rail is linked to no group, no chart takes the symbol, and
-the launch exits `5` and says so; see
-[Link groups](/manual/cli/linking/).
+An unknown option prints the usage and exits `1`. The symbol becomes the
+symbol of the window used last, and every linked chart in that window shows
+it; see [Linking](/manual/cli/linking/).
 
 ## Where a command runs
 
@@ -153,17 +151,19 @@ chart 55: resolution 1W
 ## `status show`
 
 `status show` prints the open chartbook and its charts, with `*` on the
-focused one. Each line gives the position, symbol, resolution and link
-group, `Group 1` or `unlinked`.
+focused one. A line names the window's symbol, and each chart's line gives
+its position, symbol, resolution and whether it is `linked` or
+`unlinked`.
 
 ```
 $ omacharts status show
 chartbook  Desk (id:2)
+window on  NVDA, which its linked charts show
 sidebar on, drawing tools off
-  pos:0  NVDA       1D    Group 1
-  pos:1  NVDA       1h    Group 1
-  pos:2  NVDA       15m   Group 1
-* pos:3  NVDA       5m    Group 1
+  pos:0  NVDA       1D    linked
+  pos:1  NVDA       1h    linked
+  pos:2  NVDA       15m   linked
+* pos:3  NVDA       5m    linked
   [exit 0]
 ```
 
@@ -174,15 +174,16 @@ $ omacharts status show
 nothing is open; this is what was stored when the window last closed
 
 chartbook  Semis (id:1)
+window on  AMD, which its linked charts show
 sidebar on, drawing tools off
-* pos:0  AMD        1h    Group 1
+* pos:0  AMD        1h    linked
   [exit 0]
 ```
 
 The second line says whether the sidebar and the drawing tools are out ([Showing and hiding the sidebars](/manual/cli/showing-and-hiding-the-sidebars/)).
 
-`--json` adds every chart's settings (style, colouring, session, scales, link
-group, whether it shows and sends drawings, indicators and chart template),
+`--json` adds the window's symbol (`windowSymbol`), every chart's settings
+(style, colouring, session, scales, whether it is linked, whether it shows and sends drawings, indicators and chart template),
 `sidebar` and `drawingTools`, and `windowOpen`, which says whether you are
 reading the window or the stored data.
 
@@ -343,9 +344,7 @@ codes](#exit-codes).
 | `chartbook` | Chartbooks | [Chartbooks](/manual/cli/chartbooks/); `chartbook template` under [Chartbook templates](/manual/cli/chartbook-templates/); `chartbook sidebar` under [Showing and hiding the sidebars](/manual/cli/showing-and-hiding-the-sidebars/); `chartbook screenshot` under [Screenshots](/manual/cli/screenshots/) |
 | `chart` | The charts in a chartbook | [Charts](/manual/cli/charts/) (`set`, `range`), [Indicators](/manual/cli/indicators/), [Drawings](/manual/cli/drawings/), [Measure](/manual/cli/drawings/measure/), [Zoom](/manual/cli/drawings/zoom/), [Arranging charts](/manual/cli/arranging-charts/) (`list`, `split`, `close`, `focus`), [Linking](/manual/cli/linking/), [Sharing the crosshair](/manual/cli/sharing-the-crosshair/) (`crosshair`), [Showing and hiding the sidebars](/manual/cli/showing-and-hiding-the-sidebars/) (`drawing-tools`), [Screenshots](/manual/cli/screenshots/) |
 | `template` | Chart templates | [Chart templates](/manual/cli/chart-templates/) |
-| `rail` | A chartbook's rail: the watchlist down its right, and the link group a click in it moves | [Link groups](/manual/cli/linking/#linking-a-rail) |
-| `links` | Link groups: the charts that share a symbol, and the rails that move them | [Link groups](/manual/cli/linking/) |
-| `windows` | The windows: listing, opening, renaming, closing and raising them | [Windows](/manual/cli/windows/) |
+| `windows` | The windows: listing, opening, closing and raising them, each one's symbol and the charts linked to it | [Windows](/manual/cli/windows/), [Linking](/manual/cli/linking/) |
 | `provider` | The data feed, and signing in to one | [Market data](/manual/cli/market-data/) |
 | `trading` | Trading logins, accounts, positions and orders | [Trading](/manual/cli/trading/) |
 | `config` | Stored preferences | [Preferences](/manual/cli/preferences/); `config bars` under [Charts](/manual/cli/charts/#config-bars) |

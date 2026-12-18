@@ -6,7 +6,7 @@ parent: cli
 nav_order: 13
 ---
 
-Whether the pointer on one chart draws the same moment on every other chart of the same symbol, whatever their link group. One setting for every chart, Preferences › Charts › Other › **Sync crosshair across charts** ([Sharing the crosshair](/manual/charts/#sharing-the-crosshair)).
+Whether the pointer on one chart draws the same moment on every other chart of the same symbol, linked or not. One setting for every chart, Preferences › Charts › Other › **Sync crosshair across charts** ([Sharing the crosshair](/manual/charts/#sharing-the-crosshair)).
 
 | Command | Does |
 |---|---|

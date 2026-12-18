@@ -74,7 +74,7 @@ crop: 0,1080,720,360   (the menu with 20px layout margin, the strip under it)
 | **Remove** | Removes the chartbook and its charts, after asking. |
 | **Take screenshot** | A picture of the whole chartbook. See [Screenshots](/manual/screenshots/). |
 | **Template** | **None**, the chartbook templates, **Save as New Template…** and **Manage Templates…**. See [Chartbook templates](/manual/chartbook-templates/). |
-| **Link all charts to group…** | **Unlinked**, **Watchlist** and **Group 1** to **Group 10**. See [Linking every chart in a chartbook](#linking-every-chart-in-a-chartbook). |
+| **Link all charts** / **Unlink all charts** | Links every chart in the chartbook to the window's symbol, or unlinks them all. See [Linking every chart in a chartbook](#linking-every-chart-in-a-chartbook). |
 
 ## Keys
 
@@ -91,11 +91,8 @@ crop: 0,1080,720,360   (the menu with 20px layout margin, the strip under it)
 ## A new chartbook
 
 **New chartbook** asks for a name, a template and a watchlist, then opens
-the chartbook with one chart. Its sidebar goes on the
-[link group](/manual/watchlists/#link-groups) of the sidebar of the chartbook
-you were in, and the chart goes on that group and shows what the group
-shows. With that sidebar unlinked, both are unlinked and the chart shows the
-symbol the focused chart was showing.
+the chartbook with one chart, [linked](/manual/watchlists/#linking) and
+showing the window's symbol.
 
 <!-- regenerate:
 theme: tokyo-night
@@ -134,17 +131,16 @@ watchlist, which any number of chartbooks may show.
 
 ## Linking every chart in a chartbook
 
-**Link all charts to group…** in a tab's menu puts every chart in that
-chartbook, and its sidebar, on the group you pick
-([Link groups](/manual/watchlists/#link-groups)). To a group that already has
-charts, they all move to its symbol. To a group with none, they take the
-focused chart's symbol. **Unlinked** unlinks them all and moves nothing.
-**Watchlist** puts them all on Watchlist, in the sidebar's group, and leaves
-the sidebar where it is ([Watchlist](/manual/watchlists/#watchlist)).
+**Link all charts** in a tab's menu links every chart in that chartbook to
+the window's symbol, and they all move to it
+([Linking](/manual/watchlists/#linking)). **Unlink all charts** unlinks them
+all and moves nothing.
 
-Groups reach every chartbook and every window, so this is how several
-chartbooks become one market's set. Link each of them to Group 2 and pick NQ once, and every chart
-in them shows NQ.
+The window's symbol reaches every chartbook of the window, so this is how
+several chartbooks become one market's set: link all of their charts, pick
+NQ once in the sidebar, and every chart in them shows NQ. **Windows** › **Link
+all charts** in the main menu does it for every chartbook of the window at
+once.
 
 ## Duplicating a chartbook
 
