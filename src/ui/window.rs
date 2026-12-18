@@ -26,7 +26,7 @@ use omacharts_engine::{
 };
 
 use crate::at_price::AtPrice;
-use crate::live::{Change, Live, Series, Watching, Written};
+use crate::live::{Change, Live, Series, Watching};
 use crate::loader::{Loader, Request, Response, BACKFILL, BACKGROUND, FOREGROUND, REFRESH};
 use crate::book_templates;
 use crate::store::{Store, DEFAULT_WATCHLIST};
@@ -43,7 +43,7 @@ use crate::ui::preferences::Preferences;
 use crate::ui::pick_frame::Over;
 use crate::ui::search::SymbolSearch;
 use crate::ui::shortcuts;
-use crate::ui::watchlist::{Quote, Watchlist, DEFAULTS};
+use crate::ui::watchlist::{Quote, Watchlist};
 use gtk::gio;
 
 pub(crate) mod compare;
@@ -61,7 +61,9 @@ mod about;
 #[cfg(test)]
 mod repaint_tests;
 mod agent;
+mod shared;
 use trade::Trade;
+pub use shared::Shared;
 
 /// A real window on `store`, charting the synthetic feed with its clock
 /// stopped, for a test outside this module that needs one.
@@ -1755,7 +1757,7 @@ mod strip_window_tests {
             let open = |store: &Rc<Store>| {
                 let app = adw::Application::new(None::<&str>, gio::ApplicationFlags::NON_UNIQUE);
                 let feed: Arc<dyn Provider> = Arc::new(Continuous::new(Box::new(Months::all())));
-                Window::build_with(&app, store.clone(), vec![feed])
+                Window::build_with(&app, &crate::ui::Shared::new(store.clone()), vec![feed])
             };
             let window = open(&store);
             let pane = window.focused_pane();
@@ -1797,7 +1799,7 @@ mod strip_window_tests {
 
     fn window_on(store: &Rc<Store>, feed: Arc<dyn Provider>) -> Rc<Window> {
         let app = adw::Application::new(None::<&str>, gio::ApplicationFlags::NON_UNIQUE);
-        Window::build_with(&app, store.clone(), vec![feed])
+        Window::build_with(&app, &crate::ui::Shared::new(store.clone()), vec![feed])
     }
 }
 
@@ -1921,7 +1923,7 @@ mod scroll_back_tests {
                 let deep = Arc::new(Deep { floor, reach: true, asked: Mutex::new(Vec::new()), streamed: Arc::default() });
                 let store = Rc::new(Store::memory().expect("a store"));
                 let app = adw::Application::new(None::<&str>, gio::ApplicationFlags::NON_UNIQUE);
-                let window = Window::build_with(&app, store.clone(), vec![deep.clone() as Arc<dyn Provider>]);
+                let window = Window::build_with(&app, &crate::ui::Shared::new(store.clone()), vec![deep.clone() as Arc<dyn Provider>]);
                 let pane = window.focused_pane();
                 pane.timeframe.set(timeframe);
                 let es = window.index.find("ES", None).expect("ES");
@@ -1976,7 +1978,7 @@ mod scroll_back_tests {
             let deep = Arc::new(Deep { floor: 0, reach: false, asked: Mutex::new(Vec::new()), streamed: Arc::default() });
             let store = Rc::new(Store::memory().expect("a store"));
             let app = adw::Application::new(None::<&str>, gio::ApplicationFlags::NON_UNIQUE);
-            let window = Window::build_with(&app, store, vec![deep.clone() as Arc<dyn Provider>]);
+            let window = Window::build_with(&app, &crate::ui::Shared::new(store), vec![deep.clone() as Arc<dyn Provider>]);
             let es = window.index.find("ES", None).expect("ES");
             let first = window.focused_pane();
             window.split_focused(true);
@@ -2025,7 +2027,7 @@ mod scroll_back_tests {
             let deep = Arc::new(Deep { floor: 0, reach: false, asked: Mutex::new(Vec::new()), streamed: Arc::default() });
             let store = Rc::new(Store::memory().expect("a store"));
             let app = adw::Application::new(None::<&str>, gio::ApplicationFlags::NON_UNIQUE);
-            let window = Window::build_with(&app, store, vec![deep.clone() as Arc<dyn Provider>]);
+            let window = Window::build_with(&app, &crate::ui::Shared::new(store), vec![deep.clone() as Arc<dyn Provider>]);
             let pane = window.focused_pane();
             pane.timeframe.set(Timeframe::hours(4));
             window.show_in(&pane, window.index.find("ES", None).expect("ES"));
@@ -2249,7 +2251,7 @@ mod indicator_menu_tests {
             let _ = window.indicator_menu_model(1, None);
             assert_eq!(pane.view.picked(), None, "a hidden indicator is not selected");
             actions.activate_action("indicator-copy", None);
-            assert!(matches!(&*window.clipboard.borrow(), Clipboard::Indicator(i) if i.id == 1));
+            assert!(matches!(&*window.shared.clipboard.borrow(), Clipboard::Indicator(i) if i.id == 1));
 
             let _ = window.indicator_menu_model(1, None);
             actions.activate_action("indicator-cut", None);
@@ -4587,8 +4589,9 @@ fn popup_menu_with(
 /// window moves with the selection — arrow up and the two above you are
 /// already being fetched. Filling an entire watchlist up front is fifty
 /// requests in a burst for a list most of which never gets looked at.
-/// One data feed as the window holds it: the provider, its own loader and,
-/// for a provider that streams, its own registry of live series.
+/// One data feed as the app holds it: the provider, its own loader and,
+/// for a provider that streams, its own registry of live series. One for
+/// every window charting from it: see [`Shared::feed`].
 ///
 /// A loader each, because pacing and cooldowns are a provider's: Yahoo's rate
 /// limit must not hold back a feed that has none. With Yahoo alone there is
@@ -4622,8 +4625,8 @@ struct Feed {
     /// the other: a backfill paused for five minutes must not also stop the
     /// chart somebody is watching from keeping itself current.
     refresh_quiet_until: Cell<Option<Instant>>,
-    /// Taken off the order while the rest of it stayed: whatever its worker
-    /// still sends is for charts that have moved on.
+    /// No window charts from it any more: whatever its worker still sends
+    /// is for charts that have moved on.
     retired: Cell<bool>,
 }
 
@@ -4668,6 +4671,35 @@ impl Feed {
     /// what keeps one feed's bars from ever being drawn as another's.
     fn owns(&self, key: &str) -> bool {
         key.strip_prefix(self.provider.id()).is_some_and(|rest| rest.starts_with(':'))
+    }
+
+    /// Stop offering this feed backfill work for a while, because it just
+    /// refused some.
+    ///
+    /// Deliberately longer than the provider's own first cooldown, so the
+    /// app is never the thing that walks into it. The provider climbs its
+    /// own from a minute to fifteen; this only has to stay out of the way.
+    fn pause_backfill(&self) {
+        self.loader.drop_backfill();
+        self.backfill_quiet_until.set(Some(Instant::now() + std::time::Duration::from_secs(300)));
+    }
+
+    /// Stop refreshing charts from this feed for a while, because a refresh
+    /// was just refused.
+    ///
+    /// The refusal stops this rather than being retried, which is the rule
+    /// that matters: a failed fetch writes no bars, so the chart stays due,
+    /// and without a pause the timer would offer the same request every
+    /// thirty seconds for as long as whatever went wrong lasted. Any failure
+    /// counts, not only a 429 — the provider and the network are shared by
+    /// every chart, so one refusal really is news about all of them.
+    ///
+    /// Five minutes, as for the backfill: comfortably past the provider's
+    /// first cooldown, so the app is never the thing that walks into one,
+    /// and invisible against a cadence whose slowest setting is a quarter of
+    /// an hour.
+    fn pause_refresh(&self) {
+        self.refresh_quiet_until.set(Some(Instant::now() + std::time::Duration::from_secs(300)));
     }
 
     /// Clear a pause that has run out; true while one still holds.
@@ -5640,6 +5672,11 @@ type Rebuild = Rc<RefCell<Option<Box<dyn Fn()>>>>;
 
 pub struct Window {
     pub window: adw::ApplicationWindow,
+    /// The app this window is one of, holding what every window shares.
+    shared: Rc<Shared>,
+    /// Which window this is among the app's, for the shared feeds to tell
+    /// its charts from another's: see [`Window::watcher`].
+    tag: u32,
     /// Every chart on screen. One of them is focused, and that is the one the
     /// keyboard, the menus and the symbol search act on.
     panes: RefCell<Vec<Rc<ChartPane>>>,
@@ -5712,14 +5749,6 @@ pub struct Window {
     log_scale_action: RefCell<Option<gio::SimpleAction>>,
     drawing_config_action: RefCell<Option<gio::SimpleAction>>,
     drawing_settings_action: RefCell<Option<gio::SimpleAction>>,
-    /// What was last copied, waiting to be put down somewhere.
-    ///
-    /// The window's rather than the system's: a drawing is a moment, a
-    /// price and a look, and the only thing that can read one back is this
-    /// application. Being the window's also means a copy carries between
-    /// charts and chartbooks, which is most of what copying a drawing is
-    /// for. An indicator is copied the same way, with its settings.
-    clipboard: RefCell<Clipboard>,
     /// The drawing tools, on the left.
     drawing_bar: RefCell<Option<Rc<crate::ui::drawing_bar::DrawingBar>>>,
     /// Where the tree of charts is mounted, rebuilt whenever it changes.
@@ -5752,24 +5781,33 @@ pub struct Window {
     /// an unset format is the desktop's, which is a GSettings lookup. Read
     /// again when a preference or a command changes them.
     clock_settings: Cell<Option<(omacharts_engine::clock::ChartZone, omacharts_engine::clock::TimeFormat)>>,
+    /// The app's store, theming, listings and symbol search: the same ones
+    /// every window holds, here under the names the window has always
+    /// reached them by.
     store: Rc<Store>,
     index: crate::inventory::Inventory,
     theming: Rc<RefCell<Theming>>,
     search: Rc<SymbolSearch>,
     watchlist: RefCell<Option<Rc<Watchlist>>>,
-    /// The feeds, top first, the default always last, and each with
-    /// everything built around it. A cell because the order can change while
-    /// the window is open — see [`Window::switch_feeds`], the one place that
-    /// replaces it, in order. Which of them serves a chart is
-    /// [`Window::route`]'s to say.
+    /// The feeds this window charts from, top first, the default always
+    /// last. The feeds are the app's, shared with every window charting
+    /// from them; which of them, and in what order, is this window's. A cell
+    /// because the order can change while the window is open — see
+    /// [`Window::switch_feeds`] and [`Window::regroup_feeds`]. Which of them
+    /// serves a chart is [`Window::route`]'s to say.
     feeds: RefCell<Vec<Rc<Feed>>>,
-    /// Every trading service login's trading session, at most one each, kept for the
-    /// life of the window.
+    /// The app's trading sessions, one for each login, however many windows
+    /// trade through them.
     desk: Rc<crate::trading::Desk>,
     /// The logins and accounts, as Trading last stored them, for the
-    /// headers to draw from. Read when the window opens and whenever Trading
-    /// changes.
+    /// headers to draw from, with the account this window trades in as the
+    /// default. Read when the window opens and whenever Trading changes.
     trading: RefCell<crate::trading::View>,
+    /// The account this window's order entry, trading panel, chart orders
+    /// and trading keys act on, by its key; `None` follows the default
+    /// Trading stores. The window's choice: another window may trade
+    /// another account, through the same session.
+    trades_with: RefCell<Option<String>>,
     /// Everything trading puts in the window, none of it built until there
     /// is a login.
     trade: Trade,
@@ -5777,23 +5815,11 @@ pub struct Window {
     agent: agent::Agent,
     /// The Log, the corner notice and the main menu's dot.
     messages: log::Messages,
-    /// What is dictated here, on its way to the agent.
+    /// The glow while what is dictated is with the agent.
     dictation: dictation::Dictation,
-    /// The About dialog, while it is open.
-    about: RefCell<Option<Rc<about::About>>>,
-    /// Which feed a loader reply belongs to. Bumped by a switch, so a reply
-    /// the old worker had already sent is recognised and dropped rather
-    /// than painted onto a chart that has moved on.
-    feed_generation: Cell<u64>,
-    /// The refresh timer is installed, so a switch to another polled feed
-    /// does not install a second one.
-    refresh_timer_on: Cell<bool>,
-    /// A drain is already on the frame clock, so a second wake before it
-    /// runs has nothing to add.
-    drain_scheduled: Cell<bool>,
-    /// The one timer for asking a lost series again, at the earliest retry
-    /// due. Replaced rather than added to when a loss is due sooner.
-    retry_timer: RefCell<Option<glib::SourceId>>,
+    /// A frame has been asked of this window for the app's next drain, and
+    /// has not come yet: see [`Shared::schedule_drain`].
+    drain_asked: Cell<bool>,
     /// Folded series, keyed by cache key, the resolution shown and the
     /// trading hours kept.
     ///
@@ -5814,10 +5840,8 @@ pub struct Window {
 }
 
 impl Window {
-    pub fn build(app: &adw::Application, store: Rc<Store>) -> Rc<Window> {
-        // One feed for the life of the window: the loader's queue is paced to
-        // its rules and the price cache is keyed by its id, so this is read
-        // once here and nowhere else asks again.
+    /// A window of `shared`'s, charting from the feeds the settings name.
+    pub fn build(app: &adw::Application, shared: &Rc<Shared>) -> Rc<Window> {
         // The process holding the window is the one that may open a session
         // a login may have only one of; any other passes such a feed over
         // rather than open a second. A flag: no feed is built by setting it.
@@ -5825,12 +5849,12 @@ impl Window {
         // The flags first: a feed behind one, Sierra Chart's, is no feed at
         // all to the order until they are read, and the window would open on
         // the feeds under it.
-        crate::features::adopt(&store);
-        let feeds = crate::feeds::ordered(&store).into_iter().map(Arc::from).collect();
-        Window::build_with(app, store, feeds)
+        crate::features::adopt(&shared.store);
+        let feeds = crate::feeds::ordered(&shared.store).into_iter().map(Arc::from).collect();
+        Window::build_with(app, shared, feeds)
     }
 
-    /// The window on feeds of the caller's choosing, top first.
+    /// A window of `shared`'s on feeds of the caller's choosing, top first.
     ///
     /// Apart from [`Window::build`] so that something other than the stored
     /// setting can decide the feeds: `examples/live_window.rs` opens the real
@@ -5838,34 +5862,22 @@ impl Window {
     /// cannot be chosen any other way.
     pub fn build_with(
         app: &adw::Application,
-        store: Rc<Store>,
+        shared: &Rc<Shared>,
         providers: Vec<Arc<dyn Provider>>,
     ) -> Rc<Window> {
-        store.seed_watchlist_if_empty(DEFAULTS);
+        let store = shared.store.clone();
         if let Some(top) = providers.first() {
             crate::feeds::note_running(top.id());
         }
-        crate::zoom::adopt(&store);
-        crate::features::adopt(&store);
+        let index = shared.index.clone();
+        let theming = shared.theming.clone();
 
-        let index = crate::inventory::Inventory::curated();
-        let theming = Rc::new(RefCell::new(Theming::load(&store)));
-        theming.borrow_mut().carry_over_candle_colours(&store);
-        theming.borrow_mut().apply();
-
-        // A feed that streams gets the registry that shares, coalesces and
-        // writes behind for every chart; one that does not gets nothing at
-        // all, and no line below this one asks which it was.
-        let mut receivers = Vec::with_capacity(providers.len());
-        let feeds: Vec<Rc<Feed>> = providers
-            .into_iter()
-            .map(|provider| {
-                let (sender, receiver) = async_channel::unbounded::<Response>();
-                let feed = Rc::new(Feed::new(provider, &store, sender));
-                receivers.push((Rc::downgrade(&feed), receiver));
-                feed
-            })
-            .collect();
+        // The app's feed of each provider: the one another window already
+        // charts from, or a new one. A feed that streams gets the registry
+        // that shares, coalesces and writes behind for every chart; one that
+        // does not gets nothing at all, and no line below this one asks
+        // which it was.
+        let feeds: Vec<Rc<Feed>> = providers.into_iter().map(|provider| shared.feed(provider)).collect();
 
         let window = adw::ApplicationWindow::new(app);
         // Just the name. Which symbol you are looking at is written over each
@@ -5886,6 +5898,8 @@ impl Window {
 
         let this = Rc::new(Window {
             window: window.clone(),
+            shared: shared.clone(),
+            tag: shared.next_tag(),
             panes: RefCell::new(Vec::new()),
             layout: RefCell::new(Node::leaf(1)),
             focused: Cell::new(1),
@@ -5914,7 +5928,6 @@ impl Window {
             log_scale_action: RefCell::new(None),
             drawing_config_action: RefCell::new(None),
             drawing_settings_action: RefCell::new(None),
-            clipboard: RefCell::new(Clipboard::Empty),
             drawing_bar: RefCell::new(None),
             chart_host: chart_host.clone(),
             book_strip: book_strip.clone(),
@@ -5927,20 +5940,17 @@ impl Window {
             store: store.clone(),
             index: index.clone(),
             theming: theming.clone(),
-            search: SymbolSearch::new(index.clone()),
+            search: shared.search.clone(),
             watchlist: RefCell::new(None),
             feeds: RefCell::new(feeds),
-            desk: Rc::new(crate::trading::Desk::new(crate::trading::registry())),
+            desk: shared.desk.clone(),
             trading: RefCell::new(crate::trading::View::load(&store)),
+            trades_with: RefCell::new(None),
             trade: Trade::default(),
             agent: agent::Agent::default(),
-            messages: log::Messages::new(omacharts_engine::log::global()),
+            messages: log::Messages::new(),
             dictation: Default::default(),
-            about: RefCell::new(None),
-            feed_generation: Cell::new(0),
-            refresh_timer_on: Cell::new(false),
-            drain_scheduled: Cell::new(false),
-            retry_timer: RefCell::new(None),
+            drain_asked: Cell::new(false),
             series: Rc::new(RefCell::new(HashMap::new())),
             split: split.clone(),
             timeframes: RefCell::new(parse_timeframes(
@@ -5948,28 +5958,11 @@ impl Window {
             )),
         });
 
-        // A root opened in the picker asks the feed serving it what it
-        // lists, through the order the window charts from.
-        let ordered = store.clone();
-        this.search.list_contracts_through(move |root, done| {
-            crate::feeds::list_contracts(crate::feeds::order(&ordered), root, done);
-        });
-        // A ticker nobody listed is asked of the same feeds, and what they
-        // know is searchable from then on, here and in every process after.
-        let (ordered, found) = (store.clone(), this.index.clone());
-        this.search.look_up_through(move |guess, answer| {
-            let found = found.clone();
-            crate::feeds::look_up(crate::feeds::order(&ordered), guess, move |looked| {
-                if let Ok(instrument) = &looked {
-                    found.add_found(instrument.clone());
-                }
-                answer(looked.map_err(|why| why.message().to_string()));
-            });
-        });
+        shared.adopt_window(&this);
         this.watch_trading();
-        this.watch_log();
-        this.sign_in_after_first_frame();
-        this.update_after_first_frame();
+        // Signing in and the update checks wait for the first window's
+        // first frame, once for the app.
+        shared.after_first_frame(&this);
         let watchlist = this.build_watchlist();
         // Which list the rail is showing is part of the chartbook, so every
         // way of changing it has to write the book down. One hook, because a
@@ -6104,33 +6097,27 @@ impl Window {
 
         this.wire_shortcuts();
         this.wire_hush();
-        for (feed, receiver) in receivers {
-            this.wire_responses(feed, receiver);
-        }
-        this.wire_theme_polling();
-        this.wire_backfill();
-        this.wire_refresh();
-        this.wire_live();
-        this.wire_entitlements();
-        this.wire_rolls();
+        shared.wire_refresh();
         this.wire_close();
 
         // The widget is part of the app, so it arrives with it rather than
-        // waiting to be discovered in the settings.
-        let installer = this.clone();
-        glib::idle_add_local_once(move || installer.offer_bar_widget());
+        // waiting to be discovered in the settings: with the first window.
+        if this.tag == 0 {
+            let installer = Rc::downgrade(shared);
+            glib::idle_add_local_once(move || {
+                if let Some(shared) = installer.upgrade() {
+                    shared.offer_bar_widget();
+                }
+            });
+        }
 
-        // The long tail of listings arrives on a thread once the window is up:
-        // the names you are most likely to type are already in the curated half.
-        //
-        // Which means the restoration below runs against the curated half and
-        // cannot name a listing outside it — the swap happens on the main loop,
-        // and the main loop is waiting for this constructor to return. So the
-        // charts that could not be resolved are filled in from here, once —
-        // and the rail, which left out its symbols outside the curated half.
-        this.load_listings();
-        this.keep_listings_current();
-
+        // The long tail of listings arrives on a thread once the window is
+        // up (see [`Shared::load_listings`]): the names you are most likely
+        // to type are already in the curated half. Which means the
+        // restoration below may run against the curated half and not name a
+        // listing outside it; the charts that could not be resolved are
+        // filled in when the rest lands, and the rail, which left out its
+        // symbols outside the curated half.
         if !this.restore_workspace() {
             // The one chart there is is a new chart, and goes on the group
             // of the list beside it like any other.
@@ -6660,7 +6647,7 @@ impl Window {
                 let mut joined = older;
                 joined.extend(bars);
                 if let Some(change) = live.merged(&series, joined) {
-                    self.apply_live_change(live, change);
+                    self.shared.apply_live_change(live, change);
                 }
             }
             return;
@@ -10090,90 +10077,13 @@ impl Window {
         self.window.add_controller(capture);
     }
 
-    /// Fold arriving bars into the chart. Runs on the main thread.
-    ///
-    /// One of these per feed, holding its feed weakly: the feed owns the
-    /// loader whose worker owns the sender, so a strong hold here would keep
-    /// a retired feed's thread alive for as long as it sent nothing.
-    fn wire_responses(
-        self: &Rc<Self>,
-        feed: std::rc::Weak<Feed>,
-        receiver: async_channel::Receiver<Response>,
-    ) {
-        let this = self.clone();
-        let generation = self.feed_generation.get();
-        glib::spawn_future_local(async move {
-            while let Ok(response) = receiver.recv().await {
-                // The feed this reply came from has been retired. Whatever
-                // the worker had already sent is for charts that no longer
-                // exist in that world, and this task ends with it.
-                if this.feed_generation.get() != generation {
-                    break;
-                }
-                let Some(feed) = feed.upgrade() else { break };
-                if feed.retired.get() {
-                    break;
-                }
-                match response {
-                    // The rail reads the newer of a row's bars and its closes,
-                    // so a batch the widget asked for moves its prices too.
-                    Response::Closes { keys, failure } => {
-                        if !keys.is_empty()
-                            && let Some(rail) = this.watchlist.borrow().as_ref()
-                        {
-                            rail.refresh_quotes();
-                            this.write_changes();
-                        }
-                        // Any failure, not only a refusal: a batch that came
-                        // back with nothing leaves every row in it due, and
-                        // the next tick would send it again a minute later.
-                        if let Some(failure) = failure {
-                            this.pause_backfill(&feed);
-                            this.say(crate::log_words::closes_failed(feed.provider.label(), failure));
-                        }
-                    }
-                    Response::Bars { key, timeframe, bars } => {
-                        this.present(&key, timeframe, bars, None);
-                        // One at a time, each asked for as the last lands.
-                        feed.loader.keep_warming(&key, timeframe, |tf| {
-                            this.store.coverage(&key, tf).is_some()
-                        });
-                    }
-                    Response::Failed { key, timeframe, bars, failure, unasked } => {
-                        // The one place a failed fetch is taken in, so the
-                        // one place it is logged.
-                        let symbol = key.split_once(':').map_or(key.as_str(), |(_, symbol)| symbol);
-                        this.say(crate::log_words::fetch_failed(feed.provider.label(), symbol, timeframe, failure));
-                        // A failure shows the same chart and says what went
-                        // wrong. Never an empty pane, and never a pane that
-                        // blames the symbol for a request that never arrived.
-                        //
-                        // Unless nobody asked. A refresh that was refused
-                        // leaves the chart exactly as it was, because the one
-                        // thing this feature must never do is put "rate
-                        // limited" in the corner of a chart somebody is
-                        // reading happily, about a request they did not make
-                        // and cannot act on.
-                        if !unasked {
-                            this.present(&key, timeframe, bars, Some(failure));
-                        }
-                        // Three more requests is the worst possible answer to
-                        // a provider that has just refused one.
-                        feed.loader.stop_warming(&key);
-                        if unasked {
-                            this.pause_refresh(&feed);
-                        }
-                        // Being throttled is the one failure worth acting on
-                        // rather than just showing: carrying on would spend a
-                        // queue of speculative requests on certain refusals
-                        // and keep the cooldown climbing.
-                        if failure == FetchFailure::RateLimited {
-                            this.pause_backfill(&feed);
-                        }
-                    }
-                }
-            }
-        });
+    /// The rail's prices moved under it: a batch of closes, a flush of what
+    /// streamed.
+    fn quotes_moved(self: &Rc<Self>) {
+        if let Some(rail) = self.watchlist.borrow().as_ref() {
+            rail.refresh_quotes();
+            self.write_changes();
+        }
     }
 
     /// Put the bar widget in the bar, the first time this runs on a desktop
@@ -10187,28 +10097,18 @@ impl Window {
     /// Only from the default store, like the refresh at launch: a test
     /// window on a throwaway store has never been asked, and would put the
     /// widget back in a bar somebody took it out of.
-    fn offer_bar_widget(self: &Rc<Self>) {
+    fn offer_bar_widget_on(store: &Store) {
         let home = crate::store::home();
-        if self.store.setting_bool(SETTING_WIDGET_OFFERED, false)
+        if store.setting_bool(SETTING_WIDGET_OFFERED, false)
             || !crate::bar_plugin::launch_owns_widget(&home)
             || !crate::bar_plugin::available(&home)
         {
             return;
         }
-        self.store.set_setting_bool(SETTING_WIDGET_OFFERED, true);
+        store.set_setting_bool(SETTING_WIDGET_OFFERED, true);
         if let Err(error) = crate::bar_plugin::install(&home) {
             eprintln!("omacharts: bar widget not installed: {error}");
         }
-    }
-
-    fn wire_theme_polling(self: &Rc<Self>) {
-        let this = self.clone();
-        glib::timeout_add_seconds_local(THEME_POLL_SECONDS, move || {
-            if this.theming.borrow_mut().poll_omarchy() {
-                this.restyle();
-            }
-            glib::ControlFlow::Continue
-        });
     }
 
     /// Repaint with the current theme and bar scheme.
@@ -10661,9 +10561,9 @@ impl Window {
         if let Some(was) = was
             && pane.ladders.borrow().as_ref().is_none_or(|now| now.key != was.key)
         {
-            was.at_price.unwatch(pane.id);
+            was.at_price.unwatch(self.watcher(pane.id));
             if let Some(large) = &was.large_orders {
-                large.unwatch(pane.id);
+                large.unwatch(self.watcher(pane.id));
             }
         }
 
@@ -10695,7 +10595,7 @@ impl Window {
         let built = timeframe.is_built();
         let from_trades = built && self.show_built(pane, &instrument);
         if !built && let Some(large) = pane.ladders.borrow().as_ref().and_then(|source| source.large_orders.clone()) {
-            large.unwatch_bars(pane.id);
+            large.unwatch_bars(self.watcher(pane.id));
         }
         let streamed = match built {
             true => None,
@@ -10772,7 +10672,7 @@ impl Window {
             // Nothing to stream or fetch: whatever it streamed is let go.
             _ if built => {
                 for live in self.lives() {
-                    if live.unwatch(pane.id) {
+                    if live.unwatch(self.watcher(pane.id)) {
                         Window::schedule_reap(live);
                     }
                 }
@@ -10782,7 +10682,7 @@ impl Window {
             // pushed. A chart already streaming this series joins it.
             Some(live) => {
                 let since = self.store.coverage(&key, native).map(|coverage| coverage.last_ts);
-                match live.watch(pane.id, series, &symbol, since) {
+                match live.watch(self.watcher(pane.id), series, &symbol, since) {
                     Watching::Showing => pane.set_feed_phase(pane::FeedPhase::Connected),
                     Watching::Opening => {}
                     Watching::Refused(failure) => {
@@ -10833,7 +10733,7 @@ impl Window {
             let large = source.large_orders.clone()?;
             let spec = Self::bar_spec(pane)?;
             let stored = source.at_price.stored_for(&source.key, &source.symbol);
-            large.want_bars(pane.id, &source.key, &stored, &source.symbol, instrument, spec);
+            large.want_bars(self.watcher(pane.id), &source.key, &stored, &source.symbol, instrument, spec);
             Some((large, spec, source.key.clone()))
         });
         let Some((large, spec, key)) = asked else {
@@ -11135,25 +11035,6 @@ impl Window {
         }
     }
 
-    /// Keep asking, on a slow timer, whether the rail has rows with no price.
-    ///
-    /// A timer rather than a hook on every way a watchlist can change: symbols
-    /// arrive from a terminal as well as from the window, sections are expanded
-    /// and collapsed, and the question — "is anything on screen showing a dash"
-    /// — is the same one however it came to be true. It is also what lets the
-    /// backfill offer itself again after the provider has refused it.
-    fn wire_backfill(self: &Rc<Self>) {
-        // Behind the first frame, with the rest of the housekeeping: a dash
-        // filling in a moment later is not worth delaying the window for.
-        let first = self.clone();
-        glib::idle_add_local_once(move || first.backfill());
-        let this = self.clone();
-        glib::timeout_add_seconds_local(BACKFILL_POLL_SECONDS, move || {
-            this.backfill();
-            glib::ControlFlow::Continue
-        });
-    }
-
     /// Ask for what the rail's visible rows are missing: daily bars for the
     /// rows it cannot price yet, and fresh closes for the rows that have gone
     /// stale.
@@ -11244,62 +11125,6 @@ impl Window {
             self.warm(&plan.bars);
         }
         self.warm_closes(plan.closes);
-    }
-
-    /// Stop offering `feed` backfill work for a while, because it just
-    /// refused some.
-    ///
-    /// Deliberately longer than the provider's own first cooldown, so the
-    /// window is never the thing that walks into it. The provider climbs its
-    /// own from a minute to fifteen; this only has to stay out of the way.
-    fn pause_backfill(self: &Rc<Self>, feed: &Feed) {
-        feed.loader.drop_backfill();
-        feed.backfill_quiet_until
-            .set(Some(std::time::Instant::now() + std::time::Duration::from_secs(300)));
-    }
-
-    /// Keep the charts on screen from quietly going stale.
-    ///
-    /// Whether a chart needs this at all is the provider's to say, through
-    /// [`Provider::delivery`]: one that streams has nothing to be asked for,
-    /// and one that does not — Yahoo, which has no stream and nothing cheaper
-    /// to poll than the series itself — has to be asked again or the chart
-    /// stops being true with nothing on screen to say so. Refreshing a chart
-    /// means refetching its tail, which the loader already does in one small
-    /// request from a few bars before where the cache ends.
-    ///
-    /// There is no setting beside the provider's answer, and deliberately
-    /// not: the off position was a chart that looked current and was not. An
-    /// `auto_refresh` row left in an older settings table is simply ignored.
-    ///
-    /// Which leaves the only question worth engineering: how rarely this can
-    /// get away with asking. That answer belongs to
-    /// [`omacharts_engine::refresh`], one chart at a time, and most ticks of
-    /// this timer queue nothing at all.
-    fn wire_refresh(self: &Rc<Self>) {
-        if !self.any_polled() || self.refresh_timer_on.get() {
-            return;
-        }
-        self.refresh_timer_on.set(true);
-        // No first pass on idle, unlike the backfill: every chart on screen
-        // has just been fetched by the thing that put it there, so there is
-        // nothing a tick at startup could usefully do.
-        let this = self.clone();
-        glib::timeout_add_seconds_local(REFRESH_TICK_SECONDS, move || {
-            // A switch to feeds that all stream: the timer stands down, and
-            // a later switch back installs it again.
-            if !this.any_polled() {
-                this.refresh_timer_on.set(false);
-                return glib::ControlFlow::Break;
-            }
-            this.refresh_charts();
-            glib::ControlFlow::Continue
-        });
-    }
-
-    /// Is any feed one that has to be asked again to stay current?
-    fn any_polled(&self) -> bool {
-        self.feeds.borrow().iter().any(|feed| wants_refresh_timer(feed.provider.delivery()))
     }
 
     /// Offer a tail fetch for each chart on screen that has gone stale.
@@ -11406,24 +11231,6 @@ impl Window {
     /// are the market being shut and the period not having elapsed.
     fn on_screen(&self) -> bool {
         self.window.is_mapped()
-    }
-
-    /// Stop refreshing charts for a while, because a refresh was just refused.
-    ///
-    /// The refusal stops this rather than being retried, which is the rule
-    /// that matters: a failed fetch writes no bars, so the chart stays due,
-    /// and without a pause the timer would offer the same request every
-    /// thirty seconds for as long as whatever went wrong lasted. Any failure
-    /// counts, not only a 429 — the provider and the network are shared by
-    /// every chart, so one refusal really is news about all of them.
-    ///
-    /// Five minutes, as for the backfill: comfortably past the provider's
-    /// first cooldown, so the window is never the thing that walks into one,
-    /// and invisible against a cadence whose slowest setting is a quarter of
-    /// an hour.
-    fn pause_refresh(self: &Rc<Self>, feed: &Feed) {
-        feed.refresh_quiet_until
-            .set(Some(std::time::Instant::now() + std::time::Duration::from_secs(300)));
     }
 
     /// Apply bars that arrived for `key`, ignoring a reply for a chart the user
@@ -11609,6 +11416,7 @@ impl Window {
     /// is worked out again then. Until they do the drawing waits, drawing
     /// nothing, rather than an estimate it would be redrawn over.
     fn volume_at_price_for(self: &Rc<Self>, pane: &Rc<ChartPane>) -> crate::ui::chart::VolumeAtPrice {
+        let watcher = self.watcher(pane.id);
         let (this, pane) = (Rc::downgrade(self), Rc::downgrade(pane));
         let asking = Rc::new(Cell::new(false));
         Rc::new(move |_first, read| {
@@ -11622,7 +11430,7 @@ impl Window {
                     _ => read(None, false),
                 };
             }
-            let watching = source.at_price.watches(pane.id);
+            let watching = source.at_price.watches(watcher);
             let loading = source.at_price.loading(&source.key);
             let wants = source.at_price.with_held(&source.key, |held| {
                 read(held, held.is_none() && (loading || !watching));
@@ -11640,7 +11448,7 @@ impl Window {
                 // Worked out again, the chart asks for its contract as a
                 // study's would; and a piece there is no room for is drawn
                 // estimated, as a study's period is.
-                if !source.at_price.watches(pane.id) || source.at_price.load_wanted(&source.key) {
+                if !source.at_price.watches(watcher) || source.at_price.load_wanted(&source.key) {
                     this.recompute_panes(&[pane.id]);
                 }
             });
@@ -11726,7 +11534,7 @@ impl Window {
         // A chart of bars built from trades reads the ladders built with
         // them, one a bar, and asks for no minutes.
         if timeframe.is_built() {
-            source.want(pane.id, instrument, bars, all, false);
+            source.want(self.watcher(pane.id), instrument, bars, all, false);
             return match (&source.large_orders, Self::bar_spec(pane)) {
                 (Some(large), Some(spec)) => {
                     large.with_bar_ladders(&source.key, spec, |held| compute(&context.with_ladders(held)))
@@ -11736,7 +11544,7 @@ impl Window {
         }
         // A volume profile drawing reads them as the study does.
         let ladders = all.iter().any(|indicator| indicator.kind.uses_volume_at_price()) || pane.view.has_profile_drawing();
-        source.want(pane.id, instrument, bars, all, ladders);
+        source.want(self.watcher(pane.id), instrument, bars, all, ladders);
         if !ladders {
             return compute(&context);
         }
@@ -11794,145 +11602,6 @@ impl Window {
 
     // -- streaming ---------------------------------------------------------
 
-    /// Hook the registry up to the main loop: wakes drain on the frame
-    /// clock, the writer's answers paint and refresh the rail, and the
-    /// window closing writes everything down first.
-    ///
-    /// Nothing here runs while nothing arrives. There is no timer; a tick
-    /// sends one wake, the wake schedules one drain on the next frame, and
-    /// the frame clock stops again when the drain has run.
-    fn wire_live(self: &Rc<Self>) {
-        for feed in self.feeds() {
-            if let Some(live) = &feed.live {
-                self.wire_live_of(live.clone());
-            }
-            if let Some(at_price) = &feed.at_price {
-                self.wire_at_price(at_price.clone());
-            }
-            if let Some(large) = &feed.large_orders {
-                self.wire_large_orders(large.clone());
-            }
-        }
-    }
-
-    /// Re-route the charts when a feed's session says what its login may
-    /// chart, or that changes: a root on an exchange the login is not
-    /// entitled to goes to the next feed. Where every chart is served
-    /// from is noted before the new set is taken on, so only the charts
-    /// whose feed changes are shown again. Nothing listens until a
-    /// session exists to say anything.
-    fn wire_entitlements(self: &Rc<Self>) {
-        let (said, heard) = async_channel::unbounded::<()>();
-        providers::on_serving_changed(move || {
-            let _ = said.try_send(());
-        });
-        let this = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
-            while heard.recv().await.is_ok() {
-                let Some(this) = this.upgrade() else { return };
-                if providers::adopt_serving() {
-                    this.say(crate::log_words::serving_changed());
-                    this.reroute();
-                }
-            }
-        });
-    }
-
-    /// Re-route the charts when a stitched root followed live rolls: the
-    /// month its chart is drawn up to is in its symbol, so a chart of it is
-    /// shown again as the month that is front now — a series, a stream and
-    /// ladders of its own — and every other chart keeps what it has.
-    fn wire_rolls(self: &Rc<Self>) {
-        let (said, heard) = async_channel::unbounded::<()>();
-        // Heard for as long as the window is open: once it has gone, so has
-        // the receiving end, and the engine lets this go.
-        omacharts_engine::continuous::on_rolled(move || said.try_send(()).is_ok());
-        let this = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
-            while heard.recv().await.is_ok() {
-                let Some(this) = this.upgrade() else { return };
-                this.reroute();
-            }
-        });
-    }
-
-    /// The same for a feed's volume at price: its live wakes drain on the
-    /// frame clock with the streams', and what its thread loads is put in
-    /// place and drawn by the charts that wanted it.
-    fn wire_at_price(self: &Rc<Self>, at_price: Rc<AtPrice>) {
-        let this = self.clone();
-        let nudges = at_price.nudges();
-        glib::spawn_future_local(async move {
-            while nudges.recv().await.is_ok() {
-                this.schedule_drain();
-            }
-        });
-        let this = self.clone();
-        let done = at_price.done();
-        glib::spawn_future_local(async move {
-            while let Ok(first) = done.recv().await {
-                // Whatever else is back by now goes in before the charts
-                // are worked out again, once: a scroll back asks a day of
-                // pieces at a time.
-                let mut panes = at_price.finished(first);
-                while let Ok(more) = done.try_recv() {
-                    panes.extend(at_price.finished(more));
-                }
-                this.recompute_panes(&panes);
-            }
-        });
-    }
-
-    /// The same for a feed's large orders: a book built is swapped in and
-    /// only the charts drawing it are drawn again, once however many came
-    /// back together. Nothing is worked out again.
-    fn wire_large_orders(self: &Rc<Self>, large: Rc<crate::large_orders::LargeOrders>) {
-        let this = Rc::downgrade(self);
-        let done = large.done();
-        let built = large.built();
-        let bars = large.clone();
-        glib::spawn_future_local(async move {
-            while let Ok(first) = done.recv().await {
-                let mut panes = large.finished(first);
-                while let Ok(more) = done.try_recv() {
-                    panes.extend(large.finished(more));
-                }
-                let Some(this) = this.upgrade() else { return };
-                panes.sort_unstable();
-                panes.dedup();
-                for id in panes {
-                    if let Some(pane) = this.pane(id) {
-                        pane.view.large_orders_changed();
-                    }
-                }
-            }
-        });
-        // And the bars it builds for charts at a volume or range resolution.
-        let this = Rc::downgrade(self);
-        let large = bars;
-        glib::spawn_future_local(async move {
-            use crate::large_orders::Moved;
-            while let Ok(first) = built.recv().await {
-                // Everything waiting is one redraw of each chart.
-                let mut moved: Vec<(u32, Moved)> = Vec::new();
-                let mut next = Some(first);
-                while let Some(built) = next.take().or_else(|| built.try_recv().ok()) {
-                    let how = if built.whole { Moved::Whole } else { Moved::From(built.from) };
-                    for pane in large.bars_built(built) {
-                        match moved.iter_mut().find(|(id, _)| *id == pane) {
-                            Some((_, was)) => *was = was.and(how),
-                            None => moved.push((pane, how)),
-                        }
-                    }
-                }
-                let Some(this) = this.upgrade() else { return };
-                for (id, how) in moved {
-                    this.draw_built(id, &large, how);
-                }
-            }
-        });
-    }
-
     /// Work out the indicators of the charts `ids` again, over the bars
     /// they hold.
     fn recompute_panes(self: &Rc<Self>, ids: &[u32]) {
@@ -11951,55 +11620,17 @@ impl Window {
         }
     }
 
-    /// The same, for one feed's registry.
-    fn wire_live_of(self: &Rc<Self>, live: Rc<Live>) {
-        let this = self.clone();
-        let nudges = live.nudges();
-        glib::spawn_future_local(async move {
-            while nudges.recv().await.is_ok() {
-                this.schedule_drain();
-            }
-        });
-
-        let this = self.clone();
-        let written = live.written();
-        let registry = live.clone();
-        glib::spawn_future_local(async move {
-            while let Ok(written) = written.recv().await {
-                match written {
-                    Written::Merged { series, bars } => {
-                        if let Some(change) = registry.merged(&series, bars) {
-                            this.apply_live_change(&registry, change);
-                        }
-                        // Ticks that waited for the merge are applied on
-                        // top of it in the same breath.
-                        this.drain_live();
-                    }
-                    Written::Flushed { .. } => {
-                        if let Some(watchlist) = this.watchlist.borrow().as_ref() {
-                            watchlist.refresh_quotes();
-                            this.write_changes();
-                        }
-                    }
-                }
-            }
-        });
-
-    }
-
-    /// The window closing is the one exit nothing else covers: ten seconds
-    /// of ticks are in memory and nowhere else, and a feed's threads are
-    /// still running. The same retirement a feed switch does, with nothing
-    /// installed after it. Every trading session is signed out too, so a
-    /// closed app leaves nothing signed in at the trading service, waiting no longer
-    /// than the data session does.
+    /// The window closing: what waits on it for an agent is told, and the
+    /// app lets go of what only this window used — every feed and the
+    /// trading sessions too, when it is the last.
+    ///
+    /// The window on screen holds itself, through this: the app keeps its
+    /// windows only weakly.
     fn wire_close(self: &Rc<Self>) {
         let this = self.clone();
         self.window.connect_close_request(move |_| {
             this.agent_closing();
-            this.retire_feeds();
-            this.desk.sign_out_all(crate::trading::SIGN_OUT_WAIT);
-            this.stop_dictation();
+            this.shared.window_closing(&this);
             glib::Propagation::Proceed
         });
     }
@@ -12295,10 +11926,33 @@ impl Window {
         self.desk.clone()
     }
 
+    /// The account this window trades in, by its key: `None` follows the
+    /// default Trading stores.
+    pub fn trades_with(&self) -> Option<String> {
+        self.trades_with.borrow().clone()
+    }
+
+    /// Have this window's order entry, trading panel, chart orders and
+    /// trading keys act on `account`, or on the stored default again with
+    /// `None`. Only this window: another trades what it chose, through the
+    /// same sessions. An account no longer listed is passed over for the
+    /// default, as a stale stored one is.
+    pub fn trade_with(self: &Rc<Self>, account: Option<String>) {
+        if *self.trades_with.borrow() == account {
+            return;
+        }
+        self.trades_with.replace(account);
+        self.adopt_trading();
+    }
+
     /// Read Trading again — the logins, their accounts, the default — and
-    /// redraw every chart's account part from it.
+    /// redraw every chart's account part from it. The default is the
+    /// account this window trades in, when it has chosen one.
     pub fn adopt_trading(self: &Rc<Self>) {
         let mut view = crate::trading::View::load(&self.store);
+        if let Some(own) = self.trades_with.borrow().clone() {
+            view.default = Some(own);
+        }
         view.book = self.marked_book(&view.logins);
         *self.trading.borrow_mut() = view;
         // A chart whose account's feed changed with the default is shown
@@ -12307,14 +11961,12 @@ impl Window {
         self.sync_trading();
     }
 
-    /// Keep the cache and the headers in step with the trading sessions: a
-    /// balance arriving, or a session ending by itself, is noted on the
-    /// main loop and every chart's part redrawn. Pushed by the session's
-    /// thread, never looked for.
+    /// Read Trading again whenever the desk says logins, sessions or
+    /// accounts changed: told by the Trading page after every change it
+    /// makes, and by the app after every push from a session (see
+    /// [`Shared::watch_trading`]). A login added or removed, an order
+    /// moving: the window reads Trading again either way.
     fn watch_trading(self: &Rc<Self>) {
-        // Told by the Trading page after every change it makes, and by the
-        // loop below after every push: a login added or removed, an order
-        // moving. The window reads Trading again either way.
         let weak = Rc::downgrade(self);
         let adopt: Rc<dyn Fn()> = Rc::new(move || {
             if let Some(this) = weak.upgrade() {
@@ -12323,34 +11975,6 @@ impl Window {
         });
         self.desk.listen(&adopt);
         *self.trade.listener.borrow_mut() = Some(adopt);
-
-        let woken = self.desk.woken();
-        let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
-            while let Ok(wake) = woken.recv().await {
-                let Some(this) = weak.upgrade() else { return };
-                if matches!(wake, crate::trading::Wake::Priced) {
-                    this.mark_to_market();
-                    continue;
-                }
-                // A data feed signed in with its login changes which feeds
-                // can be used.
-                let fed = matches!(&wake, crate::trading::Wake::Opened(_, _, Some(_), _));
-                let opened = match &wake {
-                    crate::trading::Wake::Opened(login, Ok(_), ..) => Some(login.id.clone()),
-                    _ => None,
-                };
-                this.desk.take(wake);
-                if let Some(login) = opened {
-                    this.find_contracts(&login);
-                }
-                this.desk.note(&this.store);
-                if fed {
-                    this.adopt_feed();
-                }
-                this.desk.tell();
-            }
-        });
     }
 
     /// Ask `login`'s session which contract every chart on screen trades
@@ -12364,42 +11988,6 @@ impl Window {
                 let _ = session.contract_for(instrument);
             }
         }
-    }
-
-    /// Sign the saved trading logins in, once, after the window's first
-    /// frame is on screen and behind whatever the charts asked for on the
-    /// way: an idle at low priority, registered when that frame has been
-    /// painted. Each login signs in and is refreshed on a thread of its own
-    /// ([`crate::trading::Desk::sign_in_saved`]), and the panel, the
-    /// headers and the chart lines fill in as each arrives. Nothing here
-    /// waits on a network or a keyring. A window that is never shown, as
-    /// in a test, signs nobody in.
-    fn sign_in_after_first_frame(self: &Rc<Self>) {
-        let weak = Rc::downgrade(self);
-        let mapped = Rc::new(Cell::new(false));
-        self.window.connect_map(move |window| {
-            if mapped.replace(true) {
-                return;
-            }
-            let Some(clock) = window.frame_clock() else { return };
-            let painted: Rc<RefCell<Option<glib::SignalHandlerId>>> = Rc::default();
-            let (weak, once) = (weak.clone(), painted.clone());
-            let handler = clock.connect_after_paint(move |clock| {
-                if let Some(handler) = once.borrow_mut().take() {
-                    clock.disconnect(handler);
-                }
-                let weak = weak.clone();
-                glib::idle_add_local_full(glib::Priority::LOW, move || {
-                    if let Some(this) = weak.upgrade() {
-                        let logins = this.trading.borrow().logins.clone();
-                        this.desk.sign_in_saved(&logins);
-                        this.desk.tell();
-                    }
-                    glib::ControlFlow::Break
-                });
-            });
-            *painted.borrow_mut() = Some(handler);
-        });
     }
 
     /// The feed whose cache key this is.
@@ -12458,52 +12046,47 @@ impl Window {
 
     /// Chart from `providers`, top first, keeping the feeds that stay on
     /// the order as they are: their loaders, their streams and their
-    /// sessions. Only the feeds taken off are retired, and only the new
-    /// ones are built. What [`Window::adopt_feed`] does when the Data page
-    /// adds, removes or reorders a feed; [`Window::switch_feeds`] is the
-    /// whole replacement.
+    /// sessions. The feeds taken off let go of this window's charts, and
+    /// are retired once no window charts from them; only feeds no window
+    /// has yet are built. What [`Window::adopt_feed`] does when the Data
+    /// page adds, removes or reorders a feed.
     fn regroup_feeds(self: &Rc<Self>, providers: Vec<Arc<dyn Provider>>) {
         let old = self.feeds();
-        let mut receivers = Vec::new();
-        let mut lives = Vec::new();
-        let mut at_prices = Vec::new();
-        let mut larges = Vec::new();
-        let feeds: Vec<Rc<Feed>> = providers
-            .into_iter()
-            .map(|provider| {
-                if let Some(kept) = old.iter().find(|feed| feed.provider.id() == provider.id()) {
-                    kept.read_access();
-                    return kept.clone();
-                }
-                let (sender, receiver) = async_channel::unbounded::<Response>();
-                let feed = Rc::new(Feed::new(provider, &self.store, sender));
-                receivers.push((Rc::downgrade(&feed), receiver));
-                lives.extend(feed.live.clone());
-                at_prices.extend(feed.at_price.clone());
-                larges.extend(feed.large_orders.clone());
-                feed
-            })
-            .collect();
-        for gone in old.iter().filter(|feed| !feeds.iter().any(|kept| Rc::ptr_eq(kept, feed))) {
-            Window::retire_feed(gone);
-        }
+        let feeds: Vec<Rc<Feed>> = providers.into_iter().map(|provider| self.shared.feed(provider)).collect();
+        self.take_feeds(old, feeds);
+    }
+
+    /// Chart from `feeds` in place of `old`: whatever this window's charts
+    /// had of a feed it no longer charts from is let go, and a feed no
+    /// window charts from any more is retired.
+    fn take_feeds(self: &Rc<Self>, old: Vec<Rc<Feed>>, feeds: Vec<Rc<Feed>>) {
         if let Some(top) = feeds.first() {
             crate::feeds::note_running(top.provider.id());
         }
         *self.feeds.borrow_mut() = feeds;
-        for (feed, receiver) in receivers {
-            self.wire_responses(feed, receiver);
+        for gone in old.iter().filter(|feed| !self.feeds.borrow().iter().any(|kept| Rc::ptr_eq(kept, feed))) {
+            self.release_feed(gone);
         }
-        for live in lives {
-            self.wire_live_of(live);
+        self.shared.let_go_of_feeds();
+        self.shared.wire_refresh();
+    }
+
+    /// Let go of whatever this window's charts stream, and the ladders and
+    /// trades they draw, from `feed`: the feed is the app's, and another
+    /// window may still be charting from it.
+    fn release_feed(&self, feed: &Feed) {
+        let mine = |watcher: u32| self.owns_watcher(watcher);
+        if let Some(live) = &feed.live
+            && live.unwatch_where(mine)
+        {
+            Window::schedule_reap(live.clone());
         }
-        for at_price in at_prices {
-            self.wire_at_price(at_price);
+        if let Some(at_price) = &feed.at_price {
+            at_price.unwatch_where(mine);
         }
-        for large in larges {
-            self.wire_large_orders(large);
+        if let Some(large) = &feed.large_orders {
+            large.unwatch_where(mine);
         }
-        self.wire_refresh();
     }
 
     /// Show again the charts whose feed is no longer the one they were
@@ -12539,25 +12122,28 @@ impl Window {
         }
     }
 
-    /// Chart from `providers`, top first, from now on.
+    /// Chart from `providers`, top first, from now on: this window only,
+    /// and without touching what is stored. What `omacharts --provider`
+    /// asks of a window already open.
     ///
     /// One ordered sequence, in one place, because scattered as reactions
     /// it would be a race that only a second click finds. The order is the
-    /// argument: nothing may be built on the new feeds while anything of
-    /// the old ones can still deliver, and nothing of the old ones may be
-    /// told to stop while a chart could still ask them for more.
+    /// argument: nothing of a feed may be told to stop while a chart could
+    /// still ask it for more.
     ///
-    /// 1. Retire the outgoing feeds — [`Window::retire_feeds`]: their
-    ///    replies are stale from here, their subscriptions are closed and
-    ///    flushed, their queues are dropped, and the workers end on their
-    ///    own.
-    /// 2. Install the new providers, lazily: constructed, held, connected to
-    ///    nothing until a chart asks.
-    /// 3. Build what each needs — a loader, and a registry if it streams —
-    ///    and wire their replies to the window.
-    /// 4. Re-arm liveness for what the new feeds are: the refresh timer if
+    /// 1. Take the app's feed of each provider: the one already running
+    ///    when this or another window charts from it, with its loader, its
+    ///    streams and its connection, or a new one, built lazily —
+    ///    connected to nothing until a chart asks.
+    /// 2. Let go of the feeds taken off — `Window::take_feeds`: this
+    ///    window's subscriptions to them are closed, and a feed no window
+    ///    charts from any more is retired — its subscriptions closed and
+    ///    flushed, its queues dropped, its workers left to end on their own
+    ///    and its provider told, which is where a feed that holds a
+    ///    connection closes it.
+    /// 3. Re-arm liveness for what the feeds now are: the refresh timer if
     ///    any polls, which the timer itself gives up if none does later.
-    /// 5. Reload what is on screen, and only that: each chart is routed
+    /// 4. Reload what is on screen, and only that: each chart is routed
     ///    again, paints from its feed's cache at once if it has one, keeps
     ///    what it shows until the new bars land if it does not, and says so
     ///    through its own trouble dot if no feed can carry its symbol. The
@@ -12567,27 +12153,9 @@ impl Window {
     /// Nothing narrates any of this. The person ticks the other feed and
     /// the charts are from the other feed.
     pub fn switch_feeds(self: &Rc<Self>, providers: Vec<Arc<dyn Provider>>) {
-        self.retire_feeds();
-
-        if let Some(top) = providers.first() {
-            crate::feeds::note_running(top.id());
-        }
-        let mut receivers = Vec::with_capacity(providers.len());
-        let feeds: Vec<Rc<Feed>> = providers
-            .into_iter()
-            .map(|provider| {
-                let (sender, receiver) = async_channel::unbounded::<Response>();
-                let feed = Rc::new(Feed::new(provider, &self.store, sender));
-                receivers.push((Rc::downgrade(&feed), receiver));
-                feed
-            })
-            .collect();
-        *self.feeds.borrow_mut() = feeds;
-        for (feed, receiver) in receivers {
-            self.wire_responses(feed, receiver);
-        }
-        self.wire_live();
-        self.wire_refresh();
+        let old = self.feeds();
+        let feeds: Vec<Rc<Feed>> = providers.into_iter().map(|provider| self.shared.feed(provider)).collect();
+        self.take_feeds(old, feeds);
         self.reshow_all();
     }
 
@@ -12606,26 +12174,18 @@ impl Window {
         }
     }
 
-    /// Stop the feeds on screen, in the order that leaves nothing of them
-    /// able to reach a chart.
+    /// Stop a feed no window charts from any more, in the order that leaves
+    /// nothing of it able to reach a chart.
     ///
-    /// First the generation moves on, so a reply already on its way from a
+    /// First it is marked retired, so a reply already on its way from its
     /// worker is dropped on arrival rather than painted. Then every stream
     /// subscription is closed and what it held is written, so the
-    /// providers' threads end and the cache is current. Then the queues are
+    /// provider's threads end and the cache is current. Then the queues are
     /// emptied, each worker finishes whatever it is sending now, finds
-    /// nothing to send and the window gone, and ends. Last each provider is
+    /// nothing to send and the feed gone, and ends. Last the provider is
     /// told it is retired, which is where a feed that holds a connection
     /// closes it. The cache keeps every bar: it is keyed by feed, and the
     /// feed may be back.
-    fn retire_feeds(self: &Rc<Self>) {
-        self.feed_generation.set(self.feed_generation.get() + 1);
-        for feed in self.feeds() {
-            Window::retire_feed(&feed);
-        }
-    }
-
-    /// Stop one feed, as [`Window::retire_feeds`] stops them all.
     fn retire_feed(feed: &Feed) {
         feed.retired.set(true);
         if let Some(live) = &feed.live {
@@ -12645,84 +12205,26 @@ impl Window {
         feed.provider.retire();
     }
 
-    /// Drain on the next frame, once, however many wakes arrive before it.
-    ///
-    /// The frame clock rather than an idle: the expensive half of a tick —
-    /// the indicators — then runs once per frame whatever the tick rate, and
-    /// a `queue_draw` from inside the update phase is painted in that same
-    /// frame. A frozen clock (the window on another workspace) holds the
-    /// drain, and the mailboxes hold the newest bars, until it runs again.
-    fn schedule_drain(self: &Rc<Self>) {
-        if self.drain_scheduled.replace(true) {
-            return;
-        }
-        let this = self.clone();
-        self.window.add_tick_callback(move |_, _| {
-            this.drain_live();
-            glib::ControlFlow::Break
-        });
-        // A window on another workspace gets no frames, and a drain that
-        // only ever ran on one would leave the series, the cache and
-        // `provider status` where they were when the window was last seen.
-        // So if no frame has come for the wake, the drain runs anyway, a
-        // tenth of a second later: the series stays current and the writer
-        // keeps writing, while painting stays the frame clock's. On a
-        // window that is on screen the frame comes first and this finds
-        // nothing to do.
-        let this = self.clone();
-        glib::timeout_add_local_once(HIDDEN_DRAIN_WAIT, move || {
-            if this.drain_scheduled.get() {
-                this.drain_live();
-            }
-        });
-    }
-
-    /// Fold everything that arrived into the series in memory and redraw
-    /// what changed.
-    fn drain_live(self: &Rc<Self>) {
-        self.drain_scheduled.set(false);
-        let mut retry = false;
-        for feed in self.feeds() {
-            if let Some(at_price) = &feed.at_price {
-                let touched = at_price.drain();
-                self.recompute_panes(&touched);
-            }
-            if let Some(large) = &feed.large_orders {
-                large.tick();
-            }
-            let Some(live) = &feed.live else { continue };
-            let drained = live.drain();
-            for change in drained.changes {
-                self.apply_live_change(live, change);
-            }
-            if drained.schedule_flush {
-                let registry = live.clone();
-                glib::timeout_add_local_once(crate::live::WRITE_BEHIND, move || registry.flush());
-            }
-            retry |= drained.schedule_retry;
-        }
-        if retry {
-            self.schedule_retry();
-        }
-    }
-
     /// The registries of the feeds that stream.
     fn lives(&self) -> Vec<Rc<Live>> {
         self.feeds.borrow().iter().filter_map(|feed| feed.live.clone()).collect()
     }
 
-    /// One change to one series of `live`'s, on every chart watching it.
-    fn apply_live_change(self: &Rc<Self>, live: &Rc<Live>, change: Change) {
+    /// One change to one series of `live`'s, on every chart of this window
+    /// watching it. What the change says in the Log is the app's, said once
+    /// however many windows chart it: see [`Shared::apply_live_change`].
+    fn apply_live_change(self: &Rc<Self>, live: &Rc<Live>, change: &Change) {
         match change {
             // The whole series: the ordinary paint, which folds, filters and
             // recomputes, as a loader reply would.
             Change::Snapshot(series) => {
-                if self.messages.lost.borrow_mut().remove(&series) {
-                    self.say_of_stream(&series, None);
-                }
-                let bars = live.with_bars(&series, |bars| bars.to_vec()).unwrap_or_default();
-                for id in live.watchers(&series) {
-                    let Some(pane) = self.pane(id) else { continue };
+                let panes: Vec<Rc<ChartPane>> =
+                    live.watchers(series).into_iter().filter_map(|watcher| self.own(watcher)).filter_map(|id| self.pane(id)).collect();
+                let bars = match panes.is_empty() {
+                    true => Vec::new(),
+                    false => live.with_bars(series, |bars| bars.to_vec()).unwrap_or_default(),
+                };
+                for pane in panes {
                     let instrument = pane.instrument.borrow().clone();
                     let Some(instrument) = instrument else { continue };
                     self.paint(&pane, &series.key, &instrument, pane.timeframe.get(), bars.clone());
@@ -12738,8 +12240,9 @@ impl Window {
             // The end of the series: each chart's view of the bars from the
             // touched bucket on, put in place of what it had.
             Change::Tail { series, from } => {
-                for id in live.watchers(&series) {
-                    let Some(pane) = self.pane(id) else { continue };
+                let from = *from;
+                for watcher in live.watchers(series) {
+                    let Some(pane) = self.own(watcher).and_then(|id| self.pane(id)) else { continue };
                     let instrument = pane.instrument.borrow().clone();
                     let Some(instrument) = instrument else { continue };
                     let timeframe = pane.timeframe.get();
@@ -12747,7 +12250,7 @@ impl Window {
                         continue;
                     }
                     let (tail, latest) = live
-                        .with_bars(&series, |native| {
+                        .with_bars(series, |native| {
                             let grid = Grid::new(&instrument, pane.session.get());
                             let start = omacharts_engine::stream::tail_start(native, from, timeframe, &grid);
                             // Left out and cut back as `paint` did, or a tick
@@ -12814,10 +12317,9 @@ impl Window {
             }
             // The bars stay; the corner says why nothing newer is coming.
             Change::Lost { series, why } => {
-                self.messages.lost.borrow_mut().insert(series.clone());
-                self.say_of_stream(&series, Some(why));
-                for id in live.watchers(&series) {
-                    let Some(pane) = self.pane(id) else { continue };
+                let why = *why;
+                for watcher in live.watchers(series) {
+                    let Some(pane) = self.own(watcher).and_then(|id| self.pane(id)) else { continue };
                     pane.view.set_loading(false);
                     pane.view.set_trouble(Some(why));
                     pane.set_feed_phase(pane::FeedPhase::Lost(why));
@@ -12826,37 +12328,11 @@ impl Window {
         }
     }
 
-    /// Keep one timer at the earliest retry due, replacing whatever was
-    /// timed before. No lost series, no timer.
-    fn schedule_retry(self: &Rc<Self>) {
-        let lives = self.lives();
-        if lives.is_empty() {
-            return;
-        }
-        if let Some(old) = self.retry_timer.borrow_mut().take() {
-            old.remove();
-        }
-        let Some(at) = lives.iter().filter_map(|live| live.next_retry_at()).min() else { return };
-        let this = self.clone();
-        let wait = at.saturating_duration_since(Instant::now());
-        let source = glib::timeout_add_local_once(wait, move || {
-            *this.retry_timer.borrow_mut() = None;
-            let now = Instant::now();
-            let mut again = false;
-            for live in &lives {
-                again |= live.retry_due(now);
-            }
-            if again {
-                this.schedule_retry();
-            }
-        });
-        *self.retry_timer.borrow_mut() = Some(source);
-    }
-
     /// Chart `id` stopped showing what it was streaming, on any feed.
     fn release_pane(self: &Rc<Self>, id: u32) {
+        let watcher = self.watcher(id);
         for live in self.lives() {
-            if live.unwatch(id) {
+            if live.unwatch(watcher) {
                 Window::schedule_reap(live);
             }
         }
@@ -12865,10 +12341,10 @@ impl Window {
         }
         for feed in self.feeds() {
             if let Some(at_price) = &feed.at_price {
-                at_price.unwatch(id);
+                at_price.unwatch(watcher);
             }
             if let Some(large) = &feed.large_orders {
-                large.unwatch(id);
+                large.unwatch(watcher);
             }
         }
     }
@@ -12876,28 +12352,32 @@ impl Window {
     /// Chart `id` is showing something from `serving` now, so whatever it
     /// streamed from any other feed it is not showing any more.
     fn release_pane_elsewhere(self: &Rc<Self>, id: u32, serving: &Rc<Feed>) {
+        let watcher = self.watcher(id);
         for feed in self.feeds() {
             if Rc::ptr_eq(&feed, serving) {
                 continue;
             }
             if let Some(live) = &feed.live
-                && live.unwatch(id)
+                && live.unwatch(watcher)
             {
                 Window::schedule_reap(live.clone());
             }
             if let Some(at_price) = &feed.at_price {
-                at_price.unwatch(id);
+                at_price.unwatch(watcher);
             }
             if let Some(large) = &feed.large_orders {
-                large.unwatch(id);
+                large.unwatch(watcher);
             }
         }
     }
 
-    /// Every chart stopped: a chartbook is coming down.
-    fn release_all_panes(self: &Rc<Self>) {
+    /// Every chart of this window stopped: a chartbook is coming down, or
+    /// the window. The feeds are the app's, so only this window's charts
+    /// let go of them.
+    fn release_all_panes(&self) {
+        let mine = |watcher: u32| self.owns_watcher(watcher);
         for live in self.lives() {
-            if live.unwatch_all() {
+            if live.unwatch_where(mine) {
                 Window::schedule_reap(live);
             }
         }
@@ -12906,10 +12386,10 @@ impl Window {
         }
         for feed in self.feeds() {
             if let Some(large) = &feed.large_orders {
-                large.unwatch_all();
+                large.unwatch_where(mine);
             }
             if let Some(at_price) = &feed.at_price {
-                at_price.unwatch_all();
+                at_price.unwatch_where(mine);
                 // On idle, as a series is: the next chartbook's charts take
                 // up what they share with these first.
                 let at_price = at_price.clone();
@@ -13019,7 +12499,7 @@ impl Window {
         let instrument = pane.instrument.borrow().clone();
         let (Some(source), Some(instrument)) = (source, instrument) else { return };
         let all = pane.indicators.borrow().clone();
-        pane.view.with_bars(|bars| source.want_large_orders(pane.id, &instrument, bars, &all));
+        pane.view.with_bars(|bars| source.want_large_orders(self.watcher(pane.id), &instrument, bars, &all));
     }
 
     /// The colour indicator `id` is drawn in on chart `pane` now, for its
@@ -15048,14 +14528,14 @@ impl Window {
         }
         let copied = pane.view.copy_selected();
         if !copied.is_empty() {
-            *self.clipboard.borrow_mut() = Clipboard::Drawings(copied, pane.view.price_window());
+            *self.shared.clipboard.borrow_mut() = Clipboard::Drawings(copied, pane.view.price_window());
         }
     }
 
     /// Take a copy of one indicator, selected or not.
     fn copy_indicator(&self, pane: &ChartPane, id: u32) {
         if let Some(indicator) = pane.indicators.borrow().iter().find(|i| i.id == id) {
-            *self.clipboard.borrow_mut() = Clipboard::Indicator(indicator.clone());
+            *self.shared.clipboard.borrow_mut() = Clipboard::Indicator(indicator.clone());
         }
     }
 
@@ -15077,7 +14557,7 @@ impl Window {
 
     /// Put the copy down on the focused chart. Says whether there was one.
     pub fn paste(self: &Rc<Self>) -> bool {
-        let copied = self.clipboard.borrow().clone();
+        let copied = self.shared.clipboard.borrow().clone();
         match copied {
             Clipboard::Empty => false,
             Clipboard::Drawings(drawings, axis) => self.paste_drawings(&drawings, axis),
@@ -15124,7 +14604,7 @@ impl Window {
     }
 
     fn has_copied(&self) -> bool {
-        !matches!(*self.clipboard.borrow(), Clipboard::Empty)
+        !matches!(*self.shared.clipboard.borrow(), Clipboard::Empty)
     }
 
     fn open_drawing_settings(self: &Rc<Self>) {

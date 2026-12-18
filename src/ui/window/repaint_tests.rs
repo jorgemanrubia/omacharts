@@ -232,7 +232,7 @@ fn a_streamed_tick_works_out_the_forming_market_profile_alone() {
         let feed: std::sync::Arc<dyn omacharts_engine::Provider> = std::sync::Arc::new(
             omacharts_engine::providers::Synthetic::new(Some(std::time::Duration::from_millis(15))),
         );
-        let window = Window::build_with(&app, store.clone(), vec![feed]);
+        let window = Window::build_with(&app, &crate::ui::Shared::new(store.clone()), vec![feed]);
         let pane = window.focused_pane();
         assert!(
             settle(|| pane.view.with_bars(|bars| bars.len() > 50)),
@@ -336,7 +336,7 @@ fn charts_of_one_series_in_different_hours_keep_their_own_profiles_through_ticks
         let feed: std::sync::Arc<dyn omacharts_engine::Provider> = std::sync::Arc::new(
             omacharts_engine::providers::Synthetic::new(Some(std::time::Duration::from_millis(15))),
         );
-        let window = Window::build_with(&app, store.clone(), vec![feed]);
+        let window = Window::build_with(&app, &crate::ui::Shared::new(store.clone()), vec![feed]);
         window.set_timeframe(omacharts_engine::Timeframe::minutes(30));
         window.set_session(Session::Extended);
         window.redraw_current();
@@ -755,8 +755,8 @@ fn thresholds_changed_in_the_settings_draw_their_bubbles_once_built() {
         at_price.set_clock(frozen);
         let large = Rc::new(crate::large_orders::LargeOrders::new(provider, Some(path)).unwrap());
         large.set_clock(frozen);
-        window.wire_at_price(at_price.clone());
-        window.wire_large_orders(large.clone());
+        window.shared.wire_at_price(at_price.clone());
+        window.shared.wire_large_orders(large.clone());
         *pane.instrument.borrow_mut() = Some(es());
         *pane.ladders.borrow_mut() = Some(crate::ui::pane::LadderSource {
             at_price: at_price.clone(),
@@ -834,8 +834,8 @@ fn a_chart_at_a_volume_resolution_draws_bars_built_from_trades() {
         at_price.set_clock(frozen);
         let large = Rc::new(crate::large_orders::LargeOrders::new(provider, Some(path)).unwrap());
         large.set_clock(frozen);
-        window.wire_at_price(at_price.clone());
-        window.wire_large_orders(large.clone());
+        window.shared.wire_at_price(at_price.clone());
+        window.shared.wire_large_orders(large.clone());
         *pane.instrument.borrow_mut() = Some(es());
         *pane.ladders.borrow_mut() = Some(crate::ui::pane::LadderSource {
             at_price: at_price.clone(),
@@ -957,8 +957,8 @@ fn a_chart_restored_draws_its_profile_and_large_orders_from_the_store_before_the
         at_price.set_clock(frozen);
         let large = Rc::new(crate::large_orders::LargeOrders::new(provider, Some(path)).unwrap());
         large.set_clock(frozen);
-        window.wire_at_price(at_price.clone());
-        window.wire_large_orders(large.clone());
+        window.shared.wire_at_price(at_price.clone());
+        window.shared.wire_large_orders(large.clone());
         *pane.instrument.borrow_mut() = Some(es());
         *pane.ladders.borrow_mut() = Some(crate::ui::pane::LadderSource {
             at_price: at_price.clone(),
@@ -994,14 +994,14 @@ fn a_footprint_pasted_onto_a_chart_with_one_takes_its_place() {
         if let Params::Footprint { profile, .. } = &mut copied.params {
             profile.on = true;
         }
-        *window.clipboard.borrow_mut() = super::Clipboard::Indicator(copied.clone());
+        *window.shared.clipboard.borrow_mut() = super::Clipboard::Indicator(copied.clone());
         assert!(window.paste());
         let after = window.indicators();
         assert_eq!(after.iter().map(|i| (i.id, i.kind)).collect::<Vec<_>>(), [(1, IndicatorKind::Footprint), (2, IndicatorKind::Sma)]);
         assert_eq!(after[0].params, copied.params, "the pasted settings, in the one there");
 
         // Anything else is added beside what is there, as before.
-        *window.clipboard.borrow_mut() = super::Clipboard::Indicator(Indicator::new(9, IndicatorKind::Sma));
+        *window.shared.clipboard.borrow_mut() = super::Clipboard::Indicator(Indicator::new(9, IndicatorKind::Sma));
         assert!(window.paste());
         assert_eq!(window.indicators().len(), 3);
     });

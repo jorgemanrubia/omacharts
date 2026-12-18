@@ -281,11 +281,11 @@ impl Window {
         let closer = Rc::downgrade(self);
         about.dialog.connect_closed(move |_| {
             if let Some(this) = closer.upgrade() {
-                this.about.take();
+                this.shared.about.take();
             }
         });
         self.look_from_about(&about);
-        *self.about.borrow_mut() = Some(about);
+        *self.shared.about.borrow_mut() = Some(about);
     }
 
     /// Ask for a newer release, unless this process is one that never does:
@@ -298,7 +298,7 @@ impl Window {
         let running = Version::running();
         // The corner notice already knows of a download: no need to ask.
         if let Some(version) =
-            self.messages.update_shown.get().or(self.messages.update_dismissed.get()).filter(|version| *version > running)
+            self.shared.said.update_shown.get().or(self.shared.said.update_dismissed.get()).filter(|version| *version > running)
         {
             about.show(Shows::Restart(version));
             return;
@@ -345,7 +345,7 @@ impl Window {
         glib::spawn_future_local(async move {
             let fetched = receive.recv().await.unwrap_or_else(|_| Err("the download stopped".into()));
             if let (Ok(Some(ready)), Some(this)) = (&fetched, this.upgrade()) {
-                this.offer_restart(*ready);
+                this.shared.offer_restart(*ready);
             }
             let Some(about) = about.upgrade() else { return };
             about.show_fetched(version, fetched);
@@ -354,7 +354,7 @@ impl Window {
 
     #[cfg(test)]
     pub(super) fn about(&self) -> Option<Rc<About>> {
-        self.about.borrow().clone()
+        self.shared.about.borrow().clone()
     }
 }
 

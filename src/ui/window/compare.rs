@@ -672,7 +672,7 @@ mod tests {
             let store = Rc::new(Store::memory().expect("a store"));
             let app = adw::Application::new(None::<&str>, gio::ApplicationFlags::NON_UNIQUE);
             let feed: Arc<dyn omacharts_engine::Provider> = Arc::new(Continuous::new(Box::new(Months::all())));
-            let window = Window::build_with(&app, store.clone(), vec![feed]);
+            let window = Window::build_with(&app, &crate::ui::Shared::new(store.clone()), vec![feed]);
             let pane = window.focused_pane();
             let es = window.index.find("ES", None).expect("ES");
             let september = es.in_month(omacharts_engine::contracts::Month::new(2026, 9).unwrap()).unwrap();

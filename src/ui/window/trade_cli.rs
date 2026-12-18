@@ -247,9 +247,9 @@ impl Window {
     /// Run `act`, listening to what it says: an error is the answer as a
     /// refusal; otherwise what was said, who said it first.
     fn heard_doing(&self, act: impl FnOnce()) -> Result<Said, Fault> {
-        self.messages.heard.replace(Some(Vec::new()));
+        self.shared.said.heard.replace(Some(Vec::new()));
         act();
-        let heard = self.messages.heard.replace(None).unwrap_or_default();
+        let heard = self.shared.said.heard.replace(None).unwrap_or_default();
         let refused: Vec<String> =
             heard.iter().filter(|entry| entry.level == Level::Error).map(|entry| format!("{}: {}", entry.source, entry.text)).collect();
         if !refused.is_empty() {

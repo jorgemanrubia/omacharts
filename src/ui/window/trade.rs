@@ -2350,7 +2350,7 @@ pub(super) mod tests {
         let _ = adw::init();
         let app = adw::Application::new(None::<&str>, gio::ApplicationFlags::NON_UNIQUE);
         let feed: Arc<dyn omacharts_engine::Provider> = Arc::new(omacharts_engine::providers::Synthetic::frozen(FROZEN_AT));
-        Window::build_with(&app, store.clone(), vec![feed])
+        Window::build_with(&app, &crate::ui::Shared::new(store.clone()), vec![feed])
     }
 
     pub(crate) fn typed() -> trading::Typed {
@@ -4088,7 +4088,7 @@ pub(super) mod tests {
         if both {
             feeds.push(Posing::feed("rithmic", "Rithmic", true));
         }
-        let window = Window::build_with(&app, store.clone(), feeds);
+        let window = Window::build_with(&app, &crate::ui::Shared::new(store.clone()), feeds);
         for feed in window.feeds() {
             feed.usable.set(true);
         }
@@ -4109,7 +4109,7 @@ pub(super) mod tests {
         let _ = adw::init();
         let app = adw::Application::new(None::<&str>, gio::ApplicationFlags::NON_UNIQUE);
         let feeds = vec![Posing::feed("yahoo", "Yahoo Finance", false), Posing::feed(feed, "Posing", true)];
-        let window = Window::build_with(&app, store.clone(), feeds);
+        let window = Window::build_with(&app, &crate::ui::Shared::new(store.clone()), feeds);
         for listed in window.feeds() {
             listed.usable.set(true);
         }
@@ -4165,7 +4165,7 @@ pub(super) mod tests {
             let _ = adw::init();
             let app = adw::Application::new(None::<&str>, gio::ApplicationFlags::NON_UNIQUE);
             let feeds = crate::feeds::ordered(&store).into_iter().map(Arc::from).collect();
-            let window = Window::build_with(&app, store.clone(), feeds);
+            let window = Window::build_with(&app, &crate::ui::Shared::new(store.clone()), feeds);
             let ids: Vec<&str> = window.feeds().iter().map(|feed| feed.provider.id()).collect();
             assert_eq!(ids, ["sierra", "yahoo"]);
             let pane = window.focused_pane();
@@ -4339,7 +4339,7 @@ pub(super) mod tests {
             let app = adw::Application::new(None::<&str>, gio::ApplicationFlags::NON_UNIQUE);
             let sierra: Arc<dyn omacharts_engine::Provider> =
                 Arc::from(omacharts_engine::providers::ordered(&["sierra".to_string()]).remove(0));
-            let window = Window::build_with(&app, store.clone(), vec![sierra, Posing::feed("yahoo", "Yahoo Finance", false)]);
+            let window = Window::build_with(&app, &crate::ui::Shared::new(store.clone()), vec![sierra, Posing::feed("yahoo", "Yahoo Finance", false)]);
             assert!(window.desk.begin(&id));
             window.desk.opened(&id, Ok(session.clone()));
             window.desk.note(&store);
@@ -4403,7 +4403,7 @@ pub(super) mod tests {
             let app = adw::Application::new(None::<&str>, gio::ApplicationFlags::NON_UNIQUE);
             let sierra: Arc<dyn omacharts_engine::Provider> =
                 Arc::from(omacharts_engine::providers::ordered(&["sierra".to_string()]).remove(0));
-            let window = Window::build_with(&app, store.clone(), vec![sierra, Posing::feed("yahoo", "Yahoo Finance", false)]);
+            let window = Window::build_with(&app, &crate::ui::Shared::new(store.clone()), vec![sierra, Posing::feed("yahoo", "Yahoo Finance", false)]);
             let pane = window.focused_pane();
             pane.timeframe.set(omacharts_engine::Timeframe::days(1));
             let es = window.index.find("ES", None).expect("ES");
@@ -4437,7 +4437,7 @@ pub(super) mod tests {
         let app = adw::Application::new(None::<&str>, gio::ApplicationFlags::NON_UNIQUE);
         let sierra: Arc<dyn omacharts_engine::Provider> =
             Arc::from(omacharts_engine::providers::ordered(&["sierra".to_string()]).remove(0));
-        let window = Window::build_with(&app, store.clone(), vec![sierra, Posing::feed("yahoo", "Yahoo Finance", false)]);
+        let window = Window::build_with(&app, &crate::ui::Shared::new(store.clone()), vec![sierra, Posing::feed("yahoo", "Yahoo Finance", false)]);
         let pane = window.focused_pane();
         pane.timeframe.set(omacharts_engine::Timeframe::minutes(5));
         (window, pane, folder, store)
@@ -4459,7 +4459,7 @@ pub(super) mod tests {
             crate::features::reset();
             let _ = adw::init();
             let app = adw::Application::new(None::<&str>, gio::ApplicationFlags::NON_UNIQUE);
-            let window = Window::build(&app, store.clone());
+            let window = Window::build(&app, &crate::ui::Shared::new(store.clone()));
             let ids: Vec<&str> = window.feeds().iter().map(|feed| feed.provider.id()).collect();
             assert_eq!(ids, ["sierra", "yahoo"]);
         });
@@ -4491,7 +4491,7 @@ pub(super) mod tests {
             crate::features::reset();
             let _ = adw::init();
             let app = adw::Application::new(None::<&str>, gio::ApplicationFlags::NON_UNIQUE);
-            let window = Window::build(&app, store.clone());
+            let window = Window::build(&app, &crate::ui::Shared::new(store.clone()));
             let pane = window.focused_pane();
             pane.timeframe.set(omacharts_engine::Timeframe::minutes(2));
             pane.account.replace(Some(format!("{login}/E7029")));
@@ -4525,7 +4525,7 @@ pub(super) mod tests {
             crate::features::reset();
             let _ = adw::init();
             let app = adw::Application::new(None::<&str>, gio::ApplicationFlags::NON_UNIQUE);
-            let window = Window::build(&app, store.clone());
+            let window = Window::build(&app, &crate::ui::Shared::new(store.clone()));
             let in_use = |window: &Rc<Window>| window.provider().id();
             let es = window.index.find("ES", None).expect("ES");
             let mes = window.index.find("MES", None).expect("MES");
@@ -4596,7 +4596,7 @@ pub(super) mod tests {
         crate::features::set(store, crate::features::Feature::Sierra, true);
         let _ = adw::init();
         let app = adw::Application::new(None::<&str>, gio::ApplicationFlags::NON_UNIQUE);
-        let window = Window::build_with(&app, store.clone(), vec![Posing::feed("yahoo", "Yahoo Finance", false)]);
+        let window = Window::build_with(&app, &crate::ui::Shared::new(store.clone()), vec![Posing::feed("yahoo", "Yahoo Finance", false)]);
         let pane = window.focused_pane();
         pane.timeframe.set(omacharts_engine::Timeframe::days(1));
         let es = window.index.find("ES", None).expect("ES");
@@ -4914,7 +4914,7 @@ pub(super) mod tests {
             let months = Arc::new(Months::all());
             months.roll_to("ESU6");
             let stitched: Arc<dyn omacharts_engine::Provider> = Arc::new(Continuous::shared(months.clone()));
-            let window = Window::build_with(&app, store.clone(), vec![stitched]);
+            let window = Window::build_with(&app, &crate::ui::Shared::new(store.clone()), vec![stitched]);
             for listed in window.feeds() {
                 listed.usable.set(true);
             }
@@ -5378,7 +5378,7 @@ pub(super) mod tests {
             feeds.push(Posing::feed(feed, label, true));
         }
         let app = adw::Application::new(None::<&str>, gio::ApplicationFlags::NON_UNIQUE);
-        let window = Window::build_with(&app, store.clone(), feeds);
+        let window = Window::build_with(&app, &crate::ui::Shared::new(store.clone()), feeds);
         for feed in window.feeds() {
             feed.usable.set(true);
         }
@@ -5616,6 +5616,43 @@ pub(super) mod tests {
         });
     }
 
+    /// Two windows on one app trade through one session, each the account
+    /// it chose: a chart on the default trades the window's, and choosing
+    /// in one leaves the other as it was.
+    #[test]
+    fn each_window_trades_the_account_it_chose() {
+        crate::ui::on_gtk(|| {
+            let store = Rc::new(Store::memory().expect("a store"));
+            let (window, ids) = window_with_logins(&store, &["Demo Prop"]);
+            let id = ids[0].clone();
+            let app = window.window.application().and_downcast::<adw::Application>().expect("the app");
+            let feeds: Vec<Arc<dyn omacharts_engine::Provider>> = window.feeds().iter().map(|feed| feed.provider.clone()).collect();
+            let other = Window::build_with(&app, window.shared(), feeds);
+            let es = window.index.find("ES", None).expect("ES in the curated half");
+            let (pane, theirs) = (window.focused_pane(), other.focused_pane());
+            window.show_in(&pane, es.clone());
+            other.show_in(&theirs, es);
+            open_login(&window, &store, &id, &["DEMO-1234", "DEMO-5678"]);
+            assert!(Rc::ptr_eq(&window.desk(), &other.desk()), "one desk, one session");
+            assert_eq!(pane.account_text().as_deref(), Some("DEMO-1234"));
+            assert_eq!(theirs.account_text().as_deref(), Some("DEMO-1234"), "both on the stored default");
+
+            let second = format!("{id}/DEMO-5678");
+            other.trade_with(Some(second.clone()));
+            assert_eq!(other.trades_with().as_deref(), Some(second.as_str()));
+            assert_eq!(theirs.account_text().as_deref(), Some("DEMO-5678"), "the window's own account");
+            assert_eq!(pane.account_text().as_deref(), Some("DEMO-1234"), "the other window kept its own");
+
+            // A push from the session is read again by both, each its own.
+            window.desk.tell();
+            assert_eq!(theirs.account_text().as_deref(), Some("DEMO-5678"));
+            assert_eq!(pane.account_text().as_deref(), Some("DEMO-1234"));
+
+            other.trade_with(None);
+            assert_eq!(theirs.account_text().as_deref(), Some("DEMO-1234"), "back on the default");
+        });
+    }
+
     /// Two Rithmic logins, one with an account and one with two, each with
     /// its own feed: the dot lists both, by login. Moving a chart to the
     /// other login's account moves its data to that login's feed, over a
@@ -5692,7 +5729,7 @@ pub(super) mod tests {
             let (second, second_asked) = Posing::recording(second_login, "Rithmic (Second Login)", true);
             let feeds = vec![Posing::feed("yahoo", "Yahoo Finance", false), first, second];
             let app = adw::Application::new(None::<&str>, gio::ApplicationFlags::NON_UNIQUE);
-            let window = Window::build_with(&app, store.clone(), feeds);
+            let window = Window::build_with(&app, &crate::ui::Shared::new(store.clone()), feeds);
             for feed in window.feeds() {
                 feed.usable.set(true);
             }
@@ -5757,7 +5794,7 @@ pub(super) mod tests {
             let (streamed, asked) = Posing::recording(login, "Rithmic (A Login)", true);
             let feeds = vec![Posing::feed("yahoo", "Yahoo Finance", false), streamed];
             let app = adw::Application::new(None::<&str>, gio::ApplicationFlags::NON_UNIQUE);
-            let window = Window::build_with(&app, store.clone(), feeds);
+            let window = Window::build_with(&app, &crate::ui::Shared::new(store.clone()), feeds);
             for feed in window.feeds() {
                 feed.usable.set(true);
             }

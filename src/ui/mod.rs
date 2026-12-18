@@ -29,7 +29,7 @@ pub mod watchlist;
 pub mod window;
 
 pub use chart::ChartView;
-pub use window::Window;
+pub use window::{Shared, Window};
 
 /// Run a test that builds widgets on the one thread GTK is ever
 /// initialised on, and say whether it ran.

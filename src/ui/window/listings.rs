@@ -1,6 +1,7 @@
-//! The listings, as the window sees them: the long tail parsed behind the
+//! The listings, as the app sees them: the long tail parsed behind the
 //! first frame, and a fresh copy fetched once a day and swapped in, so a
-//! company that listed today is searchable without a restart.
+//! company that listed today is searchable without a restart. One copy for
+//! every window.
 //!
 //! Fetching, checking and writing are [`crate::listings`]'s.
 
@@ -9,7 +10,7 @@ use std::time::SystemTime;
 
 use gtk::glib;
 
-use super::Window;
+use super::{Shared, Window};
 use crate::listings;
 
 /// Seconds after the window opens before the first check: well behind the
@@ -17,24 +18,34 @@ use crate::listings;
 const SETTLE: u32 = 60;
 
 impl Window {
-    /// Parse the listings off the main loop and swap them in; then chart
-    /// what the curated half could not name, and redraw the rail, which
-    /// left out its symbols outside it.
-    pub fn load_listings(self: &Rc<Self>) {
-        let weak = Rc::downgrade(self);
-        crate::inventory::load_in_background(self.index.clone(), move |_| {
-            let Some(this) = weak.upgrade() else { return };
-            this.resolve_pending();
-            let rail = this.watchlist.borrow().as_ref().cloned();
-            if let Some(rail) = rail {
-                rail.rebuild();
-            }
-        });
+    /// Read the listings again, for every window: see
+    /// [`Shared::load_listings`].
+    pub fn load_listings(&self) {
+        self.shared.load_listings();
     }
 
     /// A symbol a feed confirmed that no listing has, searchable from now on.
     pub fn learn_symbol(&self, instrument: &omacharts_engine::Instrument) {
         self.index.add_found(instrument.clone());
+    }
+}
+
+impl Shared {
+    /// Parse the listings off the main loop and swap them in; then chart, in
+    /// every window, what the curated half could not name, and redraw each
+    /// rail, which left out its symbols outside it.
+    pub fn load_listings(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        crate::inventory::load_in_background(self.index.clone(), move |_| {
+            let Some(shared) = weak.upgrade() else { return };
+            for window in shared.windows() {
+                window.resolve_pending();
+                let rail = window.watchlist.borrow().as_ref().cloned();
+                if let Some(rail) = rail {
+                    rail.rebuild();
+                }
+            }
+        });
     }
 
     /// Check for newer listings once things have settled, and again whenever
