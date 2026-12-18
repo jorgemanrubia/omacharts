@@ -2284,8 +2284,8 @@ mod tests {
                     pane.position_part.clone().upcast(),
                     pane.total_part.clone().upcast(),
                     pane.gear.clone().upcast(),
-                    pane.expand.clone().upcast(),
-                    pane.link.button.clone().upcast()
+                    pane.link.button.clone().upcast(),
+                    pane.expand.clone().upcast()
                 ]
             );
             let header = |left: Vec<Part>, right: Vec<Part>| {
