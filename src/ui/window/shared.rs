@@ -310,6 +310,8 @@ impl Shared {
                 linked: window.linked_count().0,
                 charts: window.linked_count().1,
                 chartbook: window.book_label(window.active.get()),
+                feeds: window.own_order(),
+                account: window.trades_with().or_else(|| self.store.setting(crate::trading::DEFAULT_ACCOUNT)),
                 last_used: last.as_ref().is_some_and(|last| Rc::ptr_eq(last, window)),
             })
             .collect()

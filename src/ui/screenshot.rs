@@ -80,8 +80,8 @@ pub const FOLDER: &str = "Omacharts";
 /// - `timeframe-strip` — the segmented resolution buttons. The resolution
 ///   itself still appears: it is written beside the symbol as plain text, and
 ///   that label is information and stays.
-/// - `legend-gear`, `legend-link` — chart settings, and the link group's
-///   dot.
+/// - `legend-gear`, `legend-link` — chart settings, and the chain that
+///   links the chart to the window's symbol.
 /// - `legend-hidden` — the glyphs saying the drawings, the indicators or
 ///   the bars are hidden. A picture taken with them hidden was meant to be
 ///   bare.

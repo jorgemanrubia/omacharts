@@ -371,7 +371,7 @@ pub trait Live {
     /// Read the arrangement back and rebuild from it.
     fn reload_workspace(&self);
     /// Read back the arrangements of windows `ids`, other than this one,
-    /// after a link group or a template a command changed reached them:
+    /// after a template a command changed reached them:
     /// with `indicators`, only indicators changed, drawn again in place.
     /// Nothing to do without a window.
     fn refresh_windows(&self, _ids: &[crate::windows::Id], _indicators: bool) {}
@@ -587,6 +587,10 @@ pub struct WindowInfo {
     pub charts: usize,
     /// The chartbook it is showing.
     pub chartbook: String,
+    /// The data feeds it charts from, by id, first first.
+    pub feeds: Vec<String>,
+    /// The trading account it trades in, by its key, if any.
+    pub account: Option<String>,
     /// Whether it is the one used last, which a command acts on.
     pub last_used: bool,
 }

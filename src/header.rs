@@ -109,7 +109,8 @@ pub enum Part {
     /// The corner that grows the chart to fill the window, with a second
     /// chart on screen.
     Maximize,
-    /// The dot that says which link group the chart is on.
+    /// The chain that says whether the chart is linked to the window's
+    /// symbol.
     Link,
 }
 
@@ -213,7 +214,7 @@ impl Part {
             Part::Title => "Chart title",
             Part::Settings => "Chart settings",
             Part::Maximize => "Maximize",
-            Part::Link => "Link group",
+            Part::Link => "Link",
         }
     }
 }

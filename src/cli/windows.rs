@@ -101,6 +101,14 @@ fn listed(store: &Store, live: Option<&dyn Live>) -> Vec<WindowInfo> {
                 linked: every.iter().filter(|chart| chart.linked()).count(),
                 charts: every.len(),
                 chartbook,
+                feeds: match entry["feeds"].as_array() {
+                    Some(feeds) => feeds.iter().filter_map(|feed| feed.as_str().map(String::from)).collect(),
+                    None => crate::feeds::stored_order(store),
+                },
+                account: entry["trades_with"]
+                    .as_str()
+                    .map(String::from)
+                    .or_else(|| store.setting(crate::trading::DEFAULT_ACCOUNT)),
                 last_used: last == Some(id),
             })
         })
@@ -121,6 +129,8 @@ fn list(store: &Store, live: Option<&dyn Live>, as_json: bool) -> Result<String,
                     "linked": window.linked,
                     "charts": window.charts,
                     "chartbook": window.chartbook,
+                    "feeds": window.feeds,
+                    "account": window.account,
                     "lastUsed": window.last_used,
                     "open": live.is_some(),
                 })
@@ -139,14 +149,22 @@ fn list(store: &Store, live: Option<&dyn Live>, as_json: bool) -> Result<String,
     let wide = all.iter().map(|window| window.title.chars().count()).max().unwrap_or(0);
     for window in &all {
         let linked = format!("{} of {} linked", window.linked, window.charts);
-        out.push_str(&format!(
-            "{} {:>3}  {:<wide$}  {:<16} {}\n",
+        let mut row = format!(
+            "{} {:>3}  {:<wide$}  {:<16} {}",
             if window.last_used { "*" } else { " " },
             window.id,
             window.title,
             linked,
             window.chartbook,
-        ));
+        );
+        if !window.feeds.is_empty() {
+            row.push_str(&format!("  feeds {}", window.feeds.join(", ")));
+        }
+        if let Some(account) = &window.account {
+            row.push_str(&format!("  trades in {account}"));
+        }
+        out.push_str(&row);
+        out.push('\n');
     }
     Ok(out)
 }

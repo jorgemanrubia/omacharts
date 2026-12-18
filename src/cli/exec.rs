@@ -90,7 +90,7 @@ pub fn dispatch(
             live.flush_every_workspace();
         }
         return match (noun, *verb) {
-            ("windows", "list") => match super::windows::run(store, "list", rest, false, live) {
+            ("windows", "list") => match super::windows::run(store, "list", rest, rest.get_flag("json"), live) {
                 Ok(out) => Outcome::ok(out),
                 Err(fault) => Outcome::failed(fault),
             },
@@ -120,7 +120,7 @@ pub fn dispatch(
     if let Some(live) = live.filter(|_| spec.workspace) {
         // What every window holds, for the commands that read or change
         // more than the one they act on. A change can reach past the window
-        // it was made in, by a link group or a template, so every window is
+        // it was made in, by a template, so every window is
         // written down before one, and none is left to write the old answer
         // back over it.
         match (noun, verb) {
@@ -331,7 +331,7 @@ pub fn dispatch(
         _ => Err(Fault::usage(format!("no such command: {noun} {verb}"))),
     };
 
-    // The other windows a link group or a template reached, told to read
+    // The other windows a template reached, told to read
     // themselves again: indicators alone drawn again in place, anything
     // else rebuilt.
     let reached = charts::take_reached();
@@ -9330,9 +9330,7 @@ mod tests {
     ///
     /// A fresh profile's charts open on none already; this names none as
     /// the choice, which the tests below count indicators from.
-    /// A store with nothing chosen, and the default list linked to no
-    /// group, so the charts the tests make move one at a time unless a test
-    /// links them: the link groups' own tests say so where they do.
+    /// A store with nothing chosen.
     fn bare() -> Store {
         let store = Store::memory().unwrap();
         store.set_setting(
@@ -10527,6 +10525,7 @@ mod tests {
         assert!(listed.contains("3 of 3 linked"), "{listed}");
         let parsed = json_of(&run("windows list --json", &store));
         assert_eq!(parsed["windows"][0]["symbol"], "ES");
+        assert_eq!(json_of(&run("windows --json", &store)), parsed, "bare, as its verb");
     }
 
     /// With no app running, a window's symbol moves only its own charts, and

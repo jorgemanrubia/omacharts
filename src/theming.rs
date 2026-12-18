@@ -388,7 +388,7 @@ pub fn stylesheet(theme: &Theme, scheme: &BarScheme) -> String {
   opacity: 0.75;
 }
 
-/* Menus and popovers are one surface. A right-click menu and the link group
+/* Menus and popovers are one surface. A right-click menu and a
    popover open beside each other often enough that two looks for one kind
    of thing read as two apps. The window's own ground, a hairline edge, a
    soft shadow, and no arrow — that one is set where each popover is built,

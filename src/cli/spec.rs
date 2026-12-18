@@ -661,8 +661,9 @@ pub const SURFACE: &[Noun] = &[
             Verb {
                 name: "list",
                 about: "Every window: its id, its title, which is its symbol, how many of its charts are \
-                        linked to that symbol, the chartbook it shows, and which was used last, which is \
-                        the one a command acts on; `omacharts windows` alone does the same",
+                        linked to that symbol, the chartbook it shows, the data feeds it charts from, the \
+                        account it trades in, and which was used last, which is the one a command acts \
+                        on; `omacharts windows` alone does the same",
                 args: &[],
                 flags: &[],
                 example: "omacharts windows list --json",
@@ -1849,7 +1850,9 @@ pub const SURFACE: &[Noun] = &[
             },
             Verb {
                 name: "default",
-                about: "The account a chart trades on until it is given one of its own",
+                about: "The account a chart trades on until it is given one of its own, in the window used \
+                        last, or the one --window names, and in every window opened afterwards; the other \
+                        windows keep the account they trade in",
                 args: &[Arg::req("ACCOUNT", "the account: its name, its number or login/number")],
                 flags: &[],
                 example: "omacharts trading default 1234",

@@ -509,17 +509,8 @@ fn the_palette_changes_with_the_theme() {
     }
 }
 
-/// The frame around tiled charts: the gutter must read as a gap, and the
-/// focus ring must be seen the same amount everywhere and never be the colour
-/// of a line the chart draws. The derivation gives up on the last of those
-/// when no lightness in range is clear, so this is also the check that no
-/// shipped theme makes it give up.
-/// Link groups are told apart by colour first, the number on the dot being
-/// a few pixels of figure, so two groups the eye reads as one colour are two
-/// groups nobody can tell apart. The derivation has to hold that for themes
-/// nobody has written yet, the neutral and the grey included, which are the
-/// ones at risk: a theme whose muted text is a lavender grey hands the grey
-/// a hue close to one of the coloured groups.
+/// The chain is the theme's accent, muted, and has to stay visible on the
+/// chart behind it in every theme, dark and light.
 #[test]
 fn the_chain_shows_on_the_chart_in_every_theme() {
     for (name, theme) in fixtures() {
@@ -532,6 +523,11 @@ fn the_chain_shows_on_the_chart_in_every_theme() {
     }
 }
 
+/// The frame around tiled charts: the gutter must read as a gap, and the
+/// focus ring must be seen the same amount everywhere and never be the colour
+/// of a line the chart draws. The derivation gives up on the last of those
+/// when no lightness in range is clear, so this is also the check that no
+/// shipped theme makes it give up.
 #[test]
 fn the_frame_is_visible_and_unmistakable_in_every_theme() {
     for (name, theme) in fixtures() {
