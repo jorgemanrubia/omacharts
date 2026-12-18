@@ -12149,7 +12149,11 @@ impl Window {
     /// had of a feed it no longer charts from is let go, and a feed no
     /// window charts from any more is retired.
     fn take_feeds(self: &Rc<Self>, old: Vec<Rc<Feed>>, feeds: Vec<Rc<Feed>>) {
-        if let Some(top) = feeds.first() {
+        // What `provider status` calls in use is the feed of the window used
+        // last; see `Shared::used`.
+        if let Some(top) = feeds.first()
+            && self.shared.last_used().is_some_and(|used| Rc::ptr_eq(&used, self))
+        {
             crate::feeds::note_running(top.provider.id());
         }
         *self.feeds.borrow_mut() = feeds;

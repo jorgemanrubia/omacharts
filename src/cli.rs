@@ -376,6 +376,11 @@ pub trait Live {
 
     /// Read the arrangement back and rebuild from it.
     fn reload_workspace(&self);
+    /// Read every window's arrangement back, after a command replaced them
+    /// all: a backup put back.
+    fn reload_every_workspace(&self) {
+        self.reload_workspace();
+    }
     /// Read the arrangement back after a command changed only indicators,
     /// a chart's or a template's, and draw them on the charts on screen
     /// as a change in their settings is drawn, rebuilding nothing. Without
@@ -1630,6 +1635,10 @@ impl Live for Rc<crate::ui::Window> {
 
     fn reload_workspace(&self) {
         crate::ui::Window::reload_workspace(self);
+    }
+
+    fn reload_every_workspace(&self) {
+        self.shared().each(crate::ui::Window::reload_workspace);
     }
 
     fn adopt_indicators(&self) {

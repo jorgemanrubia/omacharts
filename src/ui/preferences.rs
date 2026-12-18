@@ -2166,9 +2166,13 @@ pub(crate) fn ask_window_title(
     field.set_placeholder_text(Some(hint));
 
     let dialog = adw::AlertDialog::new(Some("Rename window"), None);
-    // Wide enough for the hint to be read whole: by name, as it is newer
-    // than the libadwaita this is built against, and passed over where it
-    // is older still.
+    // Wide enough for the hint to be read whole, where the window has room:
+    // the field asks for its width, and the dialog is let grow to it. By
+    // name, as the wide layout is newer than the libadwaita this is built
+    // against, and passed over where it is older still.
+    let (_, natural, _, _) = gtk::Label::new(Some(hint)).measure(gtk::Orientation::Horizontal, -1);
+    let room = anchor.as_ref().width() - 96;
+    field.set_size_request((natural + 32).min(room.max(200)), -1);
     if dialog.find_property("prefer-wide-layout").is_some() {
         dialog.set_property("prefer-wide-layout", true);
     }

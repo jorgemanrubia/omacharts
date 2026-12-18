@@ -9085,6 +9085,7 @@ fn backup_restore(
         live.adopt_zoom();
         live.adopt_pnl();
         live.reload_watchlists();
+        live.reload_every_workspace();
     }
     said(
         as_json,
