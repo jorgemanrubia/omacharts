@@ -15935,12 +15935,25 @@ impl Window {
     /// window was resized.
     fn place_sidebar(&self) {
         let total = self.split.width();
-        let width = self.sidebar_width.get().min(sidebar_room(total));
+        let width = self.sidebar_width.get().min(sidebar_room(total)).max(self.rail_floor());
         if total > width + 200 {
             self.sidebar_placed.set(true);
             self.sidebar_laid.set(width);
             self.split.set_position(total - width);
         }
+    }
+
+    /// The narrowest the rail is ever placed: its own floor, or the width
+    /// it cannot lay itself out in less than, if that is wider.
+    ///
+    /// A handle placed for a narrower rail than that, in a window narrower
+    /// than charts and rail want between them, did not make the rail any
+    /// narrower: it pushed its right-hand end out past the window's edge,
+    /// and its band's + and group dot in under the window's corner
+    /// controls.
+    fn rail_floor(&self) -> i32 {
+        let laid = self.split.end_child().filter(|rail| rail.is_visible()).map_or(0, |rail| rail.measure(gtk::Orientation::Horizontal, -1).0);
+        laid.max(MIN_SIDEBAR_WIDTH)
     }
 
     /// Follow the handle, and keep what it is dragged to.
@@ -15976,14 +15989,15 @@ impl Window {
             // the hand: put back what the rail wants, as far as there is room
             // for it, and remember nothing.
             if raw == this.sidebar_laid.get() {
-                if raw != this.sidebar_width.get().min(sidebar_room(total)) {
+                if raw != this.sidebar_width.get().min(sidebar_room(total)).max(this.rail_floor()) {
                     this.place_sidebar();
                 }
                 return;
             }
             // Dragged: held between the bounds, which is the handle stopping
             // at them rather than the stored width merely being clamped.
-            let width = raw.clamp(MIN_SIDEBAR_WIDTH, sidebar_room(total));
+            let floor = this.rail_floor();
+            let width = raw.clamp(floor, sidebar_room(total).max(floor));
             this.sidebar_laid.set(width);
             if width != raw {
                 paned.set_position(total - width);
