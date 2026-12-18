@@ -2575,9 +2575,12 @@ mod linking_tests {
             assert_eq!((shown(&first), shown(&second)), ("DIA".into(), "IWM".into()));
             assert_eq!(window.window_symbol().map(|(symbol, _)| symbol).as_deref(), Some("DIA"));
 
-            // Linked again, it takes the window's symbol.
+            // Linked again, it gives the window its symbol, and the other
+            // linked chart follows.
             window.toggle_linked(second.id);
-            assert_eq!(shown(&second), "DIA");
+            assert_eq!((shown(&first), shown(&second)), ("IWM".into(), "IWM".into()));
+            assert_eq!(window.window_symbol().map(|(symbol, _)| symbol).as_deref(), Some("IWM"));
+            assert_eq!(window.title(), "IWM");
         });
     }
 
@@ -2646,7 +2649,8 @@ mod linking_tests {
 
             window.link_book(true);
             let panes = window.panes.borrow().clone();
-            assert!(panes.iter().all(|pane| pane.linked() && shown(pane) == "SPY"), "on the window's symbol");
+            assert!(panes.iter().all(|pane| pane.linked() && shown(pane) == "QQQ"), "on the focused chart's symbol");
+            assert_eq!(window.window_symbol().map(|(symbol, _)| symbol).as_deref(), Some("QQQ"));
 
             window.open_chartbook("Other", None, None);
             assert!(window.link_book_at(0, false));
@@ -3188,7 +3192,8 @@ mod outside_change_tests {
             let rows = menu_rows(window.chart_menu_model(100.0).upcast_ref());
             let at = rows.iter().position(|(label, ..)| label == "Edit chart title…").expect("an Edit chart title… row");
             assert_eq!(rows[at].1, "chart.edit-title");
-            assert_eq!(rows[at - 1].0, "Drawings");
+            assert_eq!(rows[at - 1].0, "Linked");
+            assert_eq!(rows[at - 2].0, "Drawings");
             assert!(rows.get(at + 1).is_some_and(|(.., section)| *section), "not the end of its section");
             assert!(rows[..at].iter().all(|(.., section)| !section), "not the first section");
         });
@@ -5541,7 +5546,7 @@ fn shows(pane: &ChartPane, instrument: &Instrument) -> bool {
 ///
 /// Free-standing so that the choice can be tested without a window, which is
 /// where the loss happened: the save runs long before anybody looks.
-fn stored_symbol(
+pub(super) fn stored_symbol(
     instrument: Option<&Instrument>,
     pending: Option<&(String, Option<String>)>,
 ) -> (String, Option<String>) {
@@ -6355,7 +6360,6 @@ impl Window {
             window.focus(id);
             window.toggle_linked(id);
         });
-        pane.link.set_colour(omacharts_engine::link::chain_colour(&self.theming.borrow().theme()));
 
         // Right-clicking a strip offers to edit the list, rather than throwing
         // a modal at you for a click you may not have meant. The list is one
@@ -6730,6 +6734,8 @@ impl Window {
         // the screen when maximized.
         let keyboard_on_chart = self.panes.borrow().iter().any(|pane| pane.view.area.has_focus());
         self.focused.set(id);
+        // With no chart linked, the title is the focused chart's symbol.
+        self.retitle();
         // Maximized, the focus keys still walk the arrangement — they just
         // walk it one chart at a time, with the window showing whichever one
         // the focus has reached. Stepping out of the maximized chart to look
@@ -7406,8 +7412,10 @@ impl Window {
 
     /// Link chart `id` to the window's symbol, or unlink it.
     ///
-    /// Linking takes the window's symbol; a window with none yet takes this
-    /// chart's. Unlinking moves nothing: the chart keeps what it shows.
+    /// Linking gives the window this chart's symbol, and every other linked
+    /// chart in the window follows it: the chart you link is the one you
+    /// are looking at. Unlinking moves nothing: the chart keeps what it
+    /// shows.
     /// Asking for what a chart already is does nothing at all.
     pub fn set_linked(self: &Rc<Self>, id: u32, linked: bool) {
         let Some(pane) = self.pane(id) else { return };
@@ -7416,8 +7424,9 @@ impl Window {
         }
         pane.set_linked(linked);
         if linked {
-            self.join_window(&pane);
+            self.lead_window(&pane);
         }
+        self.retitle();
         self.sync_chart_actions(&pane);
         self.save_workspace();
     }
@@ -7427,6 +7436,22 @@ impl Window {
     pub fn toggle_linked(self: &Rc<Self>, id: u32) {
         if let Some(pane) = self.pane(id) {
             self.set_linked(id, !pane.linked());
+        }
+    }
+
+    /// A chart just linked gives the window its symbol, and the window's
+    /// other linked charts follow; a chart with no symbol to give takes the
+    /// window's.
+    fn lead_window(self: &Rc<Self>, pane: &Rc<ChartPane>) {
+        let own = pane.instrument.borrow().clone().or_else(|| {
+            let pending = pane.pending.borrow().clone();
+            pending.and_then(|(symbol, suffix)| self.index.find(&symbol, suffix.as_deref()))
+        });
+        match own {
+            Some(instrument) => {
+                self.set_window_symbol(&instrument, Some(pane.id));
+            }
+            None => self.join_window(pane),
         }
     }
 
@@ -7455,14 +7480,15 @@ impl Window {
             pane.set_linked(linked);
         }
         if linked {
-            // The focused chart first, so a window with no symbol yet takes
-            // the one in front of you.
+            // The focused chart gives the window its symbol, as linking one
+            // chart does, and the rest take it.
             let focused = self.focused_pane();
-            self.join_window(&focused);
+            self.lead_window(&focused);
             for pane in panes.iter().filter(|pane| pane.id != focused.id) {
                 self.join_window(pane);
             }
         }
+        self.retitle();
         self.sync_chart_actions(&self.focused_pane());
         self.save_workspace();
     }
@@ -7497,8 +7523,8 @@ impl Window {
     /// Link every chart in every chartbook of the window, or unlink them:
     /// the Windows menu's *Link all charts* and *Unlink all charts*.
     pub fn link_window(self: &Rc<Self>, linked: bool) {
-        // The chartbook on screen first, so a window with no symbol takes the
-        // focused chart's before the others are given it.
+        // The chartbook on screen first, so the window takes the focused
+        // chart's symbol before the others are given it.
         self.link_book(linked);
         let count = self.books.borrow().len();
         for at in (0..count).filter(|at| *at != self.active.get()) {
@@ -10244,9 +10270,6 @@ impl Window {
         for pane in self.panes.borrow().iter() {
             pane.view.restyle(theme.clone(), pane_scheme(pane, &theme), (pane.colouring.get(), pane.swapped.get()));
             self.apply_marks_to(pane);
-            // The chain's colour is the theme's answer, which has just
-            // changed.
-            pane.link.set_colour(omacharts_engine::link::chain_colour(&theme));
         }
         // Indicators without a colour of their own take one from the theme's
         // palette, and that answer just changed. Repainting without asking
@@ -10612,6 +10635,15 @@ impl Window {
     /// Chart an instrument on one chart: paint from cache now, fetch the gap
     /// in the background.
     fn show_in(self: &Rc<Self>, pane: &Rc<ChartPane>, instrument: Instrument) {
+        self.chart_in(pane, instrument);
+        // A focused chart's new symbol may be the title: see `title`.
+        if pane.id == self.focused.get() {
+            self.retitle();
+        }
+    }
+
+    /// [`Window::show_in`], all but the title.
+    fn chart_in(self: &Rc<Self>, pane: &Rc<ChartPane>, instrument: Instrument) {
         let timeframe = pane.timeframe.get();
         Self::own_size(pane);
         // What it trades instead goes with what it charted, unless it
@@ -15153,6 +15185,12 @@ impl Window {
         shortcuts::append(&menu, "Gridlines", "chart.grid");
         shortcuts::append(&menu, "Indicators", "chart.show-indicators");
         shortcuts::append(&menu, "Drawings", "chart.show-drawings");
+        // Whether the chart follows its window's symbol: a tick like the
+        // three above, so with them.
+        if let Some(action) = self.linked_action.borrow().as_ref() {
+            action.set_state(&self.focused_pane().linked().to_variant());
+        }
+        shortcuts::append(&menu, "Linked", "chart.linked");
         shortcuts::append(&menu, "Edit chart title\u{2026}", "chart.edit-title");
         if orders.is_some() {
             outer.append_section(None, &menu);
@@ -15189,10 +15227,6 @@ impl Window {
         if !self.focused_pane().shows(crate::header::Part::Settings) {
             shortcuts::append(&rest, "Chart settings", "chart.settings");
         }
-        if let Some(action) = self.linked_action.borrow().as_ref() {
-            action.set_state(&self.focused_pane().linked().to_variant());
-        }
-        shortcuts::append(&rest, "Linked", "chart.linked");
         shortcuts::append(&rest, "Take screenshot", "chart.screenshot");
         if !self.focused_pane().view.drawings().is_empty() {
             shortcuts::append(&rest, "Remove all drawings", "chart.drawing-clear");

@@ -126,8 +126,8 @@ crop: none
 {% include figure.html src="/assets/manual/how-omacharts-works/desk.jpg" alt="Four NVDA charts in a two-by-two grid, daily, hourly, fifteen-minute and five-minute" caption="Four linked charts, showing NVDA at four resolutions." %}
 
 Pick AMD in the sidebar and all four charts change to AMD. The crosshair on
-one is drawn on the others, as it is on any charts showing the same symbol. The chain in a chart's
-corner shows whether it is linked, and a click on it, or
+one is drawn on the others, as it is on any charts showing the same symbol. The infinity sign in a
+chart's corner shows whether it is linked, and a click on it, or
 <kbd>Ctrl</kbd> + <kbd>L</kbd>, links or unlinks it.
 
 See [Watchlists](/manual/watchlists/) and

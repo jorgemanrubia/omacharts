@@ -1,11 +1,11 @@
 //! The chain in a chart's corner: whether the chart is linked to its
 //! window's symbol, and the button that links or unlinks it.
 //!
-//! A chain solid in the theme's accent, quietened, for a linked chart, and
-//! the same chain as an empty outline for an unlinked one. Clicking it
-//! toggles.
+//! An infinity sign, a plain outline in the light ink of the header's other
+//! icons: at full strength for a linked chart, faint for an unlinked one.
+//! Clicking it toggles.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gtk::prelude::*;
@@ -18,22 +18,17 @@ pub const UNLINKED_TIP: &str = "Unlinked: keeps its own symbol · click to link"
 pub struct LinkDot {
     pub button: gtk::Button,
     linked: Rc<Cell<bool>>,
-    /// The chain's colour against the theme in force, handed in by whoever
-    /// has the theme: the chain is drawn on every frame, and the theme it
-    /// comes from changes far more rarely.
-    colour: Rc<RefCell<String>>,
 }
 
 impl LinkDot {
     pub fn new() -> LinkDot {
         let linked = Rc::new(Cell::new(true));
-        let colour: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
         let button = gtk::Button::new();
-        button.set_child(Some(&chain(linked.clone(), colour.clone())));
+        button.set_child(Some(&chain()));
         button.add_css_class("flat");
         button.add_css_class("legend-link");
         button.set_valign(gtk::Align::Center);
-        let made = LinkDot { button, linked, colour };
+        let made = LinkDot { button, linked };
         made.set(true);
         made
     }
@@ -54,15 +49,6 @@ impl LinkDot {
         self.redraw();
     }
 
-    /// Draw the chain in `colour` from now on: see
-    /// [`omacharts_engine::link::chain_colour`].
-    pub fn set_colour(&self, colour: String) {
-        if *self.colour.borrow() != colour {
-            *self.colour.borrow_mut() = colour;
-            self.redraw();
-        }
-    }
-
     fn redraw(&self) {
         if let Some(chain) = self.button.child() {
             chain.queue_draw();
@@ -76,81 +62,47 @@ impl Default for LinkDot {
     }
 }
 
-/// The mark itself: solid in the chain's colour when linked, or an outline
-/// in the legend's own colour, which dims with it, when not.
-fn chain(linked: Rc<Cell<bool>>, colour: Rc<RefCell<String>>) -> gtk::DrawingArea {
+/// The mark itself, in the legend's own ink like the gear beside it: the
+/// same outline linked or not, the stylesheet fading it when not.
+fn chain() -> gtk::DrawingArea {
     let area = gtk::DrawingArea::new();
     area.set_content_width(18);
     area.set_content_height(18);
     area.set_draw_func(move |area, cr, width, height| {
-        let colour = colour.borrow();
-        let solid = (linked.get() && !colour.is_empty()).then_some(colour.as_str());
-        draw_chain(cr, area, width as f64, height as f64, solid, 1.0);
+        draw_infinity(cr, area, width as f64, height as f64);
     });
     area
 }
 
-/// Two links of a chain on the diagonal, filling a box `w` by `h`.
-///
-/// Each link is a band: a rounded outline with a rounded hole in it. With a
-/// colour the bands are filled solid in it. Without one, which is Unlinked,
-/// only their edges are drawn, in the widget's own colour at `ink_alpha` of
-/// its strength: the same chain, empty.
-pub fn draw_chain(
-    cr: &gtk::cairo::Context,
-    widget: &impl IsA<gtk::Widget>,
-    w: f64,
-    h: f64,
-    colour: Option<&str>,
-    ink_alpha: f64,
-) {
+/// An infinity sign, ∞, as one thin outline filling a box `w` by `h` across:
+/// a lemniscate of Bernoulli, opened up a little so its two loops read at
+/// eighteen pixels, stroked in the widget's own colour and never filled.
+pub fn draw_infinity(cr: &gtk::cairo::Context, widget: &impl IsA<gtk::Widget>, w: f64, h: f64) {
     let side = w.min(h);
-    // One link, its band and the two links' overlap, against the box: sized so
-    // the pair fills it corner to corner on the diagonal.
-    let (link_w, link_h) = (side * 0.6, side * 0.4);
-    let band = (side * 0.13).max(1.6);
-    let overlap = link_h * 0.5;
-    let total = link_w * 2.0 - overlap;
-
+    let a = side * 0.46;
+    // The lemniscate is flat, its loops 0.35 of its half-width tall; drawn
+    // a third taller they stay open at small sizes.
+    let tall = 1.35;
+    let ink = widget.as_ref().color();
     cr.save().ok();
     cr.translate(w / 2.0, h / 2.0);
-    cr.rotate(-std::f64::consts::FRAC_PI_4);
-    match colour {
-        Some(hex) => crate::ui::colors::set_source(cr, hex),
-        None => {
-            let ink = widget.as_ref().color();
-            cr.set_source_rgba(ink.red() as f64, ink.green() as f64, ink.blue() as f64, ink.alpha() as f64 * ink_alpha);
+    cr.set_source_rgba(ink.red() as f64, ink.green() as f64, ink.blue() as f64, ink.alpha() as f64);
+    const STEPS: usize = 96;
+    for step in 0..=STEPS {
+        let t = step as f64 / STEPS as f64 * std::f64::consts::TAU;
+        let (sin, cos) = t.sin_cos();
+        let d = 1.0 + sin * sin;
+        let (x, y) = (a * cos / d, a * sin * cos / d * tall);
+        match step {
+            0 => cr.move_to(x, y),
+            _ => cr.line_to(x, y),
         }
     }
-    for x in [-total / 2.0, -total / 2.0 + link_w - overlap] {
-        let y = -link_h / 2.0;
-        rounded(cr, x, y, link_w, link_h, link_h / 2.0);
-        let (iw, ih) = (link_w - band * 2.0, link_h - band * 2.0);
-        rounded(cr, x + band, y + band, iw, ih, ih / 2.0);
-        match colour {
-            Some(_) => {
-                cr.set_fill_rule(gtk::cairo::FillRule::EvenOdd);
-                let _ = cr.fill();
-            }
-            None => {
-                cr.set_line_width((side / 18.0).max(0.9));
-                let _ = cr.stroke();
-            }
-        }
-    }
-    cr.restore().ok();
-}
-
-/// A rectangle with its ends rounded by `r`, as a closed sub-path of its own.
-fn rounded(cr: &gtk::cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
-    use std::f64::consts::{FRAC_PI_2, PI};
-    let r = r.min(w / 2.0).min(h / 2.0);
-    cr.new_sub_path();
-    cr.arc(x + w - r, y + r, r, -FRAC_PI_2, 0.0);
-    cr.arc(x + w - r, y + h - r, r, 0.0, FRAC_PI_2);
-    cr.arc(x + r, y + h - r, r, FRAC_PI_2, PI);
-    cr.arc(x + r, y + r, r, PI, 3.0 * FRAC_PI_2);
     cr.close_path();
+    cr.set_line_width((side / 11.0).max(1.4));
+    cr.set_line_join(gtk::cairo::LineJoin::Round);
+    let _ = cr.stroke();
+    cr.restore().ok();
 }
 
 #[cfg(test)]

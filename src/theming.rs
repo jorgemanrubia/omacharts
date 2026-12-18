@@ -499,15 +499,16 @@ entry.chart-title-entry > text { margin: 0; }
 
 /* The legend sits over the drawing, and the drawing is the point. The gear
    and the chain strike the maximize corner's bargain: not there until the
-   pointer is on the chart. The chain is solid for a linked chart, and for
-   an unlinked one its empty outline, a little quieter. */
+   pointer is on the chart. The link's infinity sign wears the gear's light
+   ink: at full strength for a linked chart, barely there for an unlinked
+   one. */
 .legend-gear,
 .chart-pane .legend-link {
   opacity: 0;
   transition: opacity 120ms ease-out;
 }
-.chart-pane:hover .legend-gear,
-.chart-pane:hover .legend-link.quiet { opacity: 0.6; }
+.chart-pane:hover .legend-gear { opacity: 0.6; }
+.chart-pane:hover .legend-link.quiet { opacity: 0.25; }
 .chart-pane:hover .legend-link:not(.quiet) { opacity: 1; }
 .chart-pane:hover .legend-gear:hover,
 .chart-pane:hover .legend-link:hover { opacity: 1; }

@@ -25,11 +25,25 @@ impl Window {
         self.id.get()
     }
 
-    /// What the window is called: its symbol, as a chart's header writes
-    /// it, which every linked chart in it shows.
+    /// What the window is called, as a chart's header writes a symbol: the
+    /// window's symbol while any chart in it is linked, which every linked
+    /// chart shows. With none linked, the window's symbol is on no chart, so
+    /// the title is the focused chart's symbol instead, the one in front of
+    /// you; with no chart to ask either, the window's symbol all the same.
     pub fn title(&self) -> String {
-        match self.symbol.borrow().as_ref() {
-            Some((symbol, suffix)) if !symbol.is_empty() => windows::spell(symbol, suffix.as_deref()),
+        let shown = match self.linked_count().0 {
+            0 => self
+                .panes
+                .borrow()
+                .iter()
+                .find(|pane| pane.id == self.focused.get())
+                .map(|pane| super::stored_symbol(pane.instrument.borrow().as_ref(), pane.pending.borrow().as_ref()))
+                .filter(|(symbol, _)| !symbol.is_empty())
+                .or_else(|| self.symbol.borrow().clone()),
+            _ => self.symbol.borrow().clone(),
+        };
+        match shown {
+            Some((symbol, suffix)) if !symbol.is_empty() => windows::spell(&symbol, suffix.as_deref()),
             _ => windows::UNTITLED.to_string(),
         }
     }
@@ -350,9 +364,17 @@ mod tests {
             assert_eq!(entry["symbol"], "GC");
             assert!(entry.get("title").is_none(), "no title of its own: {entry}");
 
-            // Linking takes the window's symbol.
+            // Linking gives the window the chart's symbol.
             window.set_linked(window.focused.get(), true);
-            assert_eq!(shown(&window, 1), "GC");
+            assert_eq!((shown(&window, 0), shown(&window, 1)), ("NQ".into(), "NQ".into()));
+            assert_eq!(window.title(), "NQ");
+
+            // With nothing linked, the title is the focused chart's symbol.
+            window.link_book(false);
+            window.show(find("CL"));
+            assert_eq!(window.title(), "CL");
+            window.focus(window.layout.borrow().leaves()[0]);
+            assert_eq!(window.title(), "NQ");
         });
     }
 
@@ -486,18 +508,23 @@ mod tests {
             assert!(es.show_from_rail(find("SI")));
             assert_eq!(shown(&es, 0), "CL");
             assert_eq!(kept(&es, 1), ["SI"], "the other chartbook is still linked");
-            // Link all from the tab: every chart takes the window's symbol.
+            // Link all from the tab: the focused chart, the unlinked ES
+            // one, gives the window its symbol, and every linked chart
+            // follows, in the other chartbook too.
             WidgetExt::activate_action(&es.window, "win.link-book", None).expect("the action");
-            assert_eq!((shown(&es, 0), shown(&es, 1)), ("SI".into(), "SI".into()));
+            assert_eq!((shown(&es, 0), shown(&es, 1)), ("ES".into(), "ES".into()));
+            assert_eq!(kept(&es, 1), ["ES"]);
             // Unlink all and Link all for the whole window, from its menu.
             WidgetExt::activate_action(&es.window, "win.unlink-window", None).expect("the action");
             assert!(es.books.borrow()[1].panes.iter().all(|pane| !pane.linked));
             assert!(es.panes.borrow().iter().all(|pane| !pane.linked()));
             assert!(es.show_from_rail(find("ZB")));
-            assert_eq!((shown(&es, 0), kept(&es, 1)[0].as_str()), ("SI".into(), "SI"), "nothing linked, nothing moves");
-            assert_eq!(es.title(), "ZB", "the window's symbol moves all the same");
+            assert_eq!((shown(&es, 0), kept(&es, 1)[0].as_str()), ("ES".into(), "ES"), "nothing linked, nothing moves");
+            assert_eq!(es.title(), "ES", "nothing linked: the focused chart's symbol");
+            es.show(find("ZB"));
             WidgetExt::activate_action(&es.window, "win.link-window", None).expect("the action");
             assert_eq!((shown(&es, 0), shown(&es, 1), kept(&es, 1)[0].as_str()), ("ZB".into(), "ZB".into(), "ZB"));
+            assert_eq!(es.title(), "ZB");
             assert_eq!(nq.title(), "GC");
         });
     }

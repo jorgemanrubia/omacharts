@@ -138,6 +138,26 @@ pub fn upgrade(workspace: &mut Value) -> bool {
     any
 }
 
+/// What the focused chart of the chartbook showing shows, from a stored
+/// workspace: the symbol linking gives the window, and the window's title
+/// while nothing in it is linked.
+pub fn focused_symbol(workspace: &Value) -> Option<Shown> {
+    let books: Vec<&Value> = match workspace["books"].as_array() {
+        Some(books) => books.iter().collect(),
+        None if workspace.is_object() => vec![workspace],
+        None => Vec::new(),
+    };
+    let active = workspace["active"].as_u64().unwrap_or(0) as usize;
+    books.get(active.min(books.len().saturating_sub(1))).and_then(|book| book_focused_symbol(book))
+}
+
+/// What chartbook `book`'s focused chart shows, or its first chart's.
+pub fn book_focused_symbol(book: &Value) -> Option<Shown> {
+    let id = book["focused"].as_u64();
+    let panes: Vec<&Value> = in_book(book).collect();
+    panes.iter().find(|pane| pane["id"].as_u64() == id).or_else(|| panes.first()).and_then(|pane| Chart::showing(*pane))
+}
+
 /// The symbol a window with none written down starts on, from its stored
 /// workspace: the focused chart of the chartbook showing when that chart is
 /// linked, else the first linked chart anywhere, else the focused chart's,

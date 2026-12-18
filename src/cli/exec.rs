@@ -1825,22 +1825,18 @@ fn charts_verb(
             let at = workspace.resolve(selector.map(String::as_str))?;
             let linked = switched(required(m, "STATE")?)?;
             let name = workspace.name_of(at);
-            // Linking takes the window's symbol; a window with none yet
-            // takes the focused chart's.
+            // Linking gives the window the chartbook's focused chart's
+            // symbol, as linking one chart does: every chart in the
+            // chartbook shows it, and every linked chart elsewhere in the
+            // window follows.
             let book = workspace.book(at)?.clone();
-            let focused = book["focused"].as_u64();
-            let shows = workspace.symbol.clone().or_else(|| {
-                charts::panes(&book).iter().find(|pane| pane["id"].as_u64() == focused).and_then(|pane| pane.showing())
-            });
+            let shows = links::book_focused_symbol(&book).or_else(|| workspace.symbol.clone());
             let target = workspace.book_mut(at)?;
             for pane in charts::panes_mut(target)? {
                 links::set_linked(pane, linked);
-                if let Some((symbol, suffix)) = shows.as_ref().filter(|_| linked) {
-                    Chart::take(pane, symbol, suffix.as_deref());
-                }
             }
-            if linked {
-                workspace.symbol = shows.clone();
+            if let Some((symbol, suffix)) = shows.as_ref().filter(|_| linked) {
+                workspace.set_symbol(symbol, suffix.as_deref());
             }
             match (linked, &shows) {
                 (false, _) => format!("unlinked every chart in {name:?}; each keeps what it shows"),
@@ -2572,7 +2568,7 @@ fn chart_set(
     let trading = chart_trading(store, m, workspace.book(at)?, pane)?;
 
     // Whether it was linked, read before anything is written: only linking
-    // takes the window's symbol. Re-stating a link a chart already has is
+    // gives the window the chart's symbol. Re-stating a link a chart already has is
     // not somebody asking for it to move.
     let was = charts::panes(workspace.book(at)?)
         .iter()
@@ -2580,7 +2576,7 @@ fn chart_set(
         .map(|p| p.linked())
         .unwrap_or(true);
     let now = link.unwrap_or(was);
-    let joined_shows = workspace.symbol.clone().filter(|_| now && !was);
+    let joining = now && !was;
 
     let target = workspace.book_mut(at)?;
     let Some(chart) = charts::pane_mut(target, pane) else {
@@ -2800,25 +2796,26 @@ fn chart_set(
         ));
     }
 
-    // A chart being linked takes the window's symbol, unless a symbol was
-    // given too, which the window then moves to. A symbol given to a linked
-    // chart is the window's: every linked chart in it moves, in every
-    // chartbook. A window with no symbol yet takes a linked chart's.
+    // A chart being linked gives the window its symbol, the one given with
+    // it if any, and every other linked chart in the window moves to it, in
+    // every chartbook. A symbol given to a linked chart is the window's in
+    // the same way.
     let mut moved = 0;
     let mut shows = None;
-    match (&symbol, joined_shows) {
-        (Some(symbol), _) if now => {
+    match &symbol {
+        Some(symbol) if now => {
             moved = workspace.set_symbol(symbol, suffix.as_deref());
             shows = Some(spell(symbol, suffix.as_deref()));
         }
-        (None, Some((symbol, suffix))) => {
-            if let Some(chart) = workspace.book_mut(at).ok().and_then(|book| charts::pane_mut(book, pane)) {
-                Chart::take(chart, &symbol, suffix.as_deref());
+        None if joining => {
+            let own = workspace
+                .book(at)
+                .ok()
+                .and_then(|book| charts::panes(book).iter().find(|p| p["id"].as_u64() == Some(u64::from(pane))).and_then(Chart::showing));
+            if let Some((symbol, suffix)) = own {
+                moved = workspace.set_symbol(&symbol, suffix.as_deref());
+                shows = Some(spell(&symbol, suffix.as_deref()));
             }
-            changed.push(format!("now showing {}", spell(&symbol, suffix.as_deref())));
-        }
-        (None, None) if now && !was && workspace.symbol.is_none() => {
-            workspace.symbol = workspace.book(at).ok().and_then(|book| charts::panes(book).iter().find(|p| p["id"].as_u64() == Some(u64::from(pane))).and_then(Chart::showing));
         }
         _ => {}
     }
@@ -10469,7 +10466,8 @@ mod tests {
 
     /// A symbol given to a linked chart is the window's: every linked chart
     /// in every chartbook moves, and an unlinked one stays. Given to an
-    /// unlinked chart, it is that chart's alone. Linking takes the window's.
+    /// unlinked chart, it is that chart's alone. Linking gives the window the
+    /// chart's.
     #[test]
     fn a_symbol_on_a_linked_chart_moves_every_linked_chart_in_the_window() {
         let store = bare();
@@ -10488,8 +10486,9 @@ mod tests {
         ok("chart set --book Macro --chart pos:2 --symbol MU", &store);
         assert_eq!(symbols_of(&store, "Macro"), ["NVDA", "NVDA", "MU"], "an unlinked chart's own");
         let said = ok("chart set --book Macro --chart pos:2 --link on", &store);
-        assert!(said.contains("now showing NVDA"), "{said}");
-        assert_eq!(symbols_of(&store, "Macro"), ["NVDA", "NVDA", "NVDA"]);
+        assert!(said.contains("other linked charts in the window now show MU"), "{said}");
+        assert_eq!(symbols_of(&store, "Macro"), ["MU", "MU", "MU"], "linking gives the window the chart's symbol");
+        assert_eq!(symbols_of(&store, "Chips"), ["MU"]);
     }
 
     /// Every chart in a chartbook linked or unlinked in one step: linking
@@ -10506,20 +10505,22 @@ mod tests {
         assert_eq!(symbols_of(&store, "Macro"), ["AAPL", "NVDA"]);
 
         let linked = ok("chartbook link on Macro", &store);
-        assert_eq!(linked, "linked every chart in \"Macro\", showing the window's AAPL\n");
-        assert_eq!(symbols_of(&store, "Macro"), ["AAPL", "AAPL"]);
+        assert_eq!(linked, "linked every chart in \"Macro\", showing the window's NVDA\n");
+        assert_eq!(symbols_of(&store, "Macro"), ["NVDA", "NVDA"], "the focused chart's, the split");
+        assert_eq!(symbols_of(&store, "Chips"), ["MU"], "created unlinked, on a symbol of its own");
         ok("chartbook link off Macro", &store);
         let listed = json_of(&run("chart list --book Macro --json", &store));
         assert_eq!(listed["charts"][0]["linked"], false);
-        assert_eq!(symbols_of(&store, "Macro"), ["AAPL", "AAPL"], "unlinking moves nothing");
+        assert_eq!(symbols_of(&store, "Macro"), ["NVDA", "NVDA"], "unlinking moves nothing");
 
         let said = ok("windows link off", &store);
         assert!(said.contains("unlinked"), "{said}");
         assert!(links::charts(Workspace::load(&store).books()).all(|chart| !chart.linked()));
         ok("windows symbol ES", &store);
         assert_eq!(symbols_of(&store, "Chips"), ["MU"], "nothing linked, nothing moves");
+        ok("chart set --book Macro --chart pos:1 --symbol ES", &store);
         ok("windows link on", &store);
-        assert_eq!(symbols_of(&store, "Macro"), ["ES", "ES"]);
+        assert_eq!(symbols_of(&store, "Macro"), ["ES", "ES"], "the focused chart's");
         assert_eq!(symbols_of(&store, "Chips"), ["ES"]);
         let listed = ok("windows", &store);
         assert!(listed.contains("3 of 3 linked"), "{listed}");

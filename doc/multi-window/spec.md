@@ -141,8 +141,11 @@ Focus / Follow / Pinned modes on main). Simple on purpose: two options.
   changing them directly.
 - Other windows are never touched: each has its own symbol. That is what
   keeps the ES, NQ and GC windows apart, with nothing to set up.
-- The window's automatic title is the window's symbol.
-- A new chart starts Linked. Linking a chart takes the window's symbol.
+- The window's title is the window's symbol. With no chart in the window
+  linked, it is the focused chart's symbol instead.
+- A new chart starts Linked, on the window's symbol. Linking an existing
+  chart gives the window that chart's symbol, and the other linked charts
+  follow; Link all charts does the same with the focused chart.
 - New window copies the window, its symbol included; change the copy's
   symbol and it goes its own way.
 - A chart's resolution, studies and everything else stay its own.
@@ -152,16 +155,16 @@ symbol and nothing else.
 
 ### Where it shows
 
-- **On a chart:** the chain in the corner, while the pointer is over the
-  chart, solid when Linked and an empty outline when Unlinked, in one colour:
-  the theme's accent, muted the way the groups were. Clicking it toggles.
+- **On a chart:** an infinity sign (∞), a plain outline, in the corner while
+  the pointer is over the chart, in the header icons' light ink: full
+  strength when Linked, very dim when Unlinked. Clicking it toggles.
   The chart menu has a Linked check item.
 - **Keys:** Ctrl+L toggles the focused chart. (Alt+Shift+digit goes.)
 - **Chartbook tab, right-click:** **Link all charts** and **Unlink all charts**
   in that chartbook.
 - **Main menu → Windows:** **Link all charts** and **Unlink all charts** in
   the window, in their own section.
-- **The sidebar** shows no chain and has no link setting: every sidebar of a
+- **The sidebar** shows no link sign and has no link setting: every sidebar of a
   window drives the window's symbol.
 
 ### What goes
@@ -170,8 +173,8 @@ Link groups and their colours, the group picker, rail groups, the Watchlist
 option, Ctrl+Shift+L, Alt+Shift+digit, New window's group remapping, `rail
 link`, `omacharts links`. Renaming a window goes too: Rename window…, its
 dialog, Ctrl+Alt+Shift+R, `windows rename` and `windows new --title`. The
-chain glyph, its hover-only showing, the muted colour
-work (now for one accent) and the symmetric header corner stay.
+link sign's hover-only showing and the symmetric header corner stay; the
+sign itself became a plain infinity outline.
 
 ### Bringing old layouts forward
 

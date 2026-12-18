@@ -205,9 +205,22 @@ pub fn spell(symbol: &str, suffix: Option<&str>) -> String {
     }
 }
 
-/// What a window is called: its symbol, as a chart's header writes it.
+/// What a window is called, as a chart's header writes a symbol: its
+/// symbol, or with no chart in it linked, its focused chart's.
 pub fn title(entry: &Value) -> String {
-    match symbol(entry) {
+    // As the open window titles itself: with nothing linked, the focused
+    // chart's symbol.
+    let workspace = &entry["workspace"];
+    let books: &[Value] = match workspace["books"].as_array() {
+        Some(books) => books,
+        None => std::slice::from_ref(workspace),
+    };
+    let any_linked = crate::links::charts(books).any(|chart| crate::links::Chart::linked(chart));
+    let shown = match any_linked {
+        false => crate::links::focused_symbol(workspace).or_else(|| symbol(entry)),
+        true => symbol(entry),
+    };
+    match shown {
         Some((symbol, suffix)) => spell(&symbol, suffix.as_deref()),
         None => UNTITLED.to_string(),
     }

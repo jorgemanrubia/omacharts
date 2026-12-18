@@ -273,7 +273,7 @@ On a chart:
 | Double-click an indicator's name in the legend | Its settings. The eye, gear and bin beside it hide it, open its settings, or remove it | [Indicators](/manual/indicators/) |
 | The gear, top-right | Chart settings | [Chart settings](/manual/chart-settings/) |
 | The corner arrows, top-right | Gives the chart the whole window, or puts it back | [Layouts](/manual/layouts/) |
-| The chain, top-right | Links the chart to the window's symbol, or unlinks it | [Linking a chart](/manual/watchlists/#linking-a-chart) |
+| The infinity sign, top-right | Links the chart to the window's symbol, or unlinks it | [Linking a chart](/manual/watchlists/#linking-a-chart) |
 | An indicator strip's ×, and its chevrons | Removes the strip, or moves it up or down the stack | [Indicators](/manual/indicators/) |
 | Drag the edge of an indicator strip | Makes it taller or shorter | [Indicators](/manual/indicators/) |
 | Drag the divider between two charts | Resizes them | [Layouts](/manual/layouts/) |

@@ -196,11 +196,14 @@ fn symbol(store: &Store, m: &clap::ArgMatches, as_json: bool, live: Option<&dyn 
 }
 
 /// `windows link on|off`: every chart in every chartbook of the window
-/// linked, taking the window's symbol, or unlinked, keeping what it shows.
+/// linked, on the focused chart's symbol, which becomes the window's; or
+/// unlinked, keeping what it shows.
 fn link(store: &Store, m: &clap::ArgMatches, as_json: bool, live: Option<&dyn Live>) -> Result<String, Fault> {
     let linked = super::exec::switched(required(m, "STATE")?)?;
     let mut workspace = charts::Workspace::load(store);
-    let shows = workspace.symbol.clone().or_else(|| links::starting_symbol(&workspace.value));
+    // The focused chart gives the window its symbol, as linking one chart
+    // does, and every other chart takes it.
+    let shows = links::focused_symbol(&workspace.value).or_else(|| workspace.symbol.clone());
     let mut changed = 0;
     for chart in links::charts_mut(workspace.books_mut()) {
         if chart.linked() != linked {

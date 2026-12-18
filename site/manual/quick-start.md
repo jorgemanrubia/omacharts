@@ -85,7 +85,7 @@ crop: 0,0,2000,1440, resized to 1600 wide
 Press <kbd>↓</kbd>. Both charts move to the next symbol in the watchlist,
 AAPL, each at its own resolution, and <kbd>↑</kbd> brings them back. Both
 are linked to the window's symbol, which is what a click in the sidebar
-sets; the solid chain in each chart's top-right corner says so.
+sets; the bright infinity sign in each chart's top-right corner says so.
 <kbd>Ctrl</kbd> + <kbd>L</kbd> unlinks the focused chart, and from then on it
 changes only when you change it. See [Linking](/manual/watchlists/#linking).
 

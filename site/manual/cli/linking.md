@@ -15,7 +15,7 @@ window is in [Linking](/manual/watchlists/#linking).
 
 | Command | Does |
 |---|---|
-| `chart set --link on\|off` | Links the chart, which takes the window's symbol, or unlinks it, which moves nothing. |
+| `chart set --link on\|off` | Links the chart, which gives the window its symbol, or unlinks it, which moves nothing. |
 | `chartbook link on\|off [BOOK]` | Links or unlinks every chart in the chartbook. Default: the open one. |
 | `windows link on\|off` | Links or unlinks every chart in every chartbook of the window. |
 | `windows symbol SYMBOL [SUFFIX]` | Sets the window's symbol, as a click in its sidebar does. |
@@ -59,7 +59,7 @@ every chart in window 1 is unlinked and keeps what it shows; 5 changed
   [exit 0]
 ```
 
-Linking takes the window's symbol; unlinking moves nothing. They are **Link
+Linking gives the window the focused chart's symbol; unlinking moves nothing. They are **Link
 all charts** and **Unlink all charts** on the chartbook tab's menu
 ([Chartbooks](/manual/chartbooks/#linking-every-chart-in-a-chartbook)) and
 in the main menu's **Windows** submenu.

@@ -3,38 +3,11 @@
 //! Each window has one symbol. A chart is Linked, and shows that symbol in
 //! every chartbook of the window, or Unlinked, and changes only when
 //! somebody changes that chart. What a window holds and how a symbol reaches
-//! its charts is the app's; this is the part with no window in it: the
-//! colour the chain is drawn in, and how a stored chart says whether it is
-//! linked, from every shape a chart has been written in.
+//! its charts is the app's; this is the part with no window in it: how a
+//! stored chart says whether it is linked, from every shape a chart has been
+//! written in.
 
 use serde_json::Value;
-
-use crate::theme::{Oklch, Theme};
-
-/// How much of the accent's chroma the chain keeps, and how far its
-/// lightness is drawn towards the chart's ground, on a dark chart and on a
-/// light one. A light theme's accent is already darker and quieter, and
-/// muting it as far as a dark one's lays it on the grey.
-const MUTED_DARK: (f64, f64) = (0.6, 0.12);
-const MUTED_LIGHT: (f64, f64) = (0.85, 0.0);
-
-/// The colour the chain is drawn in: the theme's accent, quietened. The
-/// chain is furniture in a corner, and the accent at full strength is the
-/// strength of the focused chart's frame; it has only to be seen, not to
-/// compete with the drawing.
-pub fn chain_colour(theme: &Theme) -> String {
-    let dark = Oklch::of(&theme.ui.background).is_none_or(|ground| ground.l < 0.5);
-    muted(&theme.ui.accent, theme, if dark { MUTED_DARK } else { MUTED_LIGHT })
-}
-
-/// A colour, quietened: the same hue, less of it, and on a dark chart a step
-/// towards the ground.
-fn muted(hex: &str, theme: &Theme, (chroma, towards): (f64, f64)) -> String {
-    let (Some(colour), Some(ground)) = (Oklch::of(hex), Oklch::of(&theme.ui.background)) else {
-        return hex.to_string();
-    };
-    Oklch { l: colour.l + (ground.l - colour.l) * towards, c: colour.c * chroma, h: colour.h }.hex()
-}
 
 /// Where a stored chart says whether it is linked.
 pub const LINKED: &str = "linked";
@@ -101,15 +74,5 @@ mod tests {
         assert!(!linked(json!({"link": "unlinked"})));
         // What this version writes wins over what came before.
         assert!(!linked(json!({"linked": false, "link": 2})));
-    }
-
-    /// The chain has to stand out from the chart it sits on, or a linked
-    /// chart looks like an unlinked one.
-    #[test]
-    fn the_chain_shows_on_the_chart_in_every_theme() {
-        for theme in builtin_themes() {
-            let hex = chain_colour(&theme);
-            assert!(delta_e(&hex, &theme.ui.background) > 0.1, "{hex} is lost on {}'s {}", theme.name, theme.ui.background);
-        }
     }
 }

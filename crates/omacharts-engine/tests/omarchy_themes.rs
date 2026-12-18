@@ -509,20 +509,6 @@ fn the_palette_changes_with_the_theme() {
     }
 }
 
-/// The chain is the theme's accent, muted, and has to stay visible on the
-/// chart behind it in every theme, dark and light.
-#[test]
-fn the_chain_shows_on_the_chart_in_every_theme() {
-    for (name, theme) in fixtures() {
-        let hex = link::chain_colour(&theme);
-        assert!(
-            delta_e(&hex, &theme.ui.background) > 0.1,
-            "{name}: the chain {hex} is lost on the chart's {}",
-            theme.ui.background
-        );
-    }
-}
-
 /// The frame around tiled charts: the gutter must read as a gap, and the
 /// focus ring must be seen the same amount everywhere and never be the colour
 /// of a line the chart draws. The derivation gives up on the last of those

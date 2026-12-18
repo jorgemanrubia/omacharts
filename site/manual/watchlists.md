@@ -194,17 +194,19 @@ chart in the window follows. The resolution, indicators and everything else
 stay each chart's own. Other windows are never touched: each has a symbol of
 its own, so an ES window and an NQ window stay apart with nothing to set up.
 
-- Linking a chart takes the window's symbol.
+- Linking a chart gives the window that chart's symbol, and the other
+  linked charts follow it. **Link all charts** does the same with the
+  focused chart.
 - Unlinking a chart moves nothing.
 - A click in a sidebar of a window with no linked chart changes the
-  window's symbol and title, and no chart.
+  window's symbol and no chart.
 
 ### Linking a chart
 
-A chart shows a chain in its top-right corner while the pointer is over
-it: solid when it is linked, an empty outline when it is not, in the
-theme's accent. The sidebar has no chain: every sidebar of the window sets
-the window's symbol.
+A chart shows an infinity sign, ∞, in its top-right corner while the
+pointer is over it, in the light colour of the icons beside it: bright when
+the chart is linked, very dim when it is not. The sidebar has none: every
+sidebar of the window sets the window's symbol.
 
 <!-- regenerate:
 theme: tokyo-night
@@ -223,7 +225,7 @@ crop: 0,0,1120,370
 
 | Where | How |
 |---|---|
-| The chain | Click it to link or unlink the chart. |
+| The infinity sign | Click it to link or unlink the chart. |
 | The chart menu | Right-click the chart › **Linked** ([Charts](/manual/charts/)). |
 | <kbd>Ctrl</kbd> + <kbd>L</kbd> | Links or unlinks the focused chart. |
 | The chartbook's tab | Right-click › **Link all charts** or **Unlink all charts** in the chartbook ([Chartbooks](/manual/chartbooks/#linking-every-chart-in-a-chartbook)). |

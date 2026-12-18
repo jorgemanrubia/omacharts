@@ -458,7 +458,8 @@ window 1 is on ES; 3 linked charts moved to it
   [exit 0]
 ```
 
-`chart set --link on` links a chart, which then takes the window's symbol;
+`chart set --link on` links a chart and gives the window its symbol, which
+every other linked chart in the window then shows;
 `--link off` unlinks it and moves nothing. Anything other than `on` or `off`
 is refused with exit 2. With `--link off`, `--symbol` is that chart's alone.
 
@@ -480,18 +481,18 @@ Macro — watchlist "Default"
   [exit 0]
 ```
 
-In the window, a chart's top-right corner shows a chain while the pointer is
-over the chart: solid when linked, an empty outline when unlinked, in the
-theme's accent. Clicking it links or unlinks the chart, as does the chart
-menu's **Linked** and Ctrl+L. The sidebar has no chain: every sidebar of a
+In the window, a chart's top-right corner shows an infinity sign while the
+pointer is over the chart: bright when linked, very dim when unlinked.
+Clicking it links or unlinks the chart, as does the chart menu's **Linked**
+and Ctrl+L. The sidebar has none: every sidebar of a
 window sets the window's symbol.
 
 ### Every chart at once
 
 `chartbook link on|off` links or unlinks every chart in a chartbook, the
 open one unless you name another. It is **Link all charts** and **Unlink
-all charts** on the chartbook tab's menu. Linking takes the window's
-symbol; unlinking moves nothing.
+all charts** on the chartbook tab's menu. Linking gives the window the
+chartbook's focused chart's symbol; unlinking moves nothing.
 
 ```
 $ omacharts chartbook link on Chips

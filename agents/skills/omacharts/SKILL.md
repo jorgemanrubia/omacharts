@@ -301,7 +301,8 @@ omacharts chart set --chart pos:1 --resolution 1h
 
 **A new chart is linked** and shows the window's symbol: a split, a new
 chartbook's chart, a chart a chartbook template adds. Linking a chart
-(`chart set --link on`) takes the window's symbol; unlinking (`--link off`)
+(`chart set --link on`) gives the window that chart's symbol, and every
+other linked chart follows; unlinking (`--link off`)
 moves nothing. `chartbook create --symbol` with a symbol the window is not
 on starts unlinked rather than moving the window, and says so.
 

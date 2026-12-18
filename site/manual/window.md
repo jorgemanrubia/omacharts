@@ -32,7 +32,7 @@ crop: none (resized to 2000 wide)
 | The header | Top-left of each chart | The chart's symbol and resolution, its chart title centred across the top, and optionally the day's change and its chart template. Click the chart title to [edit it](/manual/charts/#chart-titles); click the symbol to open the [symbol search](/manual/symbols/); click the resolution for the list of [resolutions](/manual/resolutions/). What it shows is [one setting for every chart](/manual/charts/#the-header). |
 | The indicator legend | Under the header, on the focused chart only | One row per indicator. See [Indicators](/manual/indicators/). |
 | The resolution strip | Left out unless the header puts it in. Shown on the focused chart only | The preset resolutions as buttons. Hidden when the chart is too narrow for it. The resolution in the header offers the same list. |
-| The chart's corner | Top-right of each chart, beside the price axis | The gear (**Chart settings**), the **Maximize** button and the chain that links it to the window's symbol. See [The corners](#the-corners). |
+| The chart's corner | Top-right of each chart, beside the price axis | The gear (**Chart settings**), the **Maximize** button and the infinity sign that links it to the window's symbol. See [The corners](#the-corners). |
 | The window's corner | Top-right of the window | The watchlist toggle and the main menu. |
 | The sidebar | Right edge | The open chartbook's watchlist. See [Watchlists](/manual/watchlists/). |
 | The drawing tools | Left edge | One column of tools. See [Drawings](/manual/drawings/). |
@@ -59,7 +59,7 @@ crop: 1060,0,1500,170
 |---|---|---|
 | Gear | While the pointer is on the chart | Opens **Chart settings** for that chart. See [Chart settings](/manual/chart-settings/). |
 | **Maximize** (two diagonal arrows) | While the pointer is on the chart and the chartbook has two charts or more | Gives the chart the whole window, or puts it back. The arrows point inward while it is maximised. See [Maximising a chart](/manual/layouts/#maximising-a-chart). |
-| Chain | While the pointer is on the chart: solid when the chart is linked to the window's symbol, an empty outline when it is not | Links or unlinks the chart. See [Linking](/manual/watchlists/#linking). |
+| Infinity sign | While the pointer is on the chart: bright when the chart is linked to the window's symbol, very dim when it is not | Links or unlinks the chart. See [Linking](/manual/watchlists/#linking). |
 | Watchlist toggle | Always, in the window's corner | Shows or hides the sidebar, like <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>B</kbd>. The key also puts the keyboard in the sidebar, and gives it back to the chart when hiding it. Lit while the sidebar is out. |
 | Main menu | Always, in the window's corner | Opens the [main menu](#the-main-menu). <kbd>F10</kbd> opens it too. |
 | Drawing tools' toggle | Always, in the window's bottom-left corner, level with the dates, and in the same place whether the tools are out or not: over the bottom-left chart, left of its first date, while they are hidden, and at their foot while they are out | Shows or hides the tools, like <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>D</kbd>. Faint while the tools are hidden. |
@@ -191,7 +191,7 @@ Where a new window goes on screen is up to Omarchy.
 
 ### Titles
 
-A window is named after its symbol, as a chart's header writes it: **ES**, not ESH7, and no resolution. A click in its sidebar, or a symbol typed on a linked chart, renames the window at once; an unlinked chart does not. The title is the one Omarchy shows, so the window switcher, the bar and window rules read **ES**, **NQ** or **GC**. A window cannot be given any other title.
+A window is named after its symbol, as a chart's header writes it: **ES**, not ESH7, and no resolution. A click in its sidebar, or a symbol typed on a linked chart, renames the window at once; an unlinked chart does not. With no chart in the window linked, the title is the focused chart's symbol. The title is the one Omarchy shows, so the window switcher, the bar and window rules read **ES**, **NQ** or **GC**. A window cannot be given any other title.
 
 ### Closing and quitting
 
