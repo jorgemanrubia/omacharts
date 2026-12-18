@@ -3039,7 +3039,8 @@ fn chart_indicator(
         let indicators: Vec<Indicator> = serde_json::from_value(Value::Array(list))
             .map_err(|e| Fault::new(super::EXIT_ERROR, e.to_string()))?;
         crate::templates::set_indicators(store, template.id, indicators.clone());
-        let following = follow_template(workspace, template.id, Some(&to_value(&indicators)?));
+        let following = follow_template(workspace, template.id, Some(&to_value(&indicators)?))
+            + workspace.on_template_elsewhere(store, template.id);
         workspace.save(store);
         let others = following.saturating_sub(1);
         let where_at = format!(
@@ -7445,7 +7446,8 @@ fn template_verb(
             // Nothing disappears from a chart: each one keeps what the
             // template was showing it, as its own.
             let mut workspace = Workspace::load(store);
-            let kept = follow_template(&mut workspace, template.id, None);
+            let kept = follow_template(&mut workspace, template.id, None)
+                + workspace.on_template_elsewhere(store, template.id);
             workspace.save(store);
             match kept {
                 0 => format!("deleted chart template {:?}", template.name),
@@ -7803,7 +7805,8 @@ fn template_indicator(
     let indicators: Vec<Indicator> = serde_json::from_value(Value::Array(list))
         .map_err(|e| Fault::new(super::EXIT_ERROR, e.to_string()))?;
     crate::templates::set_indicators(store, template.id, indicators.clone());
-    let following = follow_template(workspace, template.id, Some(&to_value(&indicators)?));
+    let following = follow_template(workspace, template.id, Some(&to_value(&indicators)?))
+        + workspace.on_template_elsewhere(store, template.id);
     workspace.save(store);
 
     let text = match following {
@@ -10730,7 +10733,8 @@ mod tests {
         // A study added to a chart template from window 1 reaches window 2.
         at(1, "template create Swing");
         at(2, "chart set --book Other --chart pos:0 --template Swing");
-        at(1, "template indicator add Swing rsi");
+        let said = at(1, "template indicator add Swing rsi");
+        assert!(said.contains("and on the chart using it"), "window 2's chart counts: {said}");
         let indicators = json_of(&Outcome::ok(at(2, "chart indicator list --book Other --chart pos:0 --json")));
         assert_eq!(indicators["indicators"][0]["kind"], "rsi", "{indicators}");
 

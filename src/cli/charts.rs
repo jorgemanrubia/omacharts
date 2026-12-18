@@ -108,6 +108,20 @@ impl Workspace {
     /// chart whose copy differs is put right, and one whose template has gone
     /// keeps what it showed as its own, as the window does. Chartbook
     /// templates follow the change this command carried into them.
+    /// How many charts in every other window written down are on a chart
+    /// template: what a change to it reaches besides this window's.
+    pub fn on_template_elsewhere(&self, store: &Store, template: u32) -> usize {
+        crate::windows::entries(store)
+            .iter()
+            .filter(|entry| entry["id"].as_u64().is_some_and(|id| id != self.window))
+            .filter_map(|entry| entry.get("workspace").cloned())
+            .map(|value| {
+                let mut other = Workspace::of(value, 0);
+                crate::links::charts_mut(other.books_mut()).filter(|pane| pane["template"].as_u64() == Some(u64::from(template))).count()
+            })
+            .sum()
+    }
+
     fn reach_the_others(&mut self, store: &Store, carried: &[crate::book_templates::Carried]) {
         let others: Vec<crate::windows::Id> = crate::windows::entries(store)
             .iter()
