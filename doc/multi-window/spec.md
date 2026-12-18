@@ -150,8 +150,10 @@ Focus / Follow / Pinned modes on main). Simple on purpose: two options.
   symbol and it goes its own way.
 - A chart's resolution, studies and everything else stay its own.
 
-A click in a sidebar with no linked chart in the window changes the window's
-symbol and nothing else.
+A click in a sidebar with no linked chart in the window changes the focused
+chart, and only it, so the sidebar always charts something; that is what
+every chart on main's default Focus mode did, which is why Focus charts can
+become Unlinked on the way up without the sidebar going dead.
 
 ### Where it shows
 

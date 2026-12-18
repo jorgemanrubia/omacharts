@@ -10623,10 +10623,16 @@ impl Window {
     }
 
     /// Chart what the rail just picked: it is the window's symbol, which
-    /// every linked chart in the window shows, in every chartbook. A window
-    /// with no linked chart changes its symbol and nothing else. `true`
-    /// always: every click in a sidebar reaches its window.
+    /// every linked chart in the window shows, in every chartbook. In a
+    /// window with no linked chart, the focused chart takes it instead, so
+    /// a click in the sidebar always charts something: what every chart did
+    /// before charts were linked. `true` always: every click in a sidebar
+    /// reaches its window.
     pub fn show_from_rail(self: &Rc<Self>, instrument: Instrument) -> bool {
+        if self.linked_count().0 == 0 {
+            let focused = self.focused_pane();
+            self.show_in(&focused, instrument.clone());
+        }
         self.set_window_symbol(&instrument, None);
         self.save_workspace();
         true

@@ -198,8 +198,8 @@ its own, so an ES window and an NQ window stay apart with nothing to set up.
   linked charts follow it. **Link all charts** does the same with the
   focused chart.
 - Unlinking a chart moves nothing.
-- A click in a sidebar of a window with no linked chart changes the
-  window's symbol and no chart.
+- In a window with no linked chart, a click in a sidebar changes the
+  focused chart, and only it.
 
 ### Linking a chart
 

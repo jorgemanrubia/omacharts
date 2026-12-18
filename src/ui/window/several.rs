@@ -518,10 +518,10 @@ mod tests {
             WidgetExt::activate_action(&es.window, "win.unlink-window", None).expect("the action");
             assert!(es.books.borrow()[1].panes.iter().all(|pane| !pane.linked));
             assert!(es.panes.borrow().iter().all(|pane| !pane.linked()));
+            // Nothing linked: a click charts the focused chart, and only it.
             assert!(es.show_from_rail(find("ZB")));
-            assert_eq!((shown(&es, 0), kept(&es, 1)[0].as_str()), ("ES".into(), "ES"), "nothing linked, nothing moves");
-            assert_eq!(es.title(), "ES", "nothing linked: the focused chart's symbol");
-            es.show(find("ZB"));
+            assert_eq!((shown(&es, 0), shown(&es, 1), kept(&es, 1)[0].as_str()), ("ES".into(), "ZB".into(), "ES"));
+            assert_eq!(es.title(), "ZB", "nothing linked: the focused chart's symbol");
             WidgetExt::activate_action(&es.window, "win.link-window", None).expect("the action");
             assert_eq!((shown(&es, 0), shown(&es, 1), kept(&es, 1)[0].as_str()), ("ZB".into(), "ZB".into(), "ZB"));
             assert_eq!(es.title(), "ZB");
