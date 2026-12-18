@@ -744,7 +744,7 @@ impl ChartPane {
         corner.set_margin_end(corner_margin(0));
         corner.append(&gear);
         corner.append(&expand);
-        // The link last, against the price axis: it is the one that stays up
+        // The link last, at the chart's right edge: it is the one that stays up
         // at rest on a chart in a group, and at the end of the row it keeps
         // its place when the gear and the maximize appear beside it.
         corner.append(&link.button);
@@ -1733,8 +1733,8 @@ fn struck_icon(what: Hideable) -> gtk::DrawingArea {
 }
 
 /// How far the legend sits in from the chart's left edge. The corner on the
-/// right keeps the same gap past the window's controls, so the two corners
-/// are a pair. The drawing tools' toggle in the bottom-left corner stands
+/// right keeps the same gap from the chart's right edge, or past the
+/// window's controls, so the two ends are a pair. The drawing tools' toggle in the bottom-left corner stands
 /// its glyph at the same inset, so the header and the toggle start at one x.
 pub(crate) const LEGEND_MARGIN: i32 = 12;
 /// The side of a legend row's dot's box: the 8 px dot and room round it for
@@ -1795,9 +1795,10 @@ fn title_width(text: &str) -> i32 {
     (text.chars().count() as i32 + 1).clamp(8, TITLE_MAX_CHARS)
 }
 
-/// The corner's margin with `clearance` to leave. With none, it still
-/// clears the price axis: a chart in a link group has its dot on screen
-/// always, and over the axis it sat on its labels.
+/// The corner's margin with `clearance` to leave. With none, the header's
+/// two ends mirror each other: the corner stands over the price axis, as
+/// far in from the chart's right edge as the symbol is from its left. Its
+/// controls wait for the pointer, so at rest the axis is the axis.
 ///
 /// Past the window's controls, which are wider than the axis, it leaves a
 /// few pixels more than the legend's gap. The two pairs stand in one row,
@@ -1806,10 +1807,17 @@ fn title_width(text: &str) -> i32 {
 /// than two groups of two.
 fn corner_margin(clearance: i32) -> i32 {
     match clearance {
-        0 => crate::ui::chart::PRICE_AXIS_W as i32 + 6,
+        0 => CORNER_INSET,
         _ => clearance + LEGEND_MARGIN + 4,
     }
 }
+
+/// How far the corner stands in from the chart's right edge on its own:
+/// the legend's margin, and a pixel for the chain, whose links are drawn to
+/// the edge of their box where the symbol's first letter stands a pixel in
+/// from its own. Measured on the drawn pixels, the gap from the edge to the
+/// chain is the gap from the edge to the symbol.
+const CORNER_INSET: i32 = LEGEND_MARGIN + 1;
 
 /// Where a row `center` wide starts across `width`: centred, or slid
 /// towards whichever side has room so it clears what sits at either edge —
