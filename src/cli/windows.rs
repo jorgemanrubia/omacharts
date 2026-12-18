@@ -1,15 +1,17 @@
-//! `omacharts windows`: the windows, listed, opened, renamed, closed and
-//! raised.
+//! `omacharts windows`: the windows, listed, opened, closed and raised, and
+//! each one's symbol and the charts linked to it.
 //!
 //! With the app running, each verb is what its row in the Windows submenu
-//! does, done by the window. With nothing running, the windows written down
-//! are listed, renamed and forgotten as data, and the two that need a screen
-//! — opening a window and raising one — say there is none.
+//! does, or a click in the window's sidebar, done by the window. With
+//! nothing running, the windows written down are listed, changed and
+//! forgotten as data, and the two that need a screen — opening a window and
+//! raising one — say there is none.
 
 use serde_json::json;
 
-use super::exec::{arg, required, said, wrap_list};
+use super::exec::{required, said, wrap_list};
 use super::{charts, Fault, Live, WindowInfo, EXIT_REFUSED};
+use crate::links::{self, Chart};
 use crate::store::Store;
 use crate::windows;
 
@@ -18,32 +20,16 @@ pub fn run(store: &Store, verb: &str, m: &clap::ArgMatches, as_json: bool, live:
         "list" => list(store, live, as_json),
         "new" => {
             let live = live.ok_or_else(|| Fault::no_window("window"))?;
-            let title = arg(m, "title").map(|title| title.trim()).filter(|title| !title.is_empty());
             let from = live.window_title().unwrap_or_default();
-            let made = live.new_window(title)?;
+            let made = live.new_window()?;
             said(
                 as_json,
                 json!({"id": made.id, "title": made.title, "copied": live.window_id()}),
                 format!("opened window {} {:?}, a copy of {from:?}", made.id, made.title),
             )
         }
-        "rename" => {
-            let id = pick(store, live, required(m, "WINDOW")?)?;
-            let wanted = required(m, "TITLE")?.trim();
-            let title = (!wanted.is_empty()).then_some(wanted);
-            let now = match live {
-                Some(live) => live.rename_window(id, title)?,
-                None => {
-                    windows::update(store, id, |entry| entry["title"] = json!(title));
-                    windows::entry(store, id).map(|entry| windows::title(&entry)).unwrap_or_default()
-                }
-            };
-            let text = match title {
-                Some(_) => format!("window {id} is called {now:?}"),
-                None => format!("window {id} is named after its focused chart's symbol again, {now:?}"),
-            };
-            said(as_json, json!({"id": id, "title": now, "custom": title.is_some()}), text)
-        }
+        "symbol" => symbol(store, m, as_json, live),
+        "link" => link(store, m, as_json, live),
         "close" => {
             let id = pick(store, live, required(m, "WINDOW")?)?;
             // The last window open closing is a quit, which keeps it.
@@ -107,10 +93,13 @@ fn listed(store: &Store, live: Option<&dyn Live>) -> Vec<WindowInfo> {
                 true => String::new(),
                 false => workspace.name_of(workspace.active().min(workspace.books().len() - 1)),
             };
+            let every: Vec<&serde_json::Value> = links::charts(workspace.books()).collect();
             Some(WindowInfo {
                 id,
                 title: windows::title(entry),
-                custom: windows::custom_title(entry).is_some(),
+                symbol: workspace.symbol.clone(),
+                linked: every.iter().filter(|chart| chart.linked()).count(),
+                charts: every.len(),
                 chartbook,
                 last_used: last == Some(id),
             })
@@ -127,7 +116,10 @@ fn list(store: &Store, live: Option<&dyn Live>, as_json: bool) -> Result<String,
                 json!({
                     "id": window.id,
                     "title": window.title,
-                    "custom": window.custom,
+                    "symbol": window.symbol.as_ref().map(|(symbol, _)| symbol),
+                    "suffix": window.symbol.as_ref().and_then(|(_, suffix)| suffix.as_ref()),
+                    "linked": window.linked,
+                    "charts": window.charts,
                     "chartbook": window.chartbook,
                     "lastUsed": window.last_used,
                     "open": live.is_some(),
@@ -146,14 +138,76 @@ fn list(store: &Store, live: Option<&dyn Live>, as_json: bool) -> Result<String,
     };
     let wide = all.iter().map(|window| window.title.chars().count()).max().unwrap_or(0);
     for window in &all {
+        let linked = format!("{} of {} linked", window.linked, window.charts);
         out.push_str(&format!(
-            "{} {:>3}  {:<wide$}  {:<9} {}\n",
+            "{} {:>3}  {:<wide$}  {:<16} {}\n",
             if window.last_used { "*" } else { " " },
             window.id,
             window.title,
-            if window.custom { "custom" } else { "automatic" },
+            linked,
             window.chartbook,
         ));
     }
     Ok(out)
+}
+
+/// `windows symbol SYMBOL [SUFFIX]`: the window's symbol, as a click in its
+/// sidebar sets it. Every linked chart in the window shows it, in every
+/// chartbook; no other window is touched.
+fn symbol(store: &Store, m: &clap::ArgMatches, as_json: bool, live: Option<&dyn Live>) -> Result<String, Fault> {
+    let given = super::exec::arg(m, "SUFFIX").map(|suffix| suffix.to_uppercase());
+    let index = crate::inventory::everything();
+    let (symbol, suffix) = super::exec::listing(&index, required(m, "SYMBOL")?, given);
+    let instrument = super::exec::known_or_asked(store, &index, &symbol, suffix.as_deref(), live)?;
+    let mut workspace = charts::Workspace::load(store);
+    let moved = match live.and_then(|live| live.set_window_symbol(&instrument)) {
+        Some(moved) => moved,
+        None => {
+            let moved = workspace.set_symbol(&symbol, suffix.as_deref());
+            workspace.save(store);
+            moved
+        }
+    };
+    let spelled = windows::spell(&symbol, suffix.as_deref());
+    let window = workspace.window;
+    said(
+        as_json,
+        json!({"window": window, "symbol": symbol, "suffix": suffix, "moved": moved}),
+        format!("window {window} is on {spelled}; {moved} linked {} moved to it", if moved == 1 { "chart" } else { "charts" }),
+    )
+}
+
+/// `windows link on|off`: every chart in every chartbook of the window
+/// linked, taking the window's symbol, or unlinked, keeping what it shows.
+fn link(store: &Store, m: &clap::ArgMatches, as_json: bool, live: Option<&dyn Live>) -> Result<String, Fault> {
+    let linked = super::exec::switched(required(m, "STATE")?)?;
+    let mut workspace = charts::Workspace::load(store);
+    let shows = workspace.symbol.clone().or_else(|| links::starting_symbol(&workspace.value));
+    let mut changed = 0;
+    for chart in links::charts_mut(workspace.books_mut()) {
+        if chart.linked() != linked {
+            changed += 1;
+        }
+        links::set_linked(chart, linked);
+        if let Some((symbol, suffix)) = shows.as_ref().filter(|_| linked) {
+            Chart::take(chart, symbol, suffix.as_deref());
+        }
+    }
+    if linked {
+        workspace.symbol = shows.clone();
+    }
+    workspace.save(store);
+    if let Some(live) = live {
+        live.reload_workspace();
+    }
+    let window = workspace.window;
+    let text = match (linked, &shows) {
+        (true, Some((symbol, suffix))) => format!(
+            "every chart in window {window} is linked, showing {}; {changed} changed",
+            windows::spell(symbol, suffix.as_deref())
+        ),
+        (true, None) => format!("every chart in window {window} is linked; {changed} changed"),
+        (false, _) => format!("every chart in window {window} is unlinked and keeps what it shows; {changed} changed"),
+    };
+    said(as_json, json!({"window": window, "linked": linked, "changed": changed}), text)
 }

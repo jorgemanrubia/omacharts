@@ -416,22 +416,6 @@ popover.menu modelbutton {
 popover.menu modelbutton:hover,
 popover.menu modelbutton:selected { background-color: alpha(@accent_color, 0.22); }
 popover.menu modelbutton:active { background-color: alpha(@accent_color, 0.30); }
-/* A link group picker's row: a menu row of our own, since a menu's row
-   cannot show the group's colour, drawn as the menu draws its own — the
-   same height, padding, hover and tick — so the two read as one list. */
-popover.menu button.link-pick {
-  min-height: 26px;
-  padding: 0 8px 0 6px;
-  border-radius: 6px;
-  font-weight: normal;
-  background: none;
-  box-shadow: none;
-  outline: none;
-}
-popover.menu button.link-pick:hover,
-popover.menu button.link-pick:focus-visible { background-color: alpha(@accent_color, 0.22); }
-popover.menu button.link-pick:active { background-color: alpha(@accent_color, 0.30); }
-popover.menu button.link-pick .link-pick-tick { color: @accent_color; }
 /* Sections part on a hairline, the one the settings rows use. */
 popover.menu separator {
   margin: 4px 6px;
@@ -461,16 +445,12 @@ popover.menu radio:not(:checked) { -gtk-icon-source: none; }
     css.push_str(omacharts_widgets::STYLESHEET);
     css.push_str(
         "
-/* The link group's dot is a mark, not a button: no frame, no fill — a chart
-   in a group says so by its dot, and one on none by having nothing there.
-   The only time it wears anything is under the pointer, which is the moment
-   you are about to click it. */
+/* The chain is a mark, not a button: no frame, no fill. The only time it
+   wears anything is under the pointer, which is the moment you are about to
+   click it. */
 .legend-link,
-.legend-link:checked,
-.legend-link:checked:not(:hover),
-.legend-link > button,
-.legend-link > button:hover,
-.legend-link > button:checked {
+.legend-link:hover,
+.legend-link:checked {
   background: none;
   background-image: none;
   border: none;
@@ -518,27 +498,19 @@ entry.chart-title-entry {
 entry.chart-title-entry > text { margin: 0; }
 
 /* The legend sits over the drawing, and the drawing is the point. The gear
-   and a chart's link group chain strike the maximize corner's bargain: not
-   there until the pointer is on the chart. The chain is solid for a group,
-   and for Unlinked its empty outline, a little quieter. The rail's chain
-   waits for the pointer on the rail the same way. Either stays up while its
-   menu is open, when the pointer has left for the menu. */
+   and the chain strike the maximize corner's bargain: not there until the
+   pointer is on the chart. The chain is solid for a linked chart, and for
+   an unlinked one its empty outline, a little quieter. */
 .legend-gear,
-.chart-pane .legend-link,
-.watchlist-rail .legend-link {
+.chart-pane .legend-link {
   opacity: 0;
   transition: opacity 120ms ease-out;
 }
 .chart-pane:hover .legend-gear,
-.chart-pane:hover .legend-link.quiet,
-.watchlist-rail:hover .legend-link.quiet,
-.legend-link.quiet.open { opacity: 0.6; }
-.chart-pane:hover .legend-link:not(.quiet),
-.watchlist-rail:hover .legend-link:not(.quiet),
-.legend-link.open:not(.quiet) { opacity: 1; }
+.chart-pane:hover .legend-link.quiet { opacity: 0.6; }
+.chart-pane:hover .legend-link:not(.quiet) { opacity: 1; }
 .chart-pane:hover .legend-gear:hover,
-.chart-pane:hover .legend-link:hover,
-.watchlist-rail:hover .legend-link:hover { opacity: 1; }
+.chart-pane:hover .legend-link:hover { opacity: 1; }
 /* The data feed's dot, beside the chart's name: eight pixels across, so it
    is a light and not a stray wick, in the palette's red, orange or green
    for not connected, connecting and connected. The button around it is
@@ -596,8 +568,8 @@ entry.chart-title-entry > text { margin: 0; }
    happens to be resting over. */
 .hushed .chart-pane:hover .legend-gear,
 .hushed .chart-pane:hover .legend-gear:hover,
-.hushed .chart-pane:hover .legend-link:not(.open),
-.hushed .chart-pane:hover .legend-link:not(.open):hover,
+.hushed .chart-pane:hover .legend-link,
+.hushed .chart-pane:hover .legend-link:hover,
 .hushed .chart-pane:hover .pane-expand,
 .hushed .chart-pane:hover .pane-expand:hover { opacity: 0; }
 
@@ -1004,11 +976,6 @@ button.rail-switcher.open { background: alpha(currentColor, 0.15); }
 button.tools-toggle:checked:hover,
 button.trading-toggle:checked:hover,
 button.rail-switcher.open:hover { background: alpha(currentColor, 0.2); }
-/* The link is a menu button, and only the button inside it opens the menu:
-   padding on the outer one drew a box whose rim did nothing when clicked.
-   The outer keeps the size and the wash; the inner fills all of it. */
-.legend-link { padding: 0; }
-.legend-link > button { min-width: 22px; min-height: 22px; padding: 2px; }
 /* At the time axis's height both corner toggles have its 24 pixels to
    stand in: no padding above or below them, so each is the glyph's 22 tall
    and clear of the axis's rule above. */

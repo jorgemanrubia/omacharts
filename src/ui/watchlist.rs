@@ -483,9 +483,6 @@ pub struct Watchlist {
     title: gtk::Label,
     /// Adds to the page on screen: a symbol or a section, or a list.
     add: gtk::Button,
-    /// The link group the list on screen sends its clicks to, and its
-    /// picker, which the window wires: groups reach the charts.
-    pub link: crate::ui::link_dot::LinkDot,
     /// The rail's two pages: one list's symbols, and every list.
     pages: gtk::Stack,
     /// Every watchlist, one row each, when the rail has stepped out.
@@ -645,12 +642,6 @@ impl Watchlist {
         named.set_margin_top(7);
         named.append(&switcher);
         named.append(&title);
-        // The list's link group, after its name: the dot every chart in the
-        // group wears too. Quiet until the pointer is on the band while the
-        // list is on none.
-        let link = crate::ui::link_dot::LinkDot::new("Watchlist");
-        link.button.add_css_class("rail-link");
-        named.append(&link.button);
 
         // Adding, at the other end of the band from the name and clear of
         // the corner controls, where a sidebar keeps its "new". It used to be
@@ -750,7 +741,6 @@ impl Watchlist {
         pages.set_vexpand(true);
 
         let widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        // The pointer anywhere on the rail brings up its link group's chain.
         widget.add_css_class("watchlist-rail");
         widget.set_size_request(248, -1);
         widget.append(&band);
@@ -789,7 +779,6 @@ impl Watchlist {
             active: Cell::new(active),
             switcher: switcher.clone(),
             add: add.clone(),
-            link,
             title,
             pages,
             lists,
@@ -2549,8 +2538,6 @@ impl Watchlist {
         self.pages.set_visible_child_name(PAGE_LISTS);
         self.switcher.add_css_class("open");
         self.title.set_text(LISTS_TITLE);
-        // A group is a list's, and this page is every list.
-        self.link.button.set_visible(false);
         self.add.set_tooltip_text(Some(NEW_LIST_TIP));
         self.focus_lists();
     }
@@ -2560,7 +2547,6 @@ impl Watchlist {
         self.pages.set_visible_child_name(PAGE_SYMBOLS);
         self.switcher.remove_css_class("open");
         self.write_switcher();
-        self.link.button.set_visible(true);
         self.add.set_tooltip_text(Some(ADD_TIP));
     }
 

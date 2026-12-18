@@ -192,10 +192,10 @@ pub const IN_THE_CALLER: &[(&str, &str)] =
     &[("provider", "login"), ("provider", "logout"), ("symbol", "refresh")];
 
 /// The groups that answer with no verb, and the verb they answer as:
-/// `omacharts links` is `omacharts links list`. The verb is listed as
+/// `omacharts windows` is `omacharts windows list`. The verb is listed as
 /// usual; this only lets the group stand alone, for the one question it is
 /// asked most.
-pub const BARE: &[(&str, &str)] = &[("links", "list"), ("windows", "list")];
+pub const BARE: &[(&str, &str)] = &[("windows", "list")];
 
 /// The groups the parser accepts and no listing shows: not `--help`, not
 /// `surface --json`, not the completions, the man page or the skill, all of
@@ -457,11 +457,6 @@ const SWITCHES: &[&str] = &["on", "off"];
 /// Which other charts' drawings a chart shows; `on` and `off` are what the
 /// switch it was took, read as `all` and `none`.
 const SHOW_DRAWINGS: &[&str] = &["none", "chartbook", "all", "on", "off"];
-/// The link groups a rail can be on: none, or one of ten.
-const LINKS: &[&str] = &["unlinked", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"];
-/// What a chart can be linked to: what a rail can, or `watchlist`, the
-/// group of its chartbook's rail, whichever that is.
-const CHART_LINKS: &[&str] = &["unlinked", "watchlist", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"];
 /// The answers `config bars` gives and takes. `coloured`, `hollow` and
 /// `red-up` are what a released version took: `coloured` is `vivid`, and the
 /// other two are `vivid` with that switch on, on every chart.
@@ -658,48 +653,16 @@ pub const SURFACE: &[Noun] = &[
         }],
     },
     Noun {
-        name: "rail",
-        about: "A chartbook's rail: the watchlist down its right, and the link group a click in it moves",
-        local: false,
-        verbs: &[Verb {
-            name: "link",
-            about: "Link a chartbook's rail to a link group, whose charts a click in it moves, or to none, \
-                    where a click moves nothing; the group is the rail's, kept with the chartbook whichever \
-                    list it shows",
-            args: &[Arg::req("GROUP", "a link group from 1 to 10, or unlinked").of(LINKS)],
-            flags: &[Flag::valued("book", "BOOK", "which chartbook (default: the open one)")],
-            example: "omacharts rail link 1",
-            json: true,
-            writes: true,
-            workspace: true,
-        }],
-    },
-    Noun {
-        name: "links",
-        about: "Link groups: the charts that share a symbol, and the rails that move them",
-        local: false,
-        verbs: &[Verb {
-            name: "list",
-            about: "Every link group in use: its colour, the symbol it shows, and its charts and \
-                    rails, with the chartbook and window each is in; `omacharts links` alone does the same",
-            args: &[],
-            flags: &[],
-            example: "omacharts links list --json",
-            json: true,
-            writes: false,
-            workspace: true,
-        }],
-    },
-    Noun {
         name: "windows",
-        about: "The windows: each its own chartbooks, rail, feeds and trading account",
+        about: "The windows: each its own chartbooks, rail, feeds, trading account and symbol, \
+                which every linked chart in it shows",
         local: false,
         verbs: &[
             Verb {
                 name: "list",
-                about: "Every window: its id, its title and whether the title is its own, the chartbook \
-                        it shows, and which was used last, which is the one a command acts on; \
-                        `omacharts windows` alone does the same",
+                about: "Every window: its id, its title, which is its symbol, how many of its charts are \
+                        linked to that symbol, the chartbook it shows, and which was used last, which is \
+                        the one a command acts on; `omacharts windows` alone does the same",
                 args: &[],
                 flags: &[],
                 example: "omacharts windows list --json",
@@ -709,26 +672,39 @@ pub const SURFACE: &[Noun] = &[
             },
             Verb {
                 name: "new",
-                about: "Open a copy of a window, as New window does: the same chartbooks, symbols and \
-                        rail, each link group it uses moved to one nobody uses. Of the window used \
-                        last, or the one --window names",
+                about: "Open a copy of a window, as New window does: the same chartbooks, symbols, \
+                        rail and symbol of its own, which from then on moves on its own. Of the window \
+                        used last, or the one --window names",
                 args: &[],
-                flags: &[Flag::valued("title", "TITLE", "the new window's own title; without one it is named after its focused chart's symbol")],
-                example: "omacharts windows new --title Metals",
+                flags: &[],
+                example: "omacharts windows new",
                 json: true,
                 writes: true,
                 workspace: true,
             },
             Verb {
-                name: "rename",
-                about: "Give a window a title of its own, or with \"\" go back to naming it after its focused \
-                        chart's symbol",
+                name: "symbol",
+                about: "Set a window's symbol, as a click in its sidebar does: every linked chart in \
+                        every chartbook of the window shows it, and the window is titled by it; no \
+                        other window is touched. Of the window used last, or the one --window names",
                 args: &[
-                    Arg::req("WINDOW", "the window, by its title or id"),
-                    Arg::req("TITLE", "its title; \"\" for the focused chart's symbol"),
+                    Arg::req("SYMBOL", "the ticker, or the ticker and its venue: SAP DE and SAP.DE are one"),
+                    Arg::opt("SUFFIX", "the venue suffix for a listing abroad, such as DE"),
                 ],
                 flags: &[],
-                example: "omacharts windows rename 1 Equities",
+                example: "omacharts windows symbol NQ",
+                json: true,
+                writes: true,
+                workspace: true,
+            },
+            Verb {
+                name: "link",
+                about: "Link every chart in every chartbook of a window, each taking the window's \
+                        symbol, or unlink them all, each keeping what it shows; as Link all charts \
+                        and Unlink all charts in the Windows menu do",
+                args: &[Arg::req("STATE", "on to link every chart, off to unlink them").of(SWITCHES)],
+                flags: &[],
+                example: "omacharts windows link on",
                 json: true,
                 writes: true,
                 workspace: true,
@@ -1166,15 +1142,15 @@ pub const SURFACE: &[Noun] = &[
             },
             Verb {
                 name: "link",
-                about: "Put every chart in a chartbook on one link group, or on none, and its rail with them; \
-                        a group with charts elsewhere brings them all to its symbol. watchlist puts them in the \
-                        group of the chartbook's rail, following it, and leaves the rail where it is",
+                about: "Link every chart in a chartbook, each taking the window's symbol, or unlink \
+                        them all, each keeping what it shows; as Link all charts and Unlink all charts \
+                        on its tab do",
                 args: &[
-                    Arg::req("GROUP", "a link group from 1 to 10, watchlist, or unlinked").of(CHART_LINKS),
+                    Arg::req("STATE", "on to link every chart, off to unlink them").of(SWITCHES),
                     Arg::opt("BOOK", SELECTOR),
                 ],
                 flags: &[],
-                example: "omacharts chartbook link 2",
+                example: "omacharts chartbook link off Scalping",
                 json: true,
                 writes: true,
                 workspace: true,
@@ -1376,12 +1352,12 @@ pub const SURFACE: &[Noun] = &[
                     .of(CONTINUOUS),
                     Flag::valued(
                         "link",
-                        "GROUP",
-                        "its link group, whose charts all show one symbol: joining one takes the symbol it shows, \
-                         and with --symbol the whole group moves to that; watchlist for the group of the \
-                         chartbook's rail, whichever it is; unlinked for none",
+                        "BOOL",
+                        "linked to the window's symbol, which every linked chart in the window shows: on takes \
+                         it, and --symbol on a linked chart moves the window and every linked chart in it; \
+                         off keeps what the chart shows, and changes only with --symbol",
                     )
-                    .of(CHART_LINKS),
+                    .of(SWITCHES),
                     Flag::valued("grid", "BOOL", "draw the grid").of(&["on", "off"]),
                     Flag::valued(
                         "show-drawings",
@@ -2359,7 +2335,7 @@ const STORED_FIELDS: &[(&str, &str, &str)] = &[
     ("session", "chart set", "--session"),
     ("continuous", "chart set", "--continuous"),
     ("show_grid", "chart set", "--grid"),
-    ("link", "chart set", "--link"),
+    ("linked", "chart set", "--link"),
     ("shows_drawings", "chart set", "--show-drawings"),
     ("show_drawings", "chart set", "--show-drawings"),
     ("sends_drawings", "chart set", "--send-drawings"),
@@ -2403,7 +2379,6 @@ const STORED_FIELDS: &[(&str, &str, &str)] = &[
     ("panes", "chart list", ""),
     ("watchlist", "chartbook watchlist", ""),
     ("sidebar_shown", "chartbook sidebar", ""),
-    ("rail_link", "rail link", ""),
     ("sidebar_width", "", "presentational: a width is dragged, never scripted"),
     ("maximized", "", "presentational: remembered so a restart finds it, but filled with a key or the corner"),
     ("book_template", "chartbook template", ""),
@@ -2416,7 +2391,7 @@ mod tests {
         bollinger::MAX_DEVIATIONS, LineStyle, MAX_FILL_ALPHA, MAX_PANE_SHARE, MIN_FILL_ALPHA,
         MIN_PANE_SHARE,
     };
-    use omacharts_engine::{link, BarStyle, IndicatorKind, Reset, Session, Timeframe};
+    use omacharts_engine::{BarStyle, IndicatorKind, Reset, Session, Timeframe};
 
     /// The group table in `doc/cli.md` is written by hand — it is the one
     /// part of the documentation this table does not generate, because it
@@ -2563,12 +2538,6 @@ mod tests {
             crate::ui::watchlist::Column::ALL.iter().map(|column| column.key()).collect();
         rail.push("none");
         assert_eq!(SORT_COLUMNS.to_vec(), rail);
-    }
-
-    #[test]
-    fn the_link_groups_on_offer_are_the_ones_that_exist() {
-        let engine: Vec<String> = link::ALL.iter().map(|group| group.key()).collect();
-        assert_eq!(LINKS.to_vec(), engine);
     }
 
     /// A resolution is typed rather than chosen from a list — "3m" is a

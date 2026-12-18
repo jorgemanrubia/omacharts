@@ -2148,60 +2148,6 @@ fn ask_for_text(
     name.grab_focus();
 }
 
-/// A window's own title, asked for in one field that says, while it is
-/// empty, what leaving it empty does: `hint`. Blank is an answer, and goes
-/// back to the automatic title.
-///
-/// A plain entry rather than the entry row a name is asked in: a row's
-/// title is a label that rises out of the way as you type, and this one is
-/// a sentence about the empty field, not the field's name.
-pub(crate) fn ask_window_title(
-    anchor: &impl IsA<gtk::Widget>,
-    initial: &str,
-    hint: &str,
-    done: impl Fn(String) + 'static,
-) {
-    let field = gtk::Entry::new();
-    field.set_text(initial);
-    field.set_placeholder_text(Some(hint));
-
-    let dialog = adw::AlertDialog::new(Some("Rename window"), None);
-    // Wide enough for the hint to be read whole, where the window has room:
-    // the field asks for its width, and the dialog is let grow to it. By
-    // name, as the wide layout is newer than the libadwaita this is built
-    // against, and passed over where it is older still.
-    let (_, natural, _, _) = gtk::Label::new(Some(hint)).measure(gtk::Orientation::Horizontal, -1);
-    let room = anchor.as_ref().width() - 96;
-    field.set_size_request((natural + 32).min(room.max(200)), -1);
-    if dialog.find_property("prefer-wide-layout").is_some() {
-        dialog.set_property("prefer-wide-layout", true);
-    }
-    dialog.set_extra_child(Some(&field));
-    dialog.add_response("cancel", "Cancel");
-    dialog.add_response("ok", "Rename");
-    dialog.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
-    dialog.set_default_response(Some("ok"));
-    dialog.set_close_response("cancel");
-
-    let finish = dialog.clone();
-    field.connect_activate(move |_| {
-        finish.emit_by_name::<()>("response", &[&"ok"]);
-        finish.close();
-    });
-
-    let typed = field.clone();
-    let answered = std::cell::Cell::new(false);
-    dialog.connect_response(None, move |_, response| {
-        if response != "ok" || answered.replace(true) {
-            return;
-        }
-        done(typed.text().trim().to_string());
-    });
-
-    dialog.present(Some(anchor));
-    field.grab_focus();
-}
-
 /// An id for a theme called `name`, clear of every id in `taken`. Two themes
 /// may share a name; they may not share an id.
 fn unique_id(name: &str, taken: &[String]) -> String {

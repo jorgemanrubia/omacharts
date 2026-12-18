@@ -296,14 +296,8 @@ pub trait Live {
     fn windows(&self) -> Vec<WindowInfo> {
         Vec::new()
     }
-    /// Open a copy of this window, as New window does, with `title` as its
-    /// own: its id and title.
-    fn new_window(&self, _title: Option<&str>) -> Result<crate::windows::Named, Fault> {
-        Err(Fault::no_window("window"))
-    }
-    /// Give window `id` a title of its own, or with `None` the automatic one
-    /// again: what it is called now.
-    fn rename_window(&self, _id: crate::windows::Id, _title: Option<&str>) -> Result<String, Fault> {
+    /// Open a copy of this window, as New window does: its id and title.
+    fn new_window(&self) -> Result<crate::windows::Named, Fault> {
         Err(Fault::no_window("window"))
     }
     /// Close window `id` and forget it, as Close window does.
@@ -430,12 +424,12 @@ pub trait Live {
     /// Put in or take out what the feature flags now switch, in place.
     /// Nothing to do without a window.
     fn adopt_features(&self) {}
-    /// Link the rail of chartbook `book`, by position, to `group`, as the
-    /// dot in the rail's header does: the window does it, so the open
-    /// chartbook's rail wears it at once and nothing is rebuilt. `false`
-    /// without a window, which leaves it to the command to write down.
-    fn link_rail(&self, _book: usize, _group: omacharts_engine::LinkGroup) -> bool {
-        false
+    /// Make `symbol` this window's, as a click in its sidebar does: every
+    /// linked chart in the window shows it, the ones on screen charted at
+    /// once. How many charts moved; nothing without a window, which leaves
+    /// it to the command to write down.
+    fn set_window_symbol(&self, _instrument: &omacharts_engine::Instrument) -> Option<usize> {
+        None
     }
     /// Show or hide the open chartbook's sidebar as its corner button does,
     /// which is also what remembers it with the chartbook. Nothing to do
@@ -585,8 +579,12 @@ pub trait Live {
 pub struct WindowInfo {
     pub id: crate::windows::Id,
     pub title: String,
-    /// Whether the title is its own, rather than the focused chart's symbol.
-    pub custom: bool,
+    /// The window's symbol, which is its title, and its venue suffix.
+    pub symbol: Option<crate::links::Shown>,
+    /// How many of its charts are linked to it, in every chartbook, of how
+    /// many.
+    pub linked: usize,
+    pub charts: usize,
     /// The chartbook it is showing.
     pub chartbook: String,
     /// Whether it is the one used last, which a command acts on.
@@ -1639,19 +1637,10 @@ impl Live for Rc<crate::ui::Window> {
         self.shared().window_infos()
     }
 
-    fn new_window(&self, title: Option<&str>) -> Result<crate::windows::Named, Fault> {
+    fn new_window(&self) -> Result<crate::windows::Named, Fault> {
         let made = crate::ui::Window::new_window(self)
             .ok_or_else(|| Fault::new(EXIT_ERROR, "the window could not be copied".into()))?;
-        if let Some(title) = title {
-            made.rename(Some(title));
-        }
         Ok(crate::windows::Named { id: crate::ui::Window::window_id(&made), title: crate::ui::Window::title(&made) })
-    }
-
-    fn rename_window(&self, id: crate::windows::Id, title: Option<&str>) -> Result<String, Fault> {
-        let window = self.shared().window_by_id(id).ok_or_else(|| Fault::not_found(format!("no window {id} is open")))?;
-        window.rename(title);
-        Ok(window.title())
     }
 
     fn close_window(&self, id: crate::windows::Id) -> Result<(), Fault> {
@@ -1737,8 +1726,8 @@ impl Live for Rc<crate::ui::Window> {
         self.shared().each(crate::ui::Window::adopt_features);
     }
 
-    fn link_rail(&self, book: usize, group: omacharts_engine::LinkGroup) -> bool {
-        crate::ui::Window::link_rail_of(self, book, group)
+    fn set_window_symbol(&self, instrument: &omacharts_engine::Instrument) -> Option<usize> {
+        Some(crate::ui::Window::set_symbol_named(self, instrument))
     }
 
     fn show_sidebar(&self, shown: bool) {

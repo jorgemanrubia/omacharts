@@ -2,16 +2,18 @@
 //!
 //! One setting, `windows`, holds every window that was open when the app
 //! last quit, in the order they were opened: each one's chartbooks, its
-//! title when it has one of its own, which of the rail, the drawing tools
-//! and the trading panel it was showing, the feeds it charts from and the
-//! account it trades in.
+//! symbol, which of the rail, the drawing tools and the trading panel it was
+//! showing, the feeds it charts from and the account it trades in.
 //!
 //! ```text
 //! windows: [
-//!   { id: 1, title: null, workspace: { books: [...], active: 0 } },
-//!   { id: 2, title: "Metals", workspace: { ... } }
+//!   { id: 1, symbol: "ES", suffix: null, workspace: { books: [...], active: 0 } },
+//!   { id: 2, symbol: "GC", suffix: null, workspace: { ... } }
 //! ]
 //! ```
+//!
+//! The symbol is the window's: every linked chart in it shows it (see
+//! [`crate::links`]), and it is the window's title.
 //!
 //! Edited as [`serde_json::Value`], by the window and by the command line
 //! alike, for the reason `crate::cli::charts` gives: a field this build does
@@ -19,11 +21,12 @@
 //!
 //! Before there were several windows, the one window's chartbooks were the
 //! `workspace` setting. With no `windows` written yet, that is read as
-//! window 1, with no title of its own, and the first save writes the list.
+//! window 1, and the first save writes the list.
 //! The old row is left where it is, for an older build to read.
 
 use serde_json::{json, Value};
 
+use crate::links::Shown;
 use crate::store::Store;
 
 /// Where the list is kept.
@@ -41,8 +44,7 @@ pub const LEGACY: &str = "workspace";
 /// apart by in its feeds, which is only good for one run.
 pub type Id = u64;
 
-/// What a window is called with no title of its own and no chart showing
-/// anything to name it after.
+/// What a window is called with no symbol to name it after.
 pub const UNTITLED: &str = "Omacharts";
 
 /// Every window written down, in the order they were opened.
@@ -67,7 +69,7 @@ pub fn entries(store: &Store) -> Vec<Value> {
 fn legacy(store: &Store) -> Option<Value> {
     let json = store.setting(LEGACY)?;
     let workspace = serde_json::from_str::<Value>(&json).unwrap_or(Value::Null);
-    Some(json!({ "id": 1, "title": null, "workspace": workspace }))
+    Some(json!({ "id": 1, "workspace": workspace }))
 }
 
 /// Write the whole list down.
@@ -87,7 +89,7 @@ pub fn update(store: &Store, id: Id, change: impl FnOnce(&mut Value)) {
     let at = match all.iter().position(|entry| entry["id"].as_u64() == Some(id)) {
         Some(at) => at,
         None => {
-            all.push(json!({ "id": id, "title": null, "workspace": null }));
+            all.push(json!({ "id": id, "workspace": null }));
             all.len() - 1
         }
     };
@@ -179,31 +181,20 @@ pub fn set_first_workspace(store: &Store, json: &str) {
     set_workspace(store, id, serde_json::from_str(json).unwrap_or(Value::Null));
 }
 
-/// The title a window was given, if it was given one.
-pub fn custom_title(entry: &Value) -> Option<String> {
-    entry["title"].as_str().map(str::trim).filter(|title| !title.is_empty()).map(String::from)
+/// The window's symbol: the one written down with it, or for a window
+/// written before it had one, the one it starts on (see
+/// [`crate::links::starting_symbol`]).
+pub fn symbol(entry: &Value) -> Option<Shown> {
+    match entry["symbol"].as_str().filter(|symbol| !symbol.is_empty()) {
+        Some(symbol) => Some((symbol.to_string(), entry["suffix"].as_str().map(String::from))),
+        None => crate::links::starting_symbol(&entry["workspace"]),
+    }
 }
 
-/// What a window with no title of its own is called: the symbol of the
-/// focused chart in the chartbook it shows, as the chart's header writes it.
-pub fn automatic_title(entry: &Value) -> String {
-    let workspace = &entry["workspace"];
-    // A workspace from before chartbooks is one book at the top level.
-    let book = match workspace["books"].as_array() {
-        Some(books) => {
-            let active = workspace["active"].as_u64().unwrap_or(0) as usize;
-            books.get(active.min(books.len().saturating_sub(1))).cloned().unwrap_or(Value::Null)
-        }
-        None => workspace.clone(),
-    };
-    let panes = book["panes"].as_array().cloned().unwrap_or_default();
-    let focused = book["focused"].as_u64();
-    let pane = panes.iter().find(|pane| pane["id"].as_u64() == focused).or_else(|| panes.first());
-    pane.and_then(|pane| {
-        let symbol = pane["symbol"].as_str().filter(|symbol| !symbol.is_empty())?;
-        Some(spell(symbol, pane["suffix"].as_str()))
-    })
-    .unwrap_or_else(|| UNTITLED.to_string())
+/// Write the window's symbol into its entry, or none.
+pub fn set_symbol(entry: &mut Value, shown: Option<&Shown>) {
+    entry["symbol"] = json!(shown.map(|(symbol, _)| symbol));
+    entry["suffix"] = json!(shown.and_then(|(_, suffix)| suffix.as_ref()));
 }
 
 /// A symbol as a chart's header writes it: with its venue after a dot.
@@ -214,9 +205,12 @@ pub fn spell(symbol: &str, suffix: Option<&str>) -> String {
     }
 }
 
-/// What a window is called: its own title, or the automatic one.
+/// What a window is called: its symbol, as a chart's header writes it.
 pub fn title(entry: &Value) -> String {
-    custom_title(entry).unwrap_or_else(|| automatic_title(entry))
+    match symbol(entry) {
+        Some((symbol, suffix)) => spell(&symbol, suffix.as_deref()),
+        None => UNTITLED.to_string(),
+    }
 }
 
 /// A window, as somebody picking one by name or id sees it.
@@ -304,89 +298,9 @@ pub fn choose_account(store: &Store, id: Id, account: &str) {
     crate::trading::set_default_account(store, account);
 }
 
-/// Every link group a chart or a rail uses, in any window written down.
-pub fn groups_in_use(store: &Store) -> Vec<omacharts_engine::LinkGroup> {
-    use crate::links::Chart;
-    let mut charts = Vec::new();
-    let mut rails = Vec::new();
-    for entry in entries(store) {
-        let books = books_of(&entry["workspace"]);
-        charts.extend(crate::links::charts(&books).map(|(rail, chart)| chart.group_in(rail)));
-        rails.extend(books.iter().filter(|book| book.is_object()).map(crate::links::rail_of));
-    }
-    crate::links::in_use(charts, rails)
-}
-
-/// A stored workspace's chartbooks: its `books`, or for one written before
-/// chartbooks, the one book it is.
-fn books_of(workspace: &Value) -> Vec<Value> {
-    match workspace["books"].as_array() {
-        Some(books) => books.clone(),
-        None if workspace.is_object() => vec![workspace.clone()],
-        None => Vec::new(),
-    }
-}
-
-/// Put a copy's charts and rails on groups of their own: each group they
-/// are in becomes the next one nobody in `used` is on, the same one for
-/// every chart and rail that was in it, so what moved together still does,
-/// and never with what it was copied from. Out of groups, the rest are
-/// Unlinked. A chart on Watchlist stays there, in the group its rail is
-/// given. How many charts, and how many rails, were left unlinked for want
-/// of a group.
-pub fn regroup(workspace: &mut Value, used: &[omacharts_engine::LinkGroup]) -> (usize, usize) {
-    use crate::links::Chart;
-    use omacharts_engine::LinkGroup;
-    let mut free = omacharts_engine::link::ALL.iter().copied().filter(|group| group.is_linked() && !used.contains(group));
-    let mut given: Vec<(LinkGroup, LinkGroup)> = Vec::new();
-    let mut regrouped = |was: LinkGroup| -> LinkGroup {
-        if !was.is_linked() {
-            return was;
-        }
-        match given.iter().find(|(from, _)| *from == was) {
-            Some((_, to)) => *to,
-            None => {
-                let to = free.next().unwrap_or(LinkGroup::Unlinked);
-                given.push((was, to));
-                to
-            }
-        }
-    };
-    let (mut charts, mut rails) = (0, 0);
-    let books: Vec<&mut Value> = match workspace.get("books").is_some() {
-        true => match workspace["books"].as_array_mut() {
-            Some(books) => books.iter_mut().collect(),
-            None => Vec::new(),
-        },
-        false => vec![workspace],
-    };
-    for book in books {
-        if !book.is_object() {
-            continue;
-        }
-        // The rail first: the group a chartbook's clicks move is the one
-        // its charts are named after, and it keeps the lowest free group.
-        let was = crate::links::rail_of(book);
-        let rail = regrouped(was);
-        rails += usize::from(was.is_linked() && !rail.is_linked());
-        crate::links::set_rail(book, rail);
-        let Some(panes) = book.get_mut("panes").and_then(Value::as_array_mut) else { continue };
-        // A chart on Watchlist stays on it: it follows the rail, which has
-        // just been given its group.
-        for pane in panes.iter_mut().filter(|pane| !pane.link().is_watchlist()) {
-            let was = pane.group_in(was);
-            let now = regrouped(was);
-            charts += usize::from(was.is_linked() && !now.is_linked());
-            pane["link"] = json!(now.number());
-        }
-    }
-    (charts, rails)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use omacharts_engine::LinkGroup;
 
     fn store() -> Store {
         Store::memory().expect("a store")
@@ -400,16 +314,15 @@ mod tests {
         let all = entries(&store);
         assert_eq!(all.len(), 1);
         assert_eq!(all[0]["id"], 1);
-        assert!(custom_title(&all[0]).is_none());
         assert_eq!(title(&all[0]), "ES");
         assert_eq!(last_used(&store), Some(1));
 
         // Written once, the list is what is read, and the old row is left
         // for an older build.
-        update(&store, 1, |entry| entry["title"] = json!("Macro"));
+        update(&store, 1, |entry| set_symbol(entry, Some(&("NQ".into(), None))));
         assert!(store.setting(SETTING).is_some());
         assert!(store.setting(LEGACY).is_some());
-        assert_eq!(title(&entry(&store, 1).unwrap()), "Macro");
+        assert_eq!(title(&entry(&store, 1).unwrap()), "NQ");
     }
 
     #[test]
@@ -446,15 +359,18 @@ mod tests {
     }
 
     #[test]
-    fn the_automatic_title_is_the_focused_chart_in_the_book_showing() {
-        let entry = json!({"id": 1, "workspace": {"active": 1, "books": [
-            {"focused": 1, "panes": [{"id": 1, "symbol": "ES"}]},
-            {"focused": 3, "panes": [{"id": 2, "symbol": "NQ"}, {"id": 3, "symbol": "BMW", "suffix": "DE"}]}
+    fn the_title_is_the_windows_symbol() {
+        let mut entry = json!({"id": 1, "workspace": {"active": 1, "books": [
+            {"focused": 1, "panes": [{"id": 1, "symbol": "ES", "linked": true}]},
+            {"focused": 3, "panes": [{"id": 2, "symbol": "NQ", "linked": true}, {"id": 3, "symbol": "BMW", "suffix": "DE", "linked": true}]}
         ]}});
-        assert_eq!(automatic_title(&entry), "BMW.DE");
-        assert_eq!(automatic_title(&json!({"id": 1, "workspace": null})), UNTITLED);
-        let named = json!({"id": 1, "title": "  ", "workspace": entry["workspace"]});
-        assert_eq!(title(&named), "BMW.DE", "a blank title is no title");
+        assert_eq!(title(&entry), "BMW.DE", "none written down: the one it starts on");
+        set_symbol(&mut entry, Some(&("GC".into(), None)));
+        assert_eq!(title(&entry), "GC");
+        assert_eq!(title(&json!({"id": 1, "workspace": null})), UNTITLED);
+        // A title somebody gave a window before is no title now.
+        entry["title"] = json!("Metals");
+        assert_eq!(title(&entry), "GC");
     }
 
     #[test]
@@ -469,45 +385,5 @@ mod tests {
         assert_eq!(pick(&windows, "nq"), Ok(2));
         assert_eq!(pick(&windows, "GC"), Err(NotFound::None));
         assert!(matches!(pick(&windows, "ES"), Err(NotFound::Several(both)) if both.len() == 2));
-    }
-
-    #[test]
-    fn a_copy_moves_together_on_groups_nobody_uses() {
-        let mut workspace = json!({"books": [
-            {"rail_link": 1, "panes": [{"id": 1, "link": 1}, {"id": 2, "link": 1}, {"id": 3, "link": 0}]},
-            {"rail_link": 0, "panes": [{"id": 4, "link": 3}, {"id": 5, "link": 1}]}
-        ]});
-        let used = [LinkGroup::Group(1), LinkGroup::Group(2), LinkGroup::Group(3)];
-        assert_eq!(regroup(&mut workspace, &used), (0, 0));
-        let links: Vec<u64> = crate::links::charts(workspace["books"].as_array().unwrap())
-            .map(|(_, pane)| pane["link"].as_u64().unwrap())
-            .collect();
-        assert_eq!(links, [4, 4, 0, 5, 4], "group 1 is 4 everywhere, group 3 is 5");
-        let rails: Vec<u64> = workspace["books"].as_array().unwrap().iter().map(|book| book["rail_link"].as_u64().unwrap()).collect();
-        assert_eq!(rails, [4, 0], "the rail moves with its charts, and one on none stays on none");
-    }
-
-    /// A rail counts as using its group, so a copy never lands on a group
-    /// only a rail drives; one written before rails had groups is on
-    /// Group 1.
-    #[test]
-    fn the_groups_in_use_count_every_rail_in_every_window() {
-        let store = store();
-        update(&store, 1, |entry| entry["workspace"] = json!({"books": [{"rail_link": 4, "panes": [{"id": 1, "link": 2}]}], "active": 0}));
-        update(&store, 2, |entry| entry["workspace"] = json!({"books": [{"panes": [{"id": 1, "link": 0}]}], "active": 0}));
-        assert_eq!(groups_in_use(&store), [LinkGroup::Group(1), LinkGroup::Group(2), LinkGroup::Group(4)]);
-    }
-
-    #[test]
-    fn out_of_groups_the_rest_of_a_copy_is_unlinked() {
-        let mut workspace = json!({"books": [{"rail_link": 2, "panes": [{"id": 1, "link": 1}, {"id": 2, "link": 2}, {"id": 3, "link": 2}]}]});
-        let used: Vec<LinkGroup> = (1..=9).map(LinkGroup::Group).collect();
-        assert_eq!(regroup(&mut workspace, &used), (1, 0), "group 1's chart");
-        assert_eq!(workspace["books"][0]["rail_link"], 10, "the rail's group goes first");
-        let links: Vec<u64> = workspace["books"][0]["panes"].as_array().unwrap().iter().map(|p| p["link"].as_u64().unwrap()).collect();
-        assert_eq!(links, [0, 10, 10]);
-        let used: Vec<LinkGroup> = (1..=10).map(LinkGroup::Group).collect();
-        let mut workspace = json!({"books": [{"rail_link": 3, "panes": [{"id": 1, "link": 3}]}]});
-        assert_eq!(regroup(&mut workspace, &used), (1, 1), "none left at all");
     }
 }

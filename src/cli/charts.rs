@@ -21,8 +21,8 @@ thread_local! {
     /// The window the command running now acts on, when something said
     /// which: see [`aim`].
     static TARGET: std::cell::Cell<Option<crate::windows::Id>> = const { std::cell::Cell::new(None) };
-    /// The windows a command changed besides the one it acted on, by a link
-    /// group or a template reaching them: see [`take_reached`].
+    /// The windows a command changed besides the one it acted on, by a
+    /// template reaching them: see [`take_reached`].
     static REACHED: std::cell::RefCell<Vec<crate::windows::Id>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -59,10 +59,9 @@ pub struct Workspace {
     pub value: Value,
     /// Whose: where it was read from, and is written back to.
     pub window: crate::windows::Id,
-    /// What has to reach every other window when this one is written: the
-    /// link groups moved, by what to. Templates need nothing kept here: they
-    /// are read from where they are stored as this is written.
-    moved: Vec<(omacharts_engine::LinkGroup, String, Option<String>)>,
+    /// The window's symbol, which its linked charts show: see
+    /// [`crate::links`].
+    pub symbol: Option<crate::links::Shown>,
 }
 
 impl Workspace {
@@ -84,39 +83,51 @@ impl Workspace {
     }
 
     fn read_from(all: Vec<Value>, window: crate::windows::Id) -> Workspace {
-        let mut value = all
-            .into_iter()
-            .find(|entry| entry["id"].as_u64() == Some(window))
+        let entry = all.into_iter().find(|entry| entry["id"].as_u64() == Some(window));
+        let symbol = entry.as_ref().and_then(crate::windows::symbol);
+        let mut value = entry
             .map(|mut entry| entry["workspace"].take())
             .filter(|value| value.get("books").is_some_and(Value::is_array))
             .unwrap_or_else(|| json!({ "books": [], "active": 0 }));
-        // A chart still written with the single link of the oldest layouts
-        // is carried over the way the window carries it, so both read the
-        // same row the same way.
+        // A chart still written as an older version wrote it is read the way
+        // the window reads it, so both read the same row the same way.
         crate::links::upgrade(&mut value);
-        Workspace::of(value, window)
+        let mut workspace = Workspace::of(value, window);
+        workspace.symbol = symbol;
+        workspace
     }
 
     /// An arrangement held as `value`, as window `window`'s.
     pub fn of(value: Value, window: crate::windows::Id) -> Workspace {
-        Workspace { value, window, moved: Vec::new() }
+        Workspace { value, window, symbol: None }
     }
 
-    /// Write it down, and carry what reaches past it into every other
-    /// window: a link group moved, a chart template's studies, a change to a
-    /// chartbook template.
+    /// Write it down, with the window's symbol, and carry what reaches past
+    /// it into every other window: a chart template's studies, a change to
+    /// a chartbook template.
     pub fn save(&mut self, store: &Store) {
         let carried = self.carry_book_templates(store);
-        crate::windows::set_workspace(store, self.window, self.value.clone());
+        let (value, symbol) = (self.value.clone(), self.symbol.clone());
+        crate::windows::update(store, self.window, |entry| {
+            entry["workspace"] = value;
+            crate::windows::set_symbol(entry, symbol.as_ref());
+        });
         self.reach_the_others(store, &carried);
+    }
+
+    /// Make `symbol` the window's, and show it on every linked chart in every
+    /// book of the window. How many charts moved; one already on it is not
+    /// one of them. Other windows are never touched.
+    pub fn set_symbol(&mut self, symbol: &str, suffix: Option<&str>) -> usize {
+        self.symbol = Some((symbol.to_string(), suffix.map(String::from)));
+        crate::links::move_linked(crate::links::charts_mut(self.books_mut()), symbol, suffix)
     }
 
     /// Every other window written down, brought in line with what this one
     /// changed, and each that changed written and remembered for an open
     /// window to read again ([`take_reached`]).
     ///
-    /// Group moves are the ones this command made. Chart templates are read
-    /// as they are stored: a chart on one holds the template's studies, so a
+    /// Chart templates are read as they are stored: a chart on one holds the template's studies, so a
     /// chart whose copy differs is put right, and one whose template has gone
     /// keeps what it showed as its own, as the window does. Chartbook
     /// templates follow the change this command carried into them.
@@ -129,7 +140,7 @@ impl Workspace {
             .filter_map(|entry| entry.get("workspace").cloned())
             .map(|value| {
                 let mut other = Workspace::of(value, 0);
-                crate::links::charts_mut(other.books_mut()).filter(|(_, pane)| pane["template"].as_u64() == Some(u64::from(template))).count()
+                crate::links::charts_mut(other.books_mut()).filter(|pane| pane["template"].as_u64() == Some(u64::from(template))).count()
             })
             .sum()
     }
@@ -148,9 +159,6 @@ impl Workspace {
         for id in others {
             let mut other = Workspace::load_of(store, id);
             let was = other.value.clone();
-            for (group, symbol, suffix) in &self.moved {
-                crate::links::move_group(crate::links::charts_mut(other.books_mut()), *group, symbol, suffix.as_deref());
-            }
             follow_chart_templates(other.books_mut(), &templates);
             // A chartbook template that has gone lets go of its books, which
             // keep what they have.
@@ -159,15 +167,15 @@ impl Workspace {
                     crate::book_templates::set_link(book, None);
                 }
             }
+            let shows = other.symbol.clone();
             for carried in carried {
-                crate::book_templates::follow_carried(store, other.books_mut(), carried);
+                crate::book_templates::follow_carried(store, other.books_mut(), carried, shows.as_ref());
             }
             if other.value != was {
                 crate::windows::set_workspace(store, id, other.value);
                 reach(id);
             }
         }
-        self.moved.clear();
     }
 
     /// Carry what a command changed in a chartbook on a chartbook template
@@ -200,7 +208,8 @@ impl Workspace {
                 true => before.get(at).map(leaves),
                 false => before.iter().map(leaves).find(|old| old.iter().any(|id| now.contains(id))),
             };
-            carried.extend(carry_out(store, self.books_mut(), at, &was.unwrap_or_default()));
+            let shows = self.symbol.clone();
+            carried.extend(carry_out(store, self.books_mut(), at, &was.unwrap_or_default(), shows.as_ref()));
         }
         carried
     }
@@ -343,76 +352,6 @@ impl Workspace {
         }
     }
 
-    /// Put `symbol` on every chart in `group`, in every book and, as this
-    /// is written, in every other window: what a link group moving does to
-    /// the stored arrangement. How many charts moved, in every window; one
-    /// already on the symbol is not one of them.
-    pub fn move_group(
-        &mut self,
-        store: &Store,
-        group: omacharts_engine::LinkGroup,
-        symbol: &str,
-        suffix: Option<&str>,
-    ) -> usize {
-        if !group.is_linked() {
-            return 0;
-        }
-        let mut moved = crate::links::move_group(crate::links::charts_mut(self.books_mut()), group, symbol, suffix);
-        for entry in crate::windows::entries(store) {
-            let Some(id) = entry["id"].as_u64().filter(|id| *id != self.window) else { continue };
-            let mut other = Workspace::load_of(store, id);
-            moved += crate::links::move_group(crate::links::charts_mut(other.books_mut()), group, symbol, suffix);
-        }
-        self.moved.push((group, symbol.to_string(), suffix.map(String::from)));
-        moved
-    }
-
-    /// What `group` shows anywhere: across every book of this window,
-    /// leaving out chart `pane` of the book at `at`, and otherwise in any
-    /// other window. What a chart joining it takes.
-    pub fn group_shows_anywhere(
-        &self,
-        store: &Store,
-        group: omacharts_engine::LinkGroup,
-        except: Option<(usize, u32)>,
-    ) -> Option<(String, Option<String>)> {
-        if !group.is_linked() {
-            return None;
-        }
-        self.group_shows(group, except).or_else(|| self.group_shows_elsewhere(store, group))
-    }
-
-    /// What `group` shows in any window but this one.
-    pub fn group_shows_elsewhere(
-        &self,
-        store: &Store,
-        group: omacharts_engine::LinkGroup,
-    ) -> Option<(String, Option<String>)> {
-        if !group.is_linked() {
-            return None;
-        }
-        crate::windows::entries(store)
-            .iter()
-            .filter_map(|entry| entry["id"].as_u64())
-            .filter(|id| *id != self.window)
-            .find_map(|id| Workspace::load_of(store, id).group_shows(group, None))
-    }
-
-    /// What `group` shows across every book of this window, leaving out
-    /// chart `pane` of the book at `at`.
-    pub fn group_shows(
-        &self,
-        group: omacharts_engine::LinkGroup,
-        except: Option<(usize, u32)>,
-    ) -> Option<(String, Option<String>)> {
-        let charts = self.books().iter().enumerate().flat_map(|(at, book)| {
-            crate::links::in_book(book).filter(move |(_, pane)| {
-                except.is_none_or(|(book, id)| book != at || pane["id"].as_u64() != Some(u64::from(id)))
-            })
-        });
-        crate::links::shown_by(charts, group)
-    }
-
     pub fn push(&mut self, book: Value) -> usize {
         self.books_mut().push(book);
         self.books().len() - 1
@@ -441,7 +380,7 @@ impl Workspace {
 /// Every chart on a chart template brought to the studies it holds now, and
 /// one whose template has gone left with what it showed, as its own.
 pub fn follow_chart_templates(books: &mut [Value], templates: &[crate::templates::Template]) {
-    for (_, pane) in crate::links::charts_mut(books) {
+    for pane in crate::links::charts_mut(books) {
         let Some(id) = pane["template"].as_u64() else { continue };
         match templates.iter().find(|template| u64::from(template.id) == id) {
             // Compared as studies rather than as JSON: one written by an
@@ -546,8 +485,9 @@ pub fn new_pane(
             "session": defaults.session.key(),
             "continuous": defaults.continuous.key(),
             "show_grid": defaults.show_grid,
-            // On no group; whoever makes it puts it on the one it belongs on.
-            "link": 0,
+            // Linked, as every new chart is; whoever makes it puts the
+            // window's symbol on it.
+            "linked": true,
             "shows_drawings": defaults.shows_drawings.any(),
             "show_drawings": defaults.shows_drawings.key(),
             "sends_drawings": defaults.sends_drawings,

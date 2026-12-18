@@ -306,7 +306,9 @@ impl Shared {
             .map(|window| crate::cli::WindowInfo {
                 id: window.window_id(),
                 title: window.title(),
-                custom: window.custom_title.borrow().is_some(),
+                symbol: window.window_symbol(),
+                linked: window.linked_count().0,
+                charts: window.linked_count().1,
                 chartbook: window.book_label(window.active.get()),
                 last_used: last.as_ref().is_some_and(|last| Rc::ptr_eq(last, window)),
             })

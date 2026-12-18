@@ -15,7 +15,7 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 use omacharts_engine::{
-    BarStyle, ChartLink, FetchFailure, Indicator, Instrument, LinkGroup, Session, Theme, Timeframe,
+    BarStyle, FetchFailure, Indicator, Instrument, Session, Theme, Timeframe,
 };
 
 use crate::ui::chart::{ChartView, Hidden};
@@ -204,12 +204,8 @@ pub struct ChartPane {
     /// bare chart says why it is bare rather than looking like one whose
     /// data never came. A click brings it back.
     pub hidden_glyphs: Vec<(Hideable, gtk::Button)>,
-    /// The link group's dot, and its picker.
+    /// The chain: whether the chart is linked to its window's symbol.
     pub link: crate::ui::link_dot::LinkDot,
-    /// The group the chart is in: the one its link names, or for Watchlist
-    /// the group of its chartbook's rail, which only the window knows and
-    /// hands in with the link.
-    in_group: Cell<LinkGroup>,
     /// Fills the window with this chart, and puts it back. In the top right
     /// corner, out from under the legend, and only there while the pointer is
     /// on the chart: with four charts open, four of these drawn all the time
@@ -459,7 +455,7 @@ impl ChartPane {
         bar_style: BarStyle,
         session: Session,
         show_grid: bool,
-        link_to: ChartLink,
+        linked: bool,
     ) -> Rc<ChartPane> {
         let view = ChartView::new(theme, scheme);
 
@@ -489,10 +485,10 @@ impl ChartPane {
         timeframe_menu.set_child(Some(&timeframe_label));
         timeframe_menu.set_always_show_arrow(false);
 
-        // The group's colour comes with the theme, which the window has and
-        // hands in through `set_group`.
-        let link = crate::ui::link_dot::LinkDot::new("Chart");
-        link.set(link_to, None);
+        // The chain's colour comes with the theme, which the window has and
+        // hands in.
+        let link = crate::ui::link_dot::LinkDot::new();
+        link.set(linked);
 
         let gear = gtk::Button::from_icon_name("emblem-system-symbolic");
         gear.add_css_class("flat");
@@ -744,9 +740,8 @@ impl ChartPane {
         corner.set_margin_end(corner_margin(0));
         corner.append(&gear);
         corner.append(&expand);
-        // The link last, at the chart's right edge: it is the one that stays up
-        // at rest on a chart in a group, and at the end of the row it keeps
-        // its place when the gear and the maximize appear beside it.
+        // The chain last, at the chart's right edge, where it keeps its place
+        // when the gear and the maximize appear beside it.
         corner.append(&link.button);
 
         let overlay = gtk::Overlay::new();
@@ -783,9 +778,8 @@ impl ChartPane {
         overlay.connect_get_child_position(move |overlay, child| {
             let natural = |w: &gtk::Widget| w.preferred_size().1.width();
             // On a narrow chart the header's line runs under the corner, and
-            // a group's dot, which stays up at rest, would sit on its change.
-            // There it waits for the pointer, as an Unlinked chart's does,
-            // and the line is read whole.
+            // the chain would sit on its change. There it steps out of the
+            // way, and the line is read whole.
             if child == corner_box.upcast_ref::<gtk::Widget>() {
                 let line_ends = legend_box.margin_start() + natural(legend_row.upcast_ref());
                 let dot_starts = overlay.width() - corner_box.margin_end() - natural(dot.upcast_ref());
@@ -887,7 +881,6 @@ impl ChartPane {
             gear,
             hidden_glyphs,
             link,
-            in_group: Cell::new(link_to.group().unwrap_or_default()),
             expand,
             shade,
             expand_icon,
@@ -1096,25 +1089,15 @@ impl ChartPane {
         self.indicator_legend.set_visible(focused);
     }
 
-    /// The group the chart is in, which for a chart on Watchlist is its
-    /// chartbook's rail's.
-    pub fn group(&self) -> LinkGroup {
-        self.in_group.get()
+    /// Whether the chart is linked to its window's symbol.
+    pub fn linked(&self) -> bool {
+        self.link.linked()
     }
 
-    /// What the chart is linked to, as chosen: Watchlist rather than the
-    /// group it means.
-    pub fn link_choice(&self) -> ChartLink {
-        self.link.link()
-    }
-
-    /// Put this chart on `link`, which puts it in `group`, as far as it
-    /// shows. The colour is resolved against the live theme by the window
-    /// and handed in, because a pane has no theme of its own to ask once the
-    /// user has changed it.
-    pub fn set_group(&self, link: impl Into<ChartLink>, group: LinkGroup, colour: Option<String>) {
-        self.in_group.set(group);
-        self.link.set(link, colour);
+    /// Show the chart as linked or not. Taking the window's symbol is the
+    /// window's to do.
+    pub fn set_linked(&self, linked: bool) {
+        self.link.set(linked);
     }
 
     /// Push the maximize corner in from the right, to leave room for
@@ -1124,10 +1107,9 @@ impl ChartPane {
     }
 
     /// Offer the maximize corner at all, which is a question of whether
-    /// there is anything else on screen to maximize away from. The link
-    /// group's dot stays whatever there is: a group reaches the charts of
-    /// other chartbooks, and the watchlist, so one chart has as much to link
-    /// to as four.
+    /// there is anything else on screen to maximize away from. The chain
+    /// stays whatever there is: the window's symbol reaches the charts of
+    /// other chartbooks, so one chart has as much to link to as four.
     pub fn set_expandable(&self, expandable: bool) {
         self.expand.set_visible(expandable);
     }
@@ -1842,8 +1824,7 @@ fn center_place(width: i32, left: i32, center: i32, right: i32, spans: bool) -> 
 /// The air the strip keeps from what is beside it.
 const STRIP_GAP: i32 = 8;
 
-/// The class a group's dot wears while the header's line reaches under it:
-/// it waits for the pointer, as an Unlinked chart's does.
+/// The class the chain wears while the header's line reaches under it.
 pub const CROWDED: &str = "crowded";
 
 /// Two arrows on a diagonal, pointing away from each other — and, once the
@@ -2485,7 +2466,7 @@ mod tests {
             BarStyle::default(),
             Session::default(),
             true,
-            ChartLink::default(),
+            true,
         )
     }
 

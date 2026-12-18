@@ -5,8 +5,9 @@
 //! draws — the tree of splits, every divider as a share of its split rather
 //! than in pixels, so it fits a window of any size, and for each chart its
 //! resolution and either its chart template or its own indicators. What is on
-//! the charts is not in it: a chartbook keeps its own symbols and link groups,
-//! and taking a template gives them to the charts by where they sit.
+//! the charts is not in it: a chartbook keeps its own symbols and whether
+//! each chart is linked, and taking a template gives them to the charts by
+//! where they sit.
 //!
 //! A chartbook remembers the template it was made from or saved as, and stays
 //! on it. A change to its arrangement goes into the template and from there to
@@ -26,7 +27,7 @@
 
 use std::collections::HashMap;
 
-use omacharts_engine::{Indicator, LinkGroup};
+use omacharts_engine::Indicator;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -362,16 +363,12 @@ pub fn origins(before: &[u32], layout: &Node) -> Vec<Origin> {
 
 /// Give a stored chartbook a template's arrangement, in place.
 ///
-/// The book keeps what is on its charts. Each chart keeps its symbol, link
-/// group and the rest of its own settings: by `origins` when they are given,
-/// and otherwise by position. A chart the book had nothing for
-/// is a copy of the chart it was split off, or of the focused one, with no
-/// drawings of its own, and goes on its link group the way any new chart
-/// does: `rail`'s, the group of the book's rail, when that is
-/// on one, and otherwise the group of the chart it was copied from. On
-/// another group than that chart's, it takes the symbol that group shows:
-/// `shows`, what the group shows wherever its charts are, or failing that
-/// what it shows in this book. Charts left over go. Its resolution is the template's,
+/// The book keeps what is on its charts. Each chart keeps its symbol,
+/// whether it is linked and the rest of its own settings: by `origins` when
+/// they are given, and otherwise by position. A chart the book had nothing
+/// for is a copy of the chart it was split off, or of the focused one, with
+/// no drawings of its own, and is linked, as any new chart is: it shows
+/// `shows`, the window's symbol, when there is one. Charts left over go. Its resolution is the template's,
 /// when the template has one, and so is what it draws: its chart template when
 /// that still exists, read as it is now, and otherwise the indicators the
 /// template was saved with.
@@ -385,8 +382,7 @@ pub fn apply(
     charts: &[Template],
     next_id: &mut u32,
     origins: Option<&[Origin]>,
-    rail: LinkGroup,
-    shows: Option<&(String, Option<String>)>,
+    shows: Option<&links::Shown>,
 ) -> bool {
     if !sound(shape) {
         return false;
@@ -425,15 +421,9 @@ pub fn apply(
             // drawings: see `cli::charts::copy_pane`.
             pane["drawing_uid"] = json!(gtk::glib::uuid_string_random().to_string());
             pane["drawings"] = json!([]);
-            let copied = had[old].link();
-            let link = links::for_new_chart(rail, Some(copied));
-            if link != copied {
-                links::set_group(&mut pane, link);
-                let group = link.resolved(rail);
-                let shown = shows.cloned().or_else(|| links::shown_by(had.iter().map(|chart| (rail, chart)), group));
-                if let Some((symbol, suffix)) = shown {
-                    Chart::take(&mut pane, &symbol, suffix.as_deref());
-                }
+            links::set_linked(&mut pane, true);
+            if let Some((symbol, suffix)) = shows {
+                Chart::take(&mut pane, symbol, suffix.as_deref());
             }
         }
         match slot.template.and_then(|id| charts.iter().find(|t| t.id == id)) {
@@ -474,8 +464,8 @@ pub fn apply(
 }
 
 /// Bring every book on template `id` but the one at `except` to `shape`. How
-/// many it changed. `rail` is the group of a book's rail, which a chart the
-/// template adds to it goes on.
+/// many it changed. `shows` is the window's symbol, which a chart the
+/// template adds shows.
 pub fn follow(
     books: &mut [Value],
     id: u32,
@@ -483,18 +473,9 @@ pub fn follow(
     charts: &[Template],
     except: Option<usize>,
     origins: Option<&[Origin]>,
-    rail: &dyn Fn(&Value) -> LinkGroup,
+    shows: Option<&links::Shown>,
 ) -> usize {
     let mut next_id = next_pane(books);
-    // Each book's rail's group, and what it shows across every book, read
-    // before any book changes.
-    let groups: Vec<(LinkGroup, Option<links::Shown>)> = books
-        .iter()
-        .map(|book| {
-            let group = rail(book);
-            (group, links::shown_by(links::charts(books), group))
-        })
-        .collect();
     let mut changed = 0;
     for (at, book) in books.iter_mut().enumerate() {
         if Some(at) == except || linked(book) != Some(id) {
@@ -508,8 +489,7 @@ pub fn follow(
         // Following is not taking: a chart that filled the window, and is
         // still there, still fills it when the book is opened.
         let maximized = book["maximized"].clone();
-        let (group, shows) = groups.get(at).cloned().unwrap_or_default();
-        if apply(book, shape, charts, &mut next_id, origins, group, shows.as_ref()) {
+        if apply(book, shape, charts, &mut next_id, origins, shows) {
             if leaves(book).iter().any(|id| maximized.as_u64() == Some(u64::from(*id))) {
                 book["maximized"] = maximized;
             }
@@ -537,19 +517,26 @@ pub struct Carried {
 ///
 /// Nothing at all when the book is on no template, or its arrangement is
 /// still exactly the template's — which is every save that changed a symbol,
-/// a resolution or a link group. `before` is the book's charts as they were,
-/// in layout order, so the others change the way it did.
+/// a resolution or a link. `before` is the book's charts as they were, in
+/// layout order, so the others change the way it did. `shows` is the
+/// window's symbol, which a chart added to another book shows.
 ///
 /// The window calls this as it writes its arrangement down, and a command
 /// as it writes its own, so a chart split from either reaches the same books
 /// the same way.
-pub fn carry(store: &Store, books: &mut [Value], at: usize, before: &[u32]) -> usize {
-    carry_out(store, books, at, before).map_or(0, |carried| carried.changed)
+pub fn carry(store: &Store, books: &mut [Value], at: usize, before: &[u32], shows: Option<&links::Shown>) -> usize {
+    carry_out(store, books, at, before, shows).map_or(0, |carried| carried.changed)
 }
 
 /// [`carry`], saying what it carried for [`follow_carried`] to take to the
 /// books of every other window. Nothing when the template did not change.
-pub fn carry_out(store: &Store, books: &mut [Value], at: usize, before: &[u32]) -> Option<Carried> {
+pub fn carry_out(
+    store: &Store,
+    books: &mut [Value],
+    at: usize,
+    before: &[u32],
+    shows: Option<&links::Shown>,
+) -> Option<Carried> {
     let id = books.get(at).and_then(linked)?;
     let template = get(store, id)?;
     let book = books.get(at)?;
@@ -567,17 +554,18 @@ pub fn carry_out(store: &Store, books: &mut [Value], at: usize, before: &[u32]) 
     };
     replace(store, id, shape.clone());
     let charts = crate::templates::all(store);
-    let changed = follow(books, id, &shape, &charts, Some(at), origins.as_deref(), &crate::links::rail_of);
+    let changed = follow(books, id, &shape, &charts, Some(at), origins.as_deref(), shows);
     Some(Carried { template: id, origins, changed })
 }
 
 /// Bring the books of another window on the template `carried` changed to
 /// what it holds now, the way the books of the window that changed it
-/// went. How many changed.
-pub fn follow_carried(store: &Store, books: &mut [Value], carried: &Carried) -> usize {
+/// went, a chart added showing `shows`, that window's symbol. How many
+/// changed.
+pub fn follow_carried(store: &Store, books: &mut [Value], carried: &Carried, shows: Option<&links::Shown>) -> usize {
     let Some(template) = get(store, carried.template) else { return 0 };
     let charts = crate::templates::all(store);
-    follow(books, carried.template, &template.shape, &charts, None, carried.origins.as_deref(), &crate::links::rail_of)
+    follow(books, carried.template, &template.shape, &charts, None, carried.origins.as_deref(), shows)
 }
 
 /// The ids of a stored book's charts, in layout order.
@@ -604,7 +592,7 @@ mod tests {
         json!({
             "id": id, "symbol": symbol, "timeframe": "1D", "indicators": indicators,
             "template": template, "bar_style": "candles", "session": "regular",
-            "show_grid": true, "link": 0, "drawing_uid": format!("uid-{id}"),
+            "show_grid": true, "linked": false, "drawing_uid": format!("uid-{id}"),
             "drawings": [{"marker": id}],
         })
     }
@@ -665,7 +653,7 @@ mod tests {
 
         let mut book = single("SPY");
         let mut next = 100;
-        assert!(apply(&mut book, &saved, &[volume_template()], &mut next, None, LinkGroup::Unlinked, None));
+        assert!(apply(&mut book, &saved, &[volume_template()], &mut next, None, None));
         assert_eq!(capture(&book).unwrap(), Shape {
             // Position 1 is on the chart template, and draws it as it is now.
             panes: vec![
@@ -683,40 +671,23 @@ mod tests {
         assert!(book["maximized"].is_null(), "a chart of the old arrangement still fills the window");
     }
 
-    /// A chart a template adds is a new chart: it goes on the group of the
-    /// book's rail, taking what that group shows, and with the
-    /// rail on none it stays on the group of the chart it was copied from.
+    /// A chart a template adds is a new chart: linked, and showing the
+    /// window's symbol when there is one. The charts the book had keep
+    /// theirs.
     #[test]
-    fn a_chart_a_template_adds_goes_on_the_rails_group() {
+    fn a_chart_a_template_adds_is_linked_and_shows_the_windows_symbol() {
         let saved = capture(&grid(["A", "B", "C", "D"])).unwrap();
-        let groups = |book: &Value| -> Vec<LinkGroup> {
-            let rail = crate::links::rail_of(book);
-            in_order(book).unwrap().1.iter().map(|chart| chart.group_in(rail)).collect()
-        };
-
-        // The rail drives Group 2, which the book's NQ chart is on: every
-        // chart added follows the rail, and shows NQ.
+        let linked = |book: &Value| -> Vec<bool> { in_order(book).unwrap().1.iter().map(|chart| chart.linked()).collect() };
         let mut book = single("SPY");
-        book["panes"].as_array_mut().unwrap().push(pane(6, "NQ", json!([]), None));
-        book["panes"][1]["link"] = json!(2);
-        book["layout"] = json!({"split": {"horizontal": true, "ratio": 0.5, "first": {"leaf": 5}, "second": {"leaf": 6}}});
-        assert!(apply(&mut book, &saved, &[], &mut 100, None, LinkGroup::Group(2), None));
-        assert_eq!(groups(&book)[..2], [LinkGroup::Unlinked, LinkGroup::Group(2)], "the charts it had keep theirs");
-        assert_eq!(groups(&book)[2..], [LinkGroup::Group(2), LinkGroup::Group(2)]);
+        let window = ("NQ".to_string(), None);
+        assert!(apply(&mut book, &saved, &[], &mut 100, None, Some(&window)));
+        assert_eq!(linked(&book), [false, true, true, true], "the chart it had keeps its own");
         assert_eq!(symbols(&book), ["SPY", "NQ", "NQ", "NQ"]);
 
-        // The rail on none: a copy of a Group 3 chart stays on Group 3.
+        // No symbol to show: a copy of the chart it was split from.
         let mut book = single("ES");
-        book["panes"][0]["link"] = json!(3);
-        assert!(apply(&mut book, &saved, &[], &mut 100, None, LinkGroup::Unlinked, None));
-        assert_eq!(groups(&book), [LinkGroup::Group(3); 4]);
+        assert!(apply(&mut book, &saved, &[], &mut 100, None, None));
         assert_eq!(symbols(&book), ["ES", "ES", "ES", "ES"]);
-
-        // A group whose charts are all in other books: what it shows there.
-        let mut book = single("SPY");
-        let elsewhere = ("GC".to_string(), None);
-        assert!(apply(&mut book, &saved, &[], &mut 100, None, LinkGroup::Group(5), Some(&elsewhere)));
-        assert_eq!(symbols(&book), ["SPY", "GC", "GC", "GC"]);
     }
 
     /// A book taking a template keeps its charts by where they sit.
@@ -725,7 +696,7 @@ mod tests {
         let saved = capture(&grid(["A", "B", "C", "D"])).unwrap();
         let mut book = grid(["W", "X", "Y", "Z"]);
         let mut next = 100;
-        assert!(apply(&mut book, &saved, &[], &mut next, None, LinkGroup::Unlinked, None));
+        assert!(apply(&mut book, &saved, &[], &mut next, None, None));
         assert_eq!(symbols(&book), ["W", "X", "Y", "Z"]);
 
         // Fewer positions: the charts past the end go, and the focus stays
@@ -737,7 +708,7 @@ mod tests {
             "panes": [pane(1, "A", json!([]), None), pane(2, "B", json!([]), None)],
         }))
         .unwrap();
-        assert!(apply(&mut book, &two, &[], &mut next, None, LinkGroup::Unlinked, None));
+        assert!(apply(&mut book, &two, &[], &mut next, None, None));
         assert_eq!(symbols(&book), ["W", "X"]);
         let focused = book["focused"].as_u64().unwrap() as u32;
         assert!(in_order(&book).unwrap().0.leaves().contains(&focused));
@@ -755,7 +726,7 @@ mod tests {
             "panes": [pane(1, "AAPL", json!([]), None), pane(2, "MSFT", json!([]), None)],
         });
         let mut next = 50;
-        assert!(apply(&mut book, &saved, &[], &mut next, None, LinkGroup::Unlinked, None));
+        assert!(apply(&mut book, &saved, &[], &mut next, None, None));
         assert_eq!(symbols(&book), ["AAPL", "MSFT", "MSFT", "MSFT"]);
         let (_, ordered) = in_order(&book).unwrap();
         assert_eq!(ordered[1]["drawings"], json!([{"marker": 2}]), "a kept chart lost its drawings");
@@ -771,7 +742,7 @@ mod tests {
         let mut saved = capture(&single("A")).unwrap();
         saved.panes[0] = Slot { template: Some(7), indicators: vec![Indicator::new(1, IndicatorKind::Macd)], timeframe: None, compare: None };
         let mut book = single("SPY");
-        assert!(apply(&mut book, &saved, &[volume_template()], &mut 10, None, LinkGroup::Unlinked, None));
+        assert!(apply(&mut book, &saved, &[volume_template()], &mut 10, None, None));
         let pane = &book["panes"][0];
         assert!(pane["template"].is_null());
         assert_eq!(pane["indicators"][0]["kind"], json!("macd"));
@@ -784,13 +755,13 @@ mod tests {
         let broken = Shape { layout: Node::leaf(3), panes: vec![Slot { template: None, indicators: vec![], timeframe: None, compare: None }] };
         let mut book = single("SPY");
         let before = book.clone();
-        assert!(!apply(&mut book, &broken, &[], &mut 10, None, LinkGroup::Unlinked, None));
+        assert!(!apply(&mut book, &broken, &[], &mut 10, None, None));
         assert_eq!(book, before);
 
         let mut orphan = json!({"layout": {"leaf": 9}, "focused": 9, "panes": [pane(1, "A", json!([]), None)]});
         assert!(capture(&orphan).is_none());
         let good = capture(&single("A")).unwrap();
-        assert!(!apply(&mut orphan, &good, &[], &mut 10, None, LinkGroup::Unlinked, None));
+        assert!(!apply(&mut orphan, &good, &[], &mut 10, None, None));
     }
 
     #[test]
@@ -849,7 +820,7 @@ mod tests {
         set_link(&mut books[2], Some(4));
         assert_eq!(usage(&books, 3), 2);
 
-        let changed = follow(&mut books, 3, &shape, &[], Some(0), None, &|_| LinkGroup::Unlinked);
+        let changed = follow(&mut books, 3, &shape, &[], Some(0), None, None);
         assert_eq!(changed, 1);
         assert_eq!(symbols(&books[0]), ["ONE"], "the book saved from was changed");
         assert_eq!(symbols(&books[1]), ["TWO"; 4]);
@@ -907,7 +878,7 @@ mod tests {
         books[0]["panes"].as_array_mut().unwrap().push(pane(9, "A", json!([]), None));
         assert_eq!(origins(&before, &in_order(&books[0]).unwrap().0), [Origin::Was(0), Origin::Beside(0), Origin::Was(1)]);
 
-        assert_eq!(carry(&store, &mut books, 0, &before), 1);
+        assert_eq!(carry(&store, &mut books, 0, &before, None), 1);
         assert_eq!(symbols(&books[1]), ["X", "X", "Y"]);
         assert_eq!(get(&store, template.id).unwrap().shape.panes.len(), 3, "the template did not take the change");
 
@@ -916,7 +887,7 @@ mod tests {
         books[0]["layout"] = json!({"split": {"horizontal": true, "ratio": 0.5,
             "first": {"leaf": 9}, "second": {"leaf": 2}}});
         books[0]["panes"].as_array_mut().unwrap().retain(|p| p["id"] != json!(1));
-        assert_eq!(carry(&store, &mut books, 0, &before), 1);
+        assert_eq!(carry(&store, &mut books, 0, &before, None), 1);
         assert_eq!(symbols(&books[1]), ["X", "Y"]);
 
         // A divider dragged, and an indicator added: same charts, new shape.
@@ -924,7 +895,7 @@ mod tests {
         books[0]["layout"]["split"]["ratio"] = json!(0.25);
         let second = books[0]["panes"].as_array_mut().unwrap().iter_mut().find(|p| p["id"] == json!(2)).unwrap();
         second["indicators"] = rsi();
-        assert_eq!(carry(&store, &mut books, 0, &before), 1);
+        assert_eq!(carry(&store, &mut books, 0, &before, None), 1);
         assert_eq!(books[1]["layout"]["split"]["ratio"], json!(0.25));
         assert_eq!(symbols(&books[1]), ["X", "Y"]);
         let (_, ordered) = in_order(&books[1]).unwrap();
@@ -933,7 +904,7 @@ mod tests {
         // A new symbol is not an arrangement: nothing to carry.
         books[0]["panes"][0]["symbol"] = json!("QQQ");
         let before = leaves(&books[0]);
-        assert_eq!(carry(&store, &mut books, 0, &before), 0);
+        assert_eq!(carry(&store, &mut books, 0, &before, None), 0);
         assert_eq!(symbols(&books[1]), ["X", "Y"]);
     }
 
@@ -948,10 +919,10 @@ mod tests {
         set_link(&mut books[0], Some(template.id));
         set_link(&mut books[1], Some(template.id));
         books[0]["layout"]["split"]["ratio"] = json!(0.4012);
-        assert_eq!(carry(&store, &mut books, 0, &[1, 2]), 0);
+        assert_eq!(carry(&store, &mut books, 0, &[1, 2], None), 0);
         assert_eq!(get(&store, template.id).unwrap().shape, template.shape);
         books[0]["layout"]["split"]["ratio"] = json!(0.43);
-        assert_eq!(carry(&store, &mut books, 0, &[1, 2]), 1);
+        assert_eq!(carry(&store, &mut books, 0, &[1, 2], None), 1);
     }
 
     fn timeframes(book: &Value) -> Vec<String> {
@@ -979,7 +950,7 @@ mod tests {
         let template = create(&store, "Pair", capture(&books[0]).unwrap());
         set_link(&mut books[0], Some(template.id));
         set_link(&mut books[1], Some(template.id));
-        assert!(apply(&mut books[1], &shape, &[], &mut 50, None, LinkGroup::Unlinked, None));
+        assert!(apply(&mut books[1], &shape, &[], &mut 50, None, None));
         assert_eq!(timeframes(&books[1]), ["1D", "1h", "1D", "1D"]);
 
         // A resolution changed on the open book reaches the closed one at the
@@ -988,15 +959,15 @@ mod tests {
         set_link(&mut books[0], Some(template.id));
         set_link(&mut books[1], Some(template.id));
         books[0]["panes"][1]["timeframe"] = json!("15m");
-        assert_eq!(carry(&store, &mut books, 0, &[1, 2]), 1);
+        assert_eq!(carry(&store, &mut books, 0, &[1, 2], None), 1);
         assert_eq!(timeframes(&books[1]), ["1D", "15m"]);
         assert_eq!(symbols(&books[1]), ["X", "Y"]);
         // And the other way, from what was the closed one.
         books[1]["panes"][0]["timeframe"] = json!("1W");
-        assert_eq!(carry(&store, &mut books, 1, &[3, 4]), 1);
+        assert_eq!(carry(&store, &mut books, 1, &[3, 4], None), 1);
         assert_eq!(timeframes(&books[0]), ["1W", "15m"]);
         // Carried once: the book it reached has nothing left to carry back.
-        assert_eq!(carry(&store, &mut books, 0, &[1, 2]), 0);
+        assert_eq!(carry(&store, &mut books, 0, &[1, 2], None), 0);
     }
 
     /// A template saved before resolutions were part of one leaves every
@@ -1014,12 +985,12 @@ mod tests {
 
         let mut books = vec![pair((1, "A"), (2, "B")), pair((3, "X"), (4, "Y"))];
         books[0]["panes"][0]["timeframe"] = json!("1h");
-        assert!(apply(&mut books[0], &template.shape, &[], &mut 50, None, LinkGroup::Unlinked, None));
+        assert!(apply(&mut books[0], &template.shape, &[], &mut 50, None, None));
         assert_eq!(timeframes(&books[0]), ["1h", "1D"]);
 
         set_link(&mut books[0], Some(1));
         set_link(&mut books[1], Some(1));
-        assert_eq!(carry(&store, &mut books, 0, &[1, 2]), 0, "opening an old one rewrote the others");
+        assert_eq!(carry(&store, &mut books, 0, &[1, 2], None), 0, "opening an old one rewrote the others");
         assert_eq!(timeframes(&books[1]), ["1D", "1D"]);
     }
 
@@ -1038,7 +1009,7 @@ mod tests {
 
         let mut book = pair((3, "X"), (4, "Y"));
         book["panes"][0]["compare"] = json!({"symbols": [{"symbol": "NQ"}]});
-        assert!(apply(&mut book, &shape, &[], &mut 50, None, LinkGroup::Unlinked, None));
+        assert!(apply(&mut book, &shape, &[], &mut 50, None, None));
         assert!(capture(&book).unwrap().same(&shape), "the book did not take the comparison");
         assert_eq!(book["panes"][1]["compare"]["symbols"][0]["symbol"], "GC");
         assert_eq!(book["panes"][0]["compare"], json!({}), "the first chart compares nothing now");
@@ -1047,7 +1018,7 @@ mod tests {
         old.panes.iter_mut().for_each(|slot| slot.compare = None);
         let mut kept = pair((5, "X"), (6, "Y"));
         kept["panes"][0]["compare"] = json!({"symbols": [{"symbol": "NQ"}]});
-        assert!(apply(&mut kept, &old, &[], &mut 60, None, LinkGroup::Unlinked, None));
+        assert!(apply(&mut kept, &old, &[], &mut 60, None, None));
         assert_eq!(kept["panes"][0]["compare"]["symbols"][0]["symbol"], "NQ");
         assert!(capture(&kept).unwrap().same(&old));
     }
@@ -1058,10 +1029,10 @@ mod tests {
         let store = Store::memory().unwrap();
         let mut books = vec![pair((1, "A"), (2, "B")), pair((3, "X"), (4, "Y"))];
         books[0]["layout"]["split"]["ratio"] = json!(0.2);
-        assert_eq!(carry(&store, &mut books, 0, &[1, 2]), 0);
+        assert_eq!(carry(&store, &mut books, 0, &[1, 2], None), 0);
         set_link(&mut books[0], Some(42));
         set_link(&mut books[1], Some(42));
-        assert_eq!(carry(&store, &mut books, 0, &[1, 2]), 0);
+        assert_eq!(carry(&store, &mut books, 0, &[1, 2], None), 0);
         assert_eq!(books[1]["layout"]["split"]["ratio"], json!(0.5));
     }
 
@@ -1076,7 +1047,7 @@ mod tests {
         set_link(&mut books[0], Some(template.id));
         set_link(&mut books[1], Some(template.id));
         books[0]["panes"][1]["indicators"] = rsi();
-        assert_eq!(carry(&store, &mut books, 0, &[]), 1);
+        assert_eq!(carry(&store, &mut books, 0, &[], None), 1);
         assert_eq!(symbols(&books[1]), ["X", "Y"]);
         let (_, ordered) = in_order(&books[1]).unwrap();
         assert_eq!(ordered.iter().map(|p| p["id"].clone()).collect::<Vec<_>>(), [json!(3), json!(4)]);
@@ -1095,12 +1066,12 @@ mod tests {
         set_link(&mut books[1], Some(template.id));
         books[1]["maximized"] = json!(4);
         books[0]["layout"]["split"]["ratio"] = json!(0.3);
-        assert_eq!(carry(&store, &mut books, 0, &[1, 2]), 1);
+        assert_eq!(carry(&store, &mut books, 0, &[1, 2], None), 1);
         assert_eq!(books[1]["maximized"], json!(4));
 
         books[0]["layout"] = json!({"leaf": 1});
         books[0]["panes"].as_array_mut().unwrap().retain(|p| p["id"] == json!(1));
-        assert_eq!(carry(&store, &mut books, 0, &[1, 2]), 1);
+        assert_eq!(carry(&store, &mut books, 0, &[1, 2], None), 1);
         assert!(books[1]["maximized"].is_null());
     }
 

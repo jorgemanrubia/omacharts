@@ -1,100 +1,91 @@
-//! The link group a chart or a watchlist is on: the dot that shows it, and
-//! the picker behind the dot.
+//! The chain in a chart's corner: whether the chart is linked to its
+//! window's symbol, and the button that links or unlinks it.
 //!
-//! One mark for both, because they are one idea: a chart in Group 3 and a
-//! rail driving Group 3 should be seen to belong together across the
-//! window, and the only way to see that is for them to wear the same mark.
-//! A chain, solid in the group's colour: the colour is how the others are
-//! found at a glance. Unlinked is the same chain as an outline, with nothing
-//! inside it.
+//! A chain solid in the theme's accent, quietened, for a linked chart, and
+//! the same chain as an empty outline for an unlinked one. Clicking it
+//! toggles.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk::prelude::*;
-use gtk::{gio, glib};
-use omacharts_engine::link::{self, ChartLink, LinkGroup};
-use omacharts_engine::Theme;
 
-/// A group's dot, on a button that opens the picker.
+/// What a chart's chain says while it is linked, and while it is not.
+pub const LINKED_TIP: &str = "Linked to the window's symbol · click to unlink";
+pub const UNLINKED_TIP: &str = "Unlinked: keeps its own symbol · click to link";
+
+/// A chart's chain, on a button that toggles it.
 pub struct LinkDot {
-    pub button: gtk::MenuButton,
-    link: Rc<Cell<ChartLink>>,
-    /// The group's colour against the theme in force, resolved by whoever
-    /// has the theme and handed in: the dot is drawn on every frame, and
-    /// the theme it comes from changes far more rarely.
-    colour: Rc<RefCell<Option<String>>>,
+    pub button: gtk::Button,
+    linked: Rc<Cell<bool>>,
+    /// The chain's colour against the theme in force, handed in by whoever
+    /// has the theme: the chain is drawn on every frame, and the theme it
+    /// comes from changes far more rarely.
+    colour: Rc<RefCell<String>>,
 }
 
 impl LinkDot {
-    /// `kind` names what it is the group of, for the tooltip: "Chart" or
-    /// "Watchlist".
-    pub fn new(kind: &'static str) -> LinkDot {
-        let link = Rc::new(Cell::new(ChartLink::default()));
-        let colour: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
-        let button = gtk::MenuButton::new();
-        button.set_child(Some(&dot(colour.clone())));
+    pub fn new() -> LinkDot {
+        let linked = Rc::new(Cell::new(true));
+        let colour: Rc<RefCell<String>> = Rc::new(RefCell::new(String::new()));
+        let button = gtk::Button::new();
+        button.set_child(Some(&chain(linked.clone(), colour.clone())));
         button.add_css_class("flat");
         button.add_css_class("legend-link");
         button.set_valign(gtk::Align::Center);
-        // A MenuButton draws a chevron beside whatever it is given unless it
-        // is told not to, and a dot with an arrow under it reads as a
-        // dropdown rather than as the mark it is.
-        button.set_always_show_arrow(false);
-        button.connect_active_notify(|button| match button.is_active() {
-            true => button.add_css_class("open"),
-            false => button.remove_css_class("open"),
-        });
-        // SAFETY: stored and read back as the same type, under a key only
-        // this module uses.
-        unsafe { button.set_data(KIND, kind) };
-        let made = LinkDot { button, link, colour };
-        made.set(LinkGroup::Unlinked, None);
+        let made = LinkDot { button, linked, colour };
+        made.set(true);
         made
     }
 
-    /// What it shows, as chosen: Watchlist rather than the group it means.
-    pub fn link(&self) -> ChartLink {
-        self.link.get()
+    pub fn linked(&self) -> bool {
+        self.linked.get()
     }
 
-    /// Show `link`, drawn in `colour`: the colour of the group it puts the
-    /// chart in, which for Watchlist is the rail's, and nothing for a chart
-    /// in no group.
-    ///
-    /// A chart in no group is quiet: no dot at all until the pointer is over
-    /// the chart or the rail, so a chart that links to nothing looks as it
-    /// always did.
-    pub fn set(&self, link: impl Into<ChartLink>, colour: Option<String>) {
-        let link = link.into();
-        self.link.set(link);
-        let quiet = colour.is_none();
-        *self.colour.borrow_mut() = colour;
-        // SAFETY: only `new` writes this key, with this type.
-        let kind = unsafe { self.button.data::<&'static str>(KIND).map(|kind| *kind.as_ref()) }.unwrap_or("Link");
-        self.button.set_tooltip_text(Some(&format!("{kind} link group: {}", link.label())));
-        match !quiet {
+    /// Show the chart as linked or not. An unlinked chart's chain is the
+    /// quieter of the two.
+    pub fn set(&self, linked: bool) {
+        self.linked.set(linked);
+        self.button.set_tooltip_text(Some(if linked { LINKED_TIP } else { UNLINKED_TIP }));
+        match linked {
             true => self.button.remove_css_class("quiet"),
             false => self.button.add_css_class("quiet"),
         }
-        if let Some(dot) = self.button.child() {
-            dot.queue_draw();
+        self.redraw();
+    }
+
+    /// Draw the chain in `colour` from now on: see
+    /// [`omacharts_engine::link::chain_colour`].
+    pub fn set_colour(&self, colour: String) {
+        if *self.colour.borrow() != colour {
+            *self.colour.borrow_mut() = colour;
+            self.redraw();
+        }
+    }
+
+    fn redraw(&self) {
+        if let Some(chain) = self.button.child() {
+            chain.queue_draw();
         }
     }
 }
 
-const KIND: &str = "omacharts-link-kind";
+impl Default for LinkDot {
+    fn default() -> LinkDot {
+        LinkDot::new()
+    }
+}
 
-/// The mark itself: a chain solid in the group's colour, or for a chart in
-/// no group the same chain as an outline in the legend's own colour, which
-/// dims with it.
-fn dot(colour: Rc<RefCell<Option<String>>>) -> gtk::DrawingArea {
+/// The mark itself: solid in the chain's colour when linked, or an outline
+/// in the legend's own colour, which dims with it, when not.
+fn chain(linked: Rc<Cell<bool>>, colour: Rc<RefCell<String>>) -> gtk::DrawingArea {
     let area = gtk::DrawingArea::new();
     area.set_content_width(18);
     area.set_content_height(18);
     area.set_draw_func(move |area, cr, width, height| {
-        let colour = colour.borrow().clone();
-        draw_chain(cr, area, width as f64, height as f64, colour.as_deref(), 1.0);
+        let colour = colour.borrow();
+        let solid = (linked.get() && !colour.is_empty()).then_some(colour.as_str());
+        draw_chain(cr, area, width as f64, height as f64, solid, 1.0);
     });
     area
 }
@@ -162,235 +153,21 @@ fn rounded(cr: &gtk::cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
     cr.close_path();
 }
 
-/// A group picker as a menu: its model, and the rows that stand in for the
-/// model's items.
-///
-/// Rows of our own rather than the menu's, because a row has to show the
-/// group's colour and a menu's row shows text alone: GTK draws an item's
-/// icon only when it has no label, and takes no markup in one. So each item
-/// names a widget, which is a row drawn the way the menu draws its own —
-/// the same height, padding, hover and tick — with the dot in it.
-pub struct Picker {
-    pub menu: gio::Menu,
-    pub rows: Vec<(String, gtk::Widget)>,
-}
-
-impl Picker {
-    /// Hand the rows to the popover showing [`Picker::menu`].
-    pub fn fill(self, popover: &gtk::PopoverMenu) {
-        for (id, row) in &self.rows {
-            popover.add_child(row, id);
-        }
-    }
-}
-
-/// The picker's rows, with the tick on `current` when there is one: the
-/// same rows on the dot, in the chart menu, on a chartbook's tab and in the
-/// rail. Unlinked, then Watchlist when `watchlist` is the group of the rail
-/// it would follow, then every group, each in a section of its own. A
-/// rail's picker has no Watchlist: it is what Watchlist follows. `chosen` is
-/// told the choice picked, once the menu has closed.
-pub fn picker(
-    theme: &Theme,
-    current: Option<ChartLink>,
-    watchlist: Option<LinkGroup>,
-    chosen: Rc<dyn Fn(ChartLink)>,
-) -> Picker {
-    let menu = gio::Menu::new();
-    let (way_out, rail, groups) = (gio::Menu::new(), gio::Menu::new(), gio::Menu::new());
-    let mut rows = Vec::new();
-    for choice in link::CHART_LINKS {
-        let colour = match choice {
-            ChartLink::Watchlist => match watchlist {
-                Some(rail) => rail.colour(theme),
-                None => continue,
-            },
-            ChartLink::Group(group) => group.colour(theme),
-        };
-        let id = format!("link-group-{}", choice.key());
-        let item = gio::MenuItem::new(None, None);
-        item.set_attribute_value("custom", Some(&id.to_variant()));
-        match choice {
-            ChartLink::Watchlist => rail.append_item(&item),
-            ChartLink::Group(group) if group.is_linked() => groups.append_item(&item),
-            ChartLink::Group(_) => way_out.append_item(&item),
-        }
-        rows.push((id, pick_row(choice, colour, current == Some(choice), chosen.clone())));
-    }
-    menu.append_section(None, &way_out);
-    if rail.n_items() > 0 {
-        menu.append_section(None, &rail);
-    }
-    menu.append_section(None, &groups);
-    Picker { menu, rows }
-}
-
-/// One row: the tick when it is the choice in force, the chain of the group
-/// it puts a chart in, and its name.
-fn pick_row(choice: ChartLink, colour: Option<String>, current: bool, chosen: Rc<dyn Fn(ChartLink)>) -> gtk::Widget {
-    let tick = gtk::Image::from_icon_name("object-select-symbolic");
-    tick.add_css_class("link-pick-tick");
-    tick.set_opacity(if current { 1.0 } else { 0.0 });
-
-    let dot = gtk::DrawingArea::new();
-    dot.set_content_width(16);
-    dot.set_content_height(16);
-    dot.set_valign(gtk::Align::Center);
-    dot.set_draw_func(move |area, cr, width, height| {
-        draw_chain(cr, area, width as f64, height as f64, colour.as_deref(), 0.7);
-    });
-
-    let label = gtk::Label::new(Some(&choice.label()));
-    label.set_xalign(0.0);
-    label.set_hexpand(true);
-
-    let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    line.append(&tick);
-    line.append(&dot);
-    line.append(&label);
-
-    let row = gtk::Button::new();
-    row.set_child(Some(&line));
-    row.add_css_class("flat");
-    row.add_css_class("link-pick");
-    row.set_tooltip_text(None);
-    row.connect_clicked(move |row| {
-        // Closed first and then picked, as the menu's own rows are: what
-        // picking does may rebuild the thing the menu was opened from.
-        if let Some(popover) = row.ancestor(gtk::Popover::static_type()).and_downcast::<gtk::Popover>() {
-            popover.popdown();
-        }
-        let chosen = chosen.clone();
-        glib::idle_add_local_once(move || chosen(choice));
-    });
-    row.upcast()
-}
-
-/// Give `dot` its picker, built afresh each time it opens so it wears the
-/// theme in force, with the tick on the choice `current` names then and a
-/// Watchlist row when `watchlist` names the rail's group, as for
-/// [`picker`]. `chosen` is told the choice picked. No theme, which is a
-/// window that has gone, opens nothing.
-pub fn wire(
-    dot: &LinkDot,
-    theme: impl Fn() -> Option<Theme> + 'static,
-    current: impl Fn() -> ChartLink + 'static,
-    watchlist: impl Fn() -> Option<LinkGroup> + 'static,
-    chosen: impl Fn(ChartLink) + 'static,
-) {
-    let chosen: Rc<dyn Fn(ChartLink)> = Rc::new(chosen);
-    dot.button.set_create_popup_func(move |button| {
-        let Some(theme) = theme() else { return };
-        let picker = picker(&theme, Some(current()), watchlist(), chosen.clone());
-        crate::ui::menus::set_model(button, &picker.menu);
-        if let Some(popover) = button.popover().and_downcast::<gtk::PopoverMenu>() {
-            picker.fill(&popover);
-        }
-    });
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn every_group_is_a_row_and_unlinked_heads_them() {
+    fn a_chain_says_whether_it_is_linked_and_is_quiet_only_when_not() {
         crate::ui::on_gtk(|| {
-            let theme = omacharts_engine::theme::builtin_themes()[0].clone();
-            let picked = Rc::new(Cell::new(None));
-            let told = picked.clone();
-            let picker =
-                picker(&theme, Some(LinkGroup::Group(2).into()), None, Rc::new(move |group| told.set(Some(group))));
-            let ids: Vec<String> = (0..picker.menu.n_items())
-                .filter_map(|at| picker.menu.item_link(at, gio::MENU_LINK_SECTION))
-                .flat_map(|section| {
-                    (0..section.n_items())
-                        .filter_map(|at| {
-                            section
-                                .item_attribute_value(at, "custom", Some(glib::VariantTy::STRING))
-                                .and_then(|value| value.get::<String>())
-                        })
-                        .collect::<Vec<_>>()
-                })
-                .collect();
-            assert_eq!(ids.len(), link::ALL.len());
-            assert_eq!(ids[0], "link-group-unlinked", "the way out first");
-            assert_eq!(ids[10], "link-group-10");
-            assert_eq!(picker.rows.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>(), ids, "a row for every item");
-            // The tick is on the group in force and nowhere else.
-            let ticked: Vec<bool> = picker
-                .rows
-                .iter()
-                .map(|(_, row)| {
-                    let line = row.first_child().expect("its line");
-                    line.first_child().expect("the tick").opacity() > 0.5
-                })
-                .collect();
-            assert_eq!(ticked.iter().position(|on| *on), Some(2));
-            assert_eq!(ticked.iter().filter(|on| **on).count(), 1);
-        });
-    }
-
-    #[test]
-    fn a_dot_says_its_group_and_is_quiet_only_when_unlinked() {
-        crate::ui::on_gtk(|| {
-            let dot = LinkDot::new("Chart");
-            assert!(dot.button.has_css_class("quiet"));
-            dot.set(LinkGroup::Group(4), Some("#123456".into()));
-            assert_eq!(dot.link(), LinkGroup::Group(4).into());
+            let dot = LinkDot::new();
+            assert!(dot.linked(), "a new chart is linked");
             assert!(!dot.button.has_css_class("quiet"));
-            assert_eq!(dot.button.tooltip_text().as_deref(), Some("Chart link group: Group 4"));
-        });
-    }
-
-    /// The ids of a picker's items, section by section.
-    fn sections(picker: &Picker) -> Vec<Vec<String>> {
-        (0..picker.menu.n_items())
-            .filter_map(|at| picker.menu.item_link(at, gio::MENU_LINK_SECTION))
-            .map(|section| {
-                (0..section.n_items())
-                    .filter_map(|at| {
-                        section
-                            .item_attribute_value(at, "custom", Some(glib::VariantTy::STRING))
-                            .and_then(|value| value.get::<String>())
-                    })
-                    .collect()
-            })
-            .collect()
-    }
-
-    #[test]
-    fn a_charts_picker_has_watchlist_in_a_section_between_unlinked_and_the_groups() {
-        crate::ui::on_gtk(|| {
-            let theme = omacharts_engine::theme::builtin_themes()[0].clone();
-            let picker = picker(&theme, Some(ChartLink::Watchlist), Some(LinkGroup::Group(3)), Rc::new(|_| {}));
-            let found = sections(&picker);
-            assert_eq!(found.len(), 3);
-            assert_eq!(found[0], ["link-group-unlinked"]);
-            assert_eq!(found[1], ["link-group-watchlist"]);
-            assert_eq!(found[2].len(), usize::from(link::GROUP_COUNT));
-            let ticked = picker.rows.iter().position(|(_, row)| row.first_child().unwrap().first_child().unwrap().opacity() > 0.5);
-            assert_eq!(ticked, Some(1), "the tick on Watchlist");
-            // A rail's picker: no Watchlist, and no empty section for it.
-            let rail = picker_for_rail(&theme);
-            assert_eq!(sections(&rail).len(), 2);
-            assert!(rail.rows.iter().all(|(id, _)| id != "link-group-watchlist"));
-        });
-    }
-
-    fn picker_for_rail(theme: &Theme) -> Picker {
-        picker(theme, Some(LinkGroup::Unlinked.into()), None, Rc::new(|_| {}))
-    }
-
-    #[test]
-    fn a_dot_on_watchlist_says_so_and_is_quiet_while_the_rail_is_on_none() {
-        crate::ui::on_gtk(|| {
-            let dot = LinkDot::new("Chart");
-            dot.set(ChartLink::Watchlist, None);
+            assert_eq!(dot.button.tooltip_text().as_deref(), Some(LINKED_TIP));
+            dot.set(false);
+            assert!(!dot.linked());
             assert!(dot.button.has_css_class("quiet"));
-            assert_eq!(dot.button.tooltip_text().as_deref(), Some("Chart link group: Watchlist"));
-            dot.set(ChartLink::Watchlist, Some("#123456".into()));
-            assert!(!dot.button.has_css_class("quiet"));
+            assert_eq!(dot.button.tooltip_text().as_deref(), Some(UNLINKED_TIP));
         });
     }
 }

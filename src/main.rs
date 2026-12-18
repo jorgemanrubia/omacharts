@@ -342,15 +342,6 @@ fn run() -> glib::ExitCode {
                                 code = glib::ExitCode::from(cli::EXIT_NOT_FOUND);
                             }
                         }
-                        // In a rail a click in which moves no chart, which is
-                        // not success: every chart kept its symbol.
-                        Err(NotShown::Unlinked(book)) => {
-                            command_line.printerr_literal(&format!(
-                                "omacharts: {named} not shown; the rail of chartbook {book:?} is linked to no \
-                                 group, so it moves no chart. Link it with `omacharts rail link 1`\n"
-                            ));
-                            code = glib::ExitCode::from(cli::EXIT_REFUSED);
-                        }
                         Ok(()) => {}
                     }
                 }

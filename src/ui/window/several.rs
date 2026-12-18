@@ -1,5 +1,5 @@
 //! A window among several: its title, the Windows submenu, copying it,
-//! renaming it, closing it and writing it down.
+//! closing it and writing it down.
 //!
 //! What a window is written down as is [`crate::windows`]'s; what the app
 //! does with all of them, opening them at launch and keeping them on the
@@ -19,67 +19,30 @@ use crate::windows::{self, Id};
 /// The Windows submenu's heading in the main menu.
 pub const WINDOWS_MENU: &str = "Windows";
 
-/// What the rename dialog's field says while it is empty.
-pub const AUTOMATIC_TITLE_HINT: &str = "Leave empty to use the current symbol as the window title";
-
 impl Window {
     /// Which window this is among those written down.
     pub fn window_id(&self) -> Id {
         self.id.get()
     }
 
-    /// What the window is called: its own title, or the symbol of the
-    /// focused chart in the chartbook showing, as the chart's header writes
-    /// it.
+    /// What the window is called: its symbol, as a chart's header writes
+    /// it, which every linked chart in it shows.
     pub fn title(&self) -> String {
-        self.custom_title.borrow().clone().unwrap_or_else(|| self.automatic_title())
-    }
-
-    /// The symbol of the focused chart, or one still being found, as its
-    /// header writes it: "ES", not "ESH7", and no resolution.
-    fn automatic_title(&self) -> String {
-        let panes = self.panes.borrow();
-        let focused = panes.iter().find(|pane| pane.id == self.focused.get()).or_else(|| panes.first());
-        let named = focused.map(|pane| {
-            let (symbol, suffix) = super::stored_symbol(pane.instrument.borrow().as_ref(), pane.pending.borrow().as_ref());
-            windows::spell(&symbol, suffix.as_deref())
-        });
-        named.filter(|named| !named.is_empty()).unwrap_or_else(|| windows::UNTITLED.to_string())
+        match self.symbol.borrow().as_ref() {
+            Some((symbol, suffix)) if !symbol.is_empty() => windows::spell(symbol, suffix.as_deref()),
+            _ => windows::UNTITLED.to_string(),
+        }
     }
 
     /// Put the title on the window, where Hyprland's switcher, the bar and
     /// window rules read it, and in every Windows submenu, when it changed.
-    /// Cheap enough to ask after anything that may have moved it: the focus,
-    /// a symbol, the chartbook showing.
+    /// Cheap enough to ask after anything that may have moved it.
     pub(super) fn retitle(&self) {
         let title = self.title();
         if self.window.title().as_deref() != Some(title.as_str()) {
             self.window.set_title(Some(&title));
             self.shared.windows_changed();
         }
-    }
-
-    /// Give the window `title` as its own, or with `None` (or nothing but
-    /// spaces) go back to naming it after its focused chart.
-    pub fn rename(self: &Rc<Self>, title: Option<&str>) {
-        let title = title.map(str::trim).filter(|title| !title.is_empty()).map(String::from);
-        if *self.custom_title.borrow() == title {
-            return;
-        }
-        *self.custom_title.borrow_mut() = title;
-        self.retitle();
-        self.save_workspace();
-    }
-
-    /// Rename window…: the window's own title, asked for in a dialog. The
-    /// field is empty while the window has none, and saved empty goes back
-    /// to the automatic title.
-    pub fn ask_window_title(self: &Rc<Self>) {
-        let current = self.custom_title.borrow().clone().unwrap_or_default();
-        let this = self.clone();
-        crate::ui::preferences::ask_window_title(&self.window, &current, AUTOMATIC_TITLE_HINT, move |chosen| {
-            this.rename(Some(&chosen));
-        });
     }
 
     /// Bring this window to the front, which makes it the one used last.
@@ -95,7 +58,7 @@ impl Window {
     }
 
     /// Write the window down: `workspace`, its chartbooks, when given, and
-    /// always what else it keeps of its own: its title, which of the rail,
+    /// always what else it keeps of its own: its symbol, which of the rail,
     /// the drawing tools and the trading panel are out, its feeds and the
     /// account it trades in. Nothing once it has been closed for good.
     pub(super) fn write_down(&self, workspace: Option<Value>) {
@@ -108,7 +71,11 @@ impl Window {
             if let Some(workspace) = workspace {
                 entry["workspace"] = workspace;
             }
-            entry["title"] = json!(*self.custom_title.borrow());
+            windows::set_symbol(entry, self.symbol.borrow().as_ref());
+            // A title of its own, from the builds that had them, is no title.
+            if let Some(fields) = entry.as_object_mut() {
+                fields.remove("title");
+            }
             entry["feeds"] = json!(*self.feed_order.borrow());
             entry["trades_with"] = json!(*self.trades_with.borrow());
             if let Some(rail) = rail {
@@ -184,25 +151,16 @@ impl Window {
     // -- New window --------------------------------------------------------
 
     /// New window: a copy of this one, opened beside it. The same
-    /// chartbooks on the same templates, the same symbols and the same rail,
-    /// charting from the same feeds and trading in the same account; never
-    /// its title, so two windows are not both called the same by name. Each
-    /// link group its charts and rails are in becomes the next one no chart
-    /// and no rail uses, so what moved together still does, and never with
-    /// this window. Out of groups, the rest are Unlinked, and the copy says
-    /// so.
+    /// chartbooks on the same templates, the same symbols, the same symbol
+    /// of its own and the same rail, charting from the same feeds and
+    /// trading in the same account. Change the copy's symbol and it goes its
+    /// own way: no window's symbol ever reaches another.
     pub fn new_window(self: &Rc<Self>) -> Option<Rc<Window>> {
         let app = self.window.application().and_downcast::<adw::Application>()?;
-        // Every window as it is now, for the groups in use.
-        for window in self.shared.windows() {
-            window.save_workspace();
-        }
+        self.save_workspace();
         let mut entry = windows::entry(&self.store, self.window_id())?;
         let id = self.shared.new_window_id();
         entry["id"] = json!(id);
-        entry["title"] = Value::Null;
-        let used = windows::groups_in_use(&self.store);
-        let unlinked = windows::regroup(&mut entry["workspace"], &used);
         // Each chart its own name among the drawings, as a copied chart is.
         fresh_names(&mut entry["workspace"]);
         let mut all = windows::entries(&self.store);
@@ -213,57 +171,24 @@ impl Window {
             self.feeds.borrow().iter().map(|feed| feed.provider.clone()).collect();
         let copy = Window::build_for(&app, &self.shared, providers, Some(id));
         copy.window.present();
-        if unlinked != (0, 0) {
-            copy.say_out_of_groups(unlinked);
-        }
         Some(copy)
-    }
-
-    /// Say, in the window, how many of its charts and rails are on no group
-    /// for want of a free one.
-    fn say_out_of_groups(&self, (charts, rails): (usize, usize)) {
-        let counted = |n: usize, one: &str, many: &str| match n {
-            1 => format!("a {one}"),
-            n => format!("{n} {many}"),
-        };
-        let what = match (charts, rails) {
-            (0, rails) => counted(rails, "sidebar", "sidebars"),
-            (charts, 0) => counted(charts, "chart", "charts"),
-            (charts, rails) => format!("{} and {}", counted(charts, "chart", "charts"), counted(rails, "sidebar", "sidebars")),
-        };
-        let (groups, are) = match charts + rails {
-            1 => ("No link group was free", "is"),
-            _ => ("No link groups were free", "are"),
-        };
-        let text = format!("{groups}, so {what} in this window {are} Unlinked");
-        self.say(crate::log_words::note("Windows", text.clone()));
-        #[cfg(test)]
-        self.toasted.borrow_mut().push(text.clone());
-        self.ensure_toasts();
-        if let Some(toasts) = self.trade.toasts.borrow().as_ref() {
-            let toast = adw::Toast::new(&text);
-            toast.set_timeout(8);
-            toasts.add_toast(toast);
-        }
-    }
-
-    /// What the window has said in a toast of its own.
-    #[cfg(test)]
-    fn toasts_said(&self) -> Vec<String> {
-        self.toasted.borrow().clone()
     }
 
     // -- the menu ----------------------------------------------------------
 
-    /// The Windows submenu: New window, Rename window… and Close window,
-    /// then every window open by its title, this one checked.
+    /// The Windows submenu: New window and Close window; Link all charts
+    /// and Unlink all charts, for every chartbook of this window; then
+    /// every window open by its title, this one checked.
     pub(super) fn windows_menu(&self) -> gio::Menu {
         let menu = gio::Menu::new();
         let acts = gio::Menu::new();
         shortcuts::append(&acts, "New window", "win.new-window");
-        shortcuts::append(&acts, "Rename window…", "win.rename-window");
         shortcuts::append(&acts, "Close window", "win.close-window");
         menu.append_section(None, &acts);
+        let link = gio::Menu::new();
+        shortcuts::append(&link, "Link all charts", "win.link-window");
+        shortcuts::append(&link, "Unlink all charts", "win.unlink-window");
+        menu.append_section(None, &link);
         menu.append_section(None, &self.window_list);
         menu
     }
@@ -292,14 +217,22 @@ impl Window {
         });
         self.window.add_action(&new);
 
-        let rename = gio::SimpleAction::new("rename-window", None);
-        let this = Rc::downgrade(self);
-        rename.connect_activate(move |_, _| {
-            if let Some(this) = this.upgrade() {
-                this.ask_window_title();
-            }
-        });
-        self.window.add_action(&rename);
+        // Linking: every chart in the chartbook on screen, from its tab, or
+        // in every chartbook of the window, from this submenu.
+        for (name, linked, whole) in
+            [("link-book", true, false), ("unlink-book", false, false), ("link-window", true, true), ("unlink-window", false, true)]
+        {
+            let action = gio::SimpleAction::new(name, None);
+            let this = Rc::downgrade(self);
+            action.connect_activate(move |_, _| {
+                let Some(this) = this.upgrade() else { return };
+                match whole {
+                    true => this.link_window(linked),
+                    false => this.link_book(linked),
+                }
+            });
+            self.window.add_action(&action);
+        }
 
         let close = gio::SimpleAction::new("close-window", None);
         let shown = self.window.downgrade();
@@ -355,7 +288,6 @@ mod tests {
     use crate::store::Store;
     use crate::ui::window::trade::tests::FROZEN_AT;
     use crate::ui::Shared;
-    use omacharts_engine::LinkGroup;
 
     fn app() -> adw::Application {
         let _ = adw::init();
@@ -370,11 +302,6 @@ mod tests {
         Window::build_with(app, shared, vec![synthetic()])
     }
 
-    fn chart(window: &Rc<Window>, symbol: &str) {
-        let instrument = window.index.find(symbol, None).expect("a symbol the inventory has");
-        window.show_in(&window.focused_pane(), instrument);
-    }
-
     /// Run a command at `window`, as a terminal would with it used last.
     fn command(window: &Rc<Window>, words: &[&str]) -> crate::cli::Outcome {
         let args: Vec<String> = std::iter::once("omacharts").chain(words.iter().copied()).map(String::from).collect();
@@ -382,65 +309,72 @@ mod tests {
         crate::cli::run(&args, &window.store, Some(live), &crate::cli::Here)
     }
 
-    /// A window with no title of its own is named after its focused chart,
-    /// and follows it: a new symbol, another chart focused. A title of its
-    /// own wins, and taking it away, or giving it nothing but spaces, goes
-    /// back to the symbol. Only the title of its own is written down.
+    /// What chart `at` of the chartbook on screen shows.
+    fn shown(window: &Window, at: usize) -> String {
+        let id = window.layout.borrow().leaves()[at];
+        window.pane(id).and_then(|pane| pane.instrument.borrow().as_ref().map(|i| i.symbol.clone())).unwrap_or_default()
+    }
+
+    /// The symbols of the charts of stored chartbook `at` of a window, as
+    /// written into it while it is not on screen.
+    fn kept(window: &Window, at: usize) -> Vec<String> {
+        window.books.borrow()[at].panes.iter().map(|pane| pane.symbol.clone()).collect()
+    }
+
+    /// A window is called by its symbol, and follows it: a symbol picked in
+    /// the sidebar or on a linked chart. An unlinked chart focused or
+    /// changed leaves it alone. The symbol is written down with the window.
     #[test]
-    fn a_window_is_named_after_its_focused_chart_until_it_is_given_a_name() {
+    fn a_window_is_named_after_its_symbol() {
         crate::ui::on_gtk(|| {
             let store = Rc::new(Store::memory().expect("a store"));
             let app = app();
             let shared = Shared::new(store.clone());
             let window = open(&app, &shared);
-            chart(&window, "ES");
+            let find = |symbol: &str| window.index.find(symbol, None).expect(symbol);
+            window.show(find("ES"));
             assert_eq!(window.title(), "ES");
             assert_eq!(window.window.title().as_deref(), Some("ES"), "Hyprland reads it off the window");
 
             window.split_focused(true);
-            chart(&window, "NQ");
-            assert_eq!(window.window.title().as_deref(), Some("NQ"), "the chart split off has the focus");
-            let first = window.layout.borrow().leaves()[0];
-            window.focus(first);
-            assert_eq!(window.window.title().as_deref(), Some("ES"), "focusing another chart retitles");
+            assert_eq!(shown(&window, 1), "ES", "a new chart is linked, on the window's symbol");
+            window.set_linked(window.focused.get(), false);
+            window.show(find("NQ"));
+            assert_eq!(window.title(), "ES", "an unlinked chart is not the window");
+            assert_eq!(shown(&window, 0), "ES");
 
-            window.rename(Some("Indices"));
-            assert_eq!(window.window.title().as_deref(), Some("Indices"));
-            chart(&window, "GC");
-            assert_eq!(window.title(), "Indices", "its own title stays whatever it charts");
-            let entry = windows::entry(&store, window.window_id()).expect("written down");
-            assert_eq!(entry["title"], "Indices");
-
-            window.rename(Some("   "));
+            assert!(window.show_from_rail(find("GC")));
             assert_eq!(window.title(), "GC");
+            assert_eq!((shown(&window, 0), shown(&window, 1)), ("GC".into(), "NQ".into()), "the unlinked chart stays put");
             let entry = windows::entry(&store, window.window_id()).expect("written down");
-            assert!(entry["title"].is_null(), "an automatic title is worked out, not written: {entry}");
+            assert_eq!(entry["symbol"], "GC");
+            assert!(entry.get("title").is_none(), "no title of its own: {entry}");
+
+            // Linking takes the window's symbol.
+            window.set_linked(window.focused.get(), true);
+            assert_eq!(shown(&window, 1), "GC");
         });
     }
 
     /// Quitting keeps every window, closing one of several forgets it, and
     /// the last window closing is kept like a quit. The next launch opens
-    /// every window kept, each with its chartbooks and its title, and the
-    /// one used last is used last again.
+    /// every window kept, each with its chartbooks, its symbol and which of
+    /// its charts are linked, and the one used last is used last again.
     #[test]
     fn quitting_keeps_every_window_and_close_window_forgets_one() {
         crate::ui::on_gtk(|| {
             let store = Rc::new(Store::memory().expect("a store"));
             let app = app();
             let shared = Shared::new(store.clone());
-            // Unlinked, as windows opened from scratch both start on Group
-            // 1, and three windows showing three symbols on one group is
-            // not a state anything leaves them in.
             let first = open(&app, &shared);
-            first.link_book(LinkGroup::Unlinked);
-            chart(&first, "ES");
+            let find = |symbol: &str| first.index.find(symbol, None).expect(symbol);
+            first.show(find("ES"));
+            first.split_focused(true);
+            first.set_linked(first.focused.get(), false);
             let second = open(&app, &shared);
-            second.link_book(LinkGroup::Unlinked);
-            chart(&second, "NQ");
-            second.rename(Some("Tech"));
+            second.show(find("NQ"));
             let third = open(&app, &shared);
-            third.link_book(LinkGroup::Unlinked);
-            chart(&third, "GC");
+            third.show(find("GC"));
             assert_ne!(first.window_id(), second.window_id());
             assert_eq!(windows::entries(&store).len(), 3, "written down as they open");
 
@@ -468,8 +402,9 @@ mod tests {
             let again = Shared::new(store.clone());
             let last = again.open_windows_with(|shared, id| Window::build_for(&app, shared, vec![synthetic()], id));
             let open = again.windows();
-            assert_eq!(open.iter().map(|window| window.title()).collect::<Vec<_>>(), ["ES", "Tech"]);
-            assert_eq!(open[1].custom_title.borrow().as_deref(), Some("Tech"));
+            assert_eq!(open.iter().map(|window| window.title()).collect::<Vec<_>>(), ["ES", "NQ"]);
+            let linked: Vec<bool> = open[0].layout.borrow().leaves().iter().map(|id| open[0].pane(*id).unwrap().linked()).collect();
+            assert_eq!(linked, [true, false], "which charts are linked comes back");
             assert_eq!(last.map(|window| window.window_id()), Some(second.window_id()), "the one used last");
 
             // The last window closing by itself is a quit, not a forgetting.
@@ -479,128 +414,115 @@ mod tests {
         });
     }
 
-    /// New window is a copy, on groups of its own: what moved together in
-    /// the original moves together in the copy, on a group nobody else is
-    /// on, and never with the original. No title of its own comes with it;
-    /// the feeds and the rail do.
+    /// New window is a copy, its symbol included; changing the copy's
+    /// symbol leaves the original alone, and the feeds and the rail come
+    /// with it.
     #[test]
-    fn a_new_window_is_a_copy_on_groups_of_its_own() {
+    fn a_new_window_is_a_copy_that_goes_its_own_way() {
         crate::ui::on_gtk(|| {
             let store = Rc::new(Store::memory().expect("a store"));
             let app = app();
             let shared = Shared::new(store.clone());
             let window = open(&app, &shared);
-            chart(&window, "ES");
+            let find = |symbol: &str| window.index.find(symbol, None).expect(symbol);
+            window.show(find("ES"));
             window.split_focused(true);
             window.split_focused(false);
             let ids = window.layout.borrow().leaves();
-            window.set_pane_group(ids[0], LinkGroup::Group(1));
-            window.set_pane_group(ids[1], LinkGroup::Group(1));
-            window.set_pane_group(ids[2], LinkGroup::Unlinked);
-            window.rename(Some("ES"));
-            window.save_workspace();
-            let used = windows::groups_in_use(&store);
+            window.set_linked(ids[2], false);
 
             let copy = window.new_window().expect("a copy");
             assert_eq!(shared.windows().len(), 2);
-            assert!(copy.custom_title.borrow().is_none(), "never its title");
-            assert_eq!(copy.title(), "ES", "named after the same chart");
+            assert_eq!(copy.title(), "ES", "the same symbol");
             assert_eq!(copy.layout.borrow().leaves().len(), 3, "the same arrangement");
-            let groups: Vec<LinkGroup> = copy.layout.borrow().leaves().iter().map(|id| copy.pane(*id).unwrap().group()).collect();
-            assert_eq!(groups[0], groups[1], "what moved together still does");
-            assert!(groups[0].is_linked() && !used.contains(&groups[0]), "on a group nobody was on: {groups:?} {used:?}");
-            assert_eq!(groups[2], LinkGroup::Unlinked);
-            assert_eq!(copy.rail_group(), groups[0], "the rail moves with the charts it moved");
-            assert_eq!(window.rail_group(), LinkGroup::Group(1), "and the original's stays");
+            let linked: Vec<bool> = copy.layout.borrow().leaves().iter().map(|id| copy.pane(*id).unwrap().linked()).collect();
+            assert_eq!(linked, [true, true, false]);
             let feeds = |window: &Window| window.feeds().iter().map(|feed| feed.provider.id().to_string()).collect::<Vec<_>>();
             assert_eq!(feeds(&copy), feeds(&window), "the same feeds");
             let uid = |window: &Window, at: usize| window.pane(window.layout.borrow().leaves()[at]).unwrap().uid.borrow().clone();
             assert_ne!(uid(&copy, 0), uid(&window, 0), "a name of its own among the drawings");
 
-            // Moving the copy's group leaves the original alone.
-            let gc = copy.index.find("GC", None).expect("GC");
-            copy.show_in(&copy.focused_pane(), gc.clone());
-            let first = copy.pane(copy.layout.borrow().leaves()[0]).unwrap();
-            copy.show_in(&first, gc);
-            assert!(window.pane(ids[0]).unwrap().instrument.borrow().as_ref().is_some_and(|shown| shown.symbol == "ES"));
-            assert!(copy.toasts_said().is_empty(), "groups to spare: nothing to say");
+            assert!(copy.show_from_rail(find("NQ")));
+            assert_eq!(copy.title(), "NQ");
+            assert_eq!((shown(&copy, 0), shown(&copy, 1), shown(&copy, 2)), ("NQ".into(), "NQ".into(), "ES".into()));
+            assert_eq!((window.title(), shown(&window, 0)), ("ES".into(), "ES".into()), "the original is not touched");
         });
     }
 
-    /// Out of free groups, the rest of the copy is Unlinked, and the copy
-    /// says so.
+    /// Two windows, ES and NQ, two chartbooks each: a click in either
+    /// sidebar moves its own window's linked charts, on screen and in the
+    /// chartbook not showing, and nothing in the other window; an unlinked
+    /// chart stays put. Link all and Unlink all, from the tab and from the
+    /// Windows menu, reach what they say.
     #[test]
-    fn a_copy_with_no_groups_to_spare_says_so() {
-        crate::ui::on_gtk(|| {
-            let store = Rc::new(Store::memory().expect("a store"));
-            let app = app();
-            let shared = Shared::new(store.clone());
-            let window = open(&app, &shared);
-            chart(&window, "ES");
-            window.split_focused(true);
-            let ids = window.layout.borrow().leaves();
-            for (at, id) in ids.iter().enumerate() {
-                window.set_pane_group(*id, LinkGroup::Group(at as u8 + 1));
-            }
-            // Every other group taken by a rail, in a window kept from
-            // before.
-            let books: Vec<Value> = (3..=omacharts_engine::link::GROUP_COUNT)
-                .map(|n| json!({"rail_link": n, "panes": []}))
-                .collect();
-            windows::update(&store, 99, |entry| entry["workspace"] = json!({"books": books, "active": 0}));
-            let copy = window.new_window().expect("a copy");
-            let groups: Vec<LinkGroup> = copy.layout.borrow().leaves().iter().map(|id| copy.pane(*id).unwrap().group()).collect();
-            assert_eq!(groups, [LinkGroup::Unlinked, LinkGroup::Unlinked]);
-            assert_eq!(copy.rail_group(), LinkGroup::Unlinked);
-            assert_eq!(copy.toasts_said(), ["No link groups were free, so 2 charts and a sidebar in this window are Unlinked"]);
-        });
-    }
-
-    /// The ES window and its NQ copy, each on groups of its own: a click in
-    /// either rail moves only its own window, a chart that joins the other
-    /// window's group takes that group's symbol and goes with it from then
-    /// on, and a change to a chart template or a chartbook template reaches
-    /// both windows.
-    #[test]
-    fn groups_and_templates_reach_every_window() {
+    fn a_sidebar_click_moves_only_its_own_windows_linked_charts() {
         crate::ui::on_gtk(|| {
             let store = Rc::new(Store::memory().expect("a store"));
             let app = app();
             let shared = Shared::new(store.clone());
             let es = open(&app, &shared);
             let find = |symbol: &str| es.index.find(symbol, None).expect(symbol);
-            let shown = |window: &Window, at: usize| {
-                let id = window.layout.borrow().leaves()[at];
-                window.pane(id).and_then(|pane| pane.instrument.borrow().as_ref().map(|i| i.symbol.clone())).unwrap_or_default()
-            };
+            es.show(find("ES"));
+            es.split_focused(true);
+            es.open_chartbook("Two", None, None);
+            assert_eq!(shown(&es, 0), "ES", "a new chartbook's chart is linked");
+            es.activate_book(0);
+            let nq = es.new_window().expect("a copy");
+            nq.show_from_rail(find("NQ"));
+            // One chart of the ES window's first chartbook keeps its own.
+            let pinned = es.layout.borrow().leaves()[1];
+            es.set_linked(pinned, false);
+
+            assert!(es.show_from_rail(find("CL")));
+            assert_eq!((shown(&es, 0), shown(&es, 1)), ("CL".into(), "ES".into()), "the unlinked chart stays put");
+            assert_eq!(kept(&es, 1), ["CL"], "the chartbook not showing follows");
+            assert_eq!((shown(&nq, 0), shown(&nq, 1), kept(&nq, 1)[0].as_str()), ("NQ".into(), "NQ".into(), "NQ"));
+            assert!(nq.show_from_rail(find("GC")));
+            assert_eq!((shown(&es, 0), kept(&es, 1)[0].as_str()), ("CL".into(), "CL"), "nothing in the other window");
+            assert_eq!(kept(&nq, 1), ["GC"]);
+
+            // Unlink all from the tab, then the window moves alone.
+            es.link_book(false);
+            assert!(es.show_from_rail(find("SI")));
+            assert_eq!(shown(&es, 0), "CL");
+            assert_eq!(kept(&es, 1), ["SI"], "the other chartbook is still linked");
+            // Link all from the tab: every chart takes the window's symbol.
+            WidgetExt::activate_action(&es.window, "win.link-book", None).expect("the action");
+            assert_eq!((shown(&es, 0), shown(&es, 1)), ("SI".into(), "SI".into()));
+            // Unlink all and Link all for the whole window, from its menu.
+            WidgetExt::activate_action(&es.window, "win.unlink-window", None).expect("the action");
+            assert!(es.books.borrow()[1].panes.iter().all(|pane| !pane.linked));
+            assert!(es.panes.borrow().iter().all(|pane| !pane.linked()));
+            assert!(es.show_from_rail(find("ZB")));
+            assert_eq!((shown(&es, 0), kept(&es, 1)[0].as_str()), ("SI".into(), "SI"), "nothing linked, nothing moves");
+            assert_eq!(es.title(), "ZB", "the window's symbol moves all the same");
+            WidgetExt::activate_action(&es.window, "win.link-window", None).expect("the action");
+            assert_eq!((shown(&es, 0), shown(&es, 1), kept(&es, 1)[0].as_str()), ("ZB".into(), "ZB".into(), "ZB"));
+            assert_eq!(nq.title(), "GC");
+        });
+    }
+
+    /// A change to a chart template or a chartbook template reaches both
+    /// windows; a chart the template adds in the other window is linked,
+    /// on that window's own symbol.
+    #[test]
+    fn templates_reach_every_window() {
+        crate::ui::on_gtk(|| {
+            let store = Rc::new(Store::memory().expect("a store"));
+            let app = app();
+            let shared = Shared::new(store.clone());
+            let es = open(&app, &shared);
+            let find = |symbol: &str| es.index.find(symbol, None).expect(symbol);
             let rsi = vec![omacharts_engine::Indicator::new(1, omacharts_engine::IndicatorKind::Rsi)];
             let study = crate::templates::create_from(&store, "Study", rsi);
             es.put_on_template(&es.focused_pane(), Some(study.id));
             es.show(find("ES"));
             es.save_as_new_book_template("Pair");
             es.split_focused(true);
-            assert_eq!(es.rail_group(), LinkGroup::Group(1));
 
             let nq = es.new_window().expect("a copy");
-            nq.show(find("NQ"));
-            assert_eq!(nq.rail_group(), nq.focused_pane().group());
-            assert_ne!(nq.rail_group(), LinkGroup::Group(1));
-            assert_eq!((shown(&es, 0), shown(&es, 1)), ("ES".into(), "ES".into()), "NQ's group is not ES's");
-
-            // Rail clicks move only their own window.
-            assert!(es.show_from_rail(find("CL")));
-            assert_eq!((shown(&es, 0), shown(&nq, 0), shown(&nq, 1)), ("CL".into(), "NQ".into(), "NQ".into()));
-            assert!(nq.show_from_rail(find("GC")));
-            assert_eq!((shown(&es, 1), shown(&nq, 1)), ("CL".into(), "GC".into()));
-
-            // A chart of the NQ window joining Group 1 takes what it shows
-            // in the ES window, and moves with it.
-            let joiner = nq.layout.borrow().leaves()[1];
-            nq.set_pane_group(joiner, LinkGroup::Group(1));
-            assert_eq!(shown(&nq, 1), "CL", "joining takes the symbol from the other window");
-            assert!(es.show_from_rail(find("SI")));
-            assert_eq!((shown(&nq, 0), shown(&nq, 1)), ("GC".into(), "SI".into()));
-            assert!(windows::entry(&store, nq.window_id()).is_some_and(|entry| entry.to_string().contains("\"SI\"")), "written down");
+            nq.show_from_rail(find("NQ"));
+            assert_eq!((shown(&es, 0), shown(&es, 1)), ("ES".into(), "ES".into()));
 
             // A study added to the chart template reaches the copy's chart.
             let both = vec![
@@ -614,22 +536,24 @@ mod tests {
             assert!(!on_study(&nq).is_empty() && on_study(&nq).iter().all(|n| *n == 2), "{:?}", on_study(&nq));
 
             // A third chart split in the ES window's chartbook, on its
-            // chartbook template, comes to the NQ window's on it too, on the
-            // NQ window's own group and symbol.
+            // chartbook template, comes to the NQ window's on it too, linked
+            // and on the NQ window's own symbol.
             assert_eq!(nq.layout.borrow().leaves().len(), 2);
             es.split_focused(false);
             es.save_workspace();
             assert_eq!(nq.layout.borrow().leaves().len(), 3, "the copy's chartbook followed the template");
-            let added = nq.layout.borrow().leaves().iter().filter_map(|id| nq.pane(*id)).map(|pane| pane.group()).collect::<Vec<_>>();
-            assert!(added.iter().all(|group| *group != LinkGroup::Unlinked), "{added:?}");
+            assert!(nq.panes.borrow().iter().all(|pane| pane.linked()));
+            assert_eq!((shown(&nq, 0), shown(&nq, 1), shown(&nq, 2)), ("NQ".into(), "NQ".into(), "NQ".into()));
+            assert_eq!(shown(&es, 2), "ES");
         });
     }
 
-    /// A command at one window reaches the others: a symbol given to a chart
-    /// in a group moves that group's charts in every window, and the other
-    /// window is drawn again from what was written.
+    /// A command at one window acts on that window alone: a symbol given to
+    /// a linked chart is the window's, and moves its linked charts and
+    /// nothing in the other window. `windows symbol` and `windows link` do
+    /// what a sidebar click and the Windows menu do.
     #[test]
-    fn a_command_moves_a_group_in_every_window() {
+    fn a_command_moves_only_its_own_window() {
         crate::ui::on_gtk(|| {
             let store = Rc::new(Store::memory().expect("a store"));
             let app = app();
@@ -638,31 +562,36 @@ mod tests {
             let second = open(&app, &shared);
             let find = |symbol: &str| first.index.find(symbol, None).expect(symbol);
             first.show(find("ES"));
-            second.set_pane_group(second.focused.get(), LinkGroup::Group(3));
+            first.split_focused(true);
             second.show(find("NQ"));
-            assert_eq!(first.focused_pane().instrument.borrow().as_ref().map(|i| i.symbol.clone()).as_deref(), Some("ES"));
-            second.set_pane_group(second.focused.get(), LinkGroup::Group(1));
-            assert_eq!(second.focused_pane().instrument.borrow().as_ref().map(|i| i.symbol.clone()).as_deref(), Some("ES"), "joined");
 
             let out = command(&first, &["chart", "set", "--symbol", "CL"]);
             assert_eq!(out.code, 0, "{}", out.err);
-            assert!(out.out.contains("1 other chart in Group 1 now shows CL"), "{}", out.out);
-            let on_second = second.focused_pane().instrument.borrow().as_ref().map(|i| i.symbol.clone());
-            assert_eq!(on_second.as_deref(), Some("CL"), "the other window was drawn again");
+            assert!(out.out.contains("1 other linked chart in the window now shows CL"), "{}", out.out);
+            assert_eq!((shown(&first, 0), shown(&first, 1)), ("CL".into(), "CL".into()));
+            assert_eq!(first.title(), "CL");
+            assert_eq!(shown(&second, 0), "NQ", "the other window is not touched");
 
-            let listed = command(&first, &["links", "list", "--json"]);
+            let out = command(&second, &["windows", "symbol", "GC", "--json"]);
+            assert_eq!(out.code, 0, "{}", out.err);
+            let parsed: Value = serde_json::from_str(out.out.trim()).expect("json");
+            assert_eq!(parsed["symbol"], "GC");
+            assert_eq!((second.title(), shown(&second, 0)), ("GC".into(), "GC".into()));
+            assert_eq!(first.title(), "CL");
+
+            let out = command(&first, &["windows", "link", "off"]);
+            assert_eq!(out.code, 0, "{}", out.err);
+            assert!(first.panes.borrow().iter().all(|pane| !pane.linked()));
+            let listed = command(&first, &["chart", "list", "--json"]);
             let parsed: Value = serde_json::from_str(listed.out.trim()).expect("json");
-            let charts = parsed["groups"][0]["charts"].as_array().cloned().unwrap_or_default();
-            assert_eq!(charts.len(), 2, "{parsed}");
-            assert!(charts.iter().all(|chart| chart["window"]["id"].is_u64()), "named by window: {parsed}");
-            let rails = parsed["groups"][0]["rails"].as_array().cloned().unwrap_or_default();
-            assert_eq!(rails.len(), 2, "both windows' rails are on Group 1: {parsed}");
+            assert!(parsed["charts"].as_array().unwrap().iter().all(|chart| chart["linked"] == false), "{parsed}");
+            assert!(second.panes.borrow().iter().all(|pane| pane.linked()), "nor here");
         });
     }
 
-    /// The Windows submenu: its three rows, then every window open by its
-    /// title, this one checked; another picked is raised, and this one
-    /// stays checked.
+    /// The Windows submenu: New window and Close window, then Link all and
+    /// Unlink all, then every window open by its title, this one checked;
+    /// another picked is raised, and this one stays checked.
     #[test]
     fn the_windows_submenu_lists_every_window_with_this_one_checked() {
         crate::ui::on_gtk(|| {
@@ -670,25 +599,28 @@ mod tests {
             let app = app();
             let shared = Shared::new(store.clone());
             let first = open(&app, &shared);
-            chart(&first, "ES");
+            let find = |symbol: &str| first.index.find(symbol, None).expect(symbol);
+            first.show(find("ES"));
             let second = open(&app, &shared);
-            chart(&second, "NQ");
-            second.rename(Some("Big_Tech"));
+            second.show(find("NQ"));
 
             let menu = first.windows_menu();
-            assert_eq!(menu.n_items(), 2, "two sections");
-            let acts = menu.item_link(0, gio::MENU_LINK_SECTION).expect("the rows");
+            assert_eq!(menu.n_items(), 3, "three sections");
             let label = |model: &gio::MenuModel, at: i32| {
                 model.item_attribute_value(at, "label", None).and_then(|v| v.get::<String>()).unwrap_or_default()
             };
-            let rows: Vec<String> = (0..acts.n_items()).map(|at| label(&acts, at)).collect();
-            assert_eq!(rows, ["New window", "Rename window…", "Close window"]);
+            let rows = |at: i32| {
+                let section = menu.item_link(at, gio::MENU_LINK_SECTION).expect("a section");
+                (0..section.n_items()).map(|n| label(&section, n)).collect::<Vec<_>>()
+            };
+            assert_eq!(rows(0), ["New window", "Close window"]);
+            assert_eq!(rows(1), ["Link all charts", "Unlink all charts"]);
             assert_eq!(shortcuts::accel("win.new-window"), Some("<Ctrl><Alt><Shift>n"));
-            assert_eq!(shortcuts::accel("win.rename-window"), Some("<Ctrl><Alt><Shift>r"));
+            assert_eq!(shortcuts::accel("win.rename-window"), None, "no renaming a window");
 
-            let listed = menu.item_link(1, gio::MENU_LINK_SECTION).expect("the windows");
+            let listed = menu.item_link(2, gio::MENU_LINK_SECTION).expect("the windows");
             let names: Vec<String> = (0..listed.n_items()).map(|at| label(&listed, at)).collect();
-            assert_eq!(names, ["ES", "Big__Tech"], "an underscore is not a mnemonic");
+            assert_eq!(names, ["ES", "NQ"]);
             let target = |at: i32| {
                 listed.item_attribute_value(at, "target", None).and_then(|v| v.get::<String>()).unwrap_or_default()
             };
@@ -702,53 +634,56 @@ mod tests {
             assert_eq!(state(&first), Some(target(0)), "still this one");
 
             // Retitled, every window's list says so.
-            chart(&first, "GC");
-            let listed = second.windows_menu().item_link(1, gio::MENU_LINK_SECTION).expect("the windows");
+            first.show(find("GC"));
+            let listed = second.windows_menu().item_link(2, gio::MENU_LINK_SECTION).expect("the windows");
             assert_eq!(label(&listed, 0), "GC");
         });
     }
 
-    /// The commands: the windows listed, renamed and closed; `--window`
-    /// picks one when none is open; and with two windows, what a chart
-    /// command did names the window it did it in.
+    /// The commands: the windows listed with their symbols; `--window` picks
+    /// one when none is open; a title two windows share is refused, naming
+    /// both; and with two windows, what a chart command did names the
+    /// window it did it in.
     #[test]
-    fn the_windows_are_listed_renamed_and_named_from_the_command_line() {
+    fn the_windows_are_listed_and_named_from_the_command_line() {
         crate::ui::on_gtk(|| {
             let store = Rc::new(Store::memory().expect("a store"));
             let app = app();
             let shared = Shared::new(store.clone());
             let first = open(&app, &shared);
-            chart(&first, "ES");
+            let find = |symbol: &str| first.index.find(symbol, None).expect(symbol);
+            first.show(find("ES"));
             let alone = command(&first, &["chart", "list"]);
             assert!(!alone.out.contains("window"), "one window, nothing to tell apart: {}", alone.out);
             let second = open(&app, &shared);
-            chart(&second, "NQ");
+            second.show(find("NQ"));
 
             let listed = command(&first, &["windows", "list", "--json"]);
             let listed: serde_json::Value = serde_json::from_str(&listed.out).expect("json");
             let rows = listed["windows"].as_array().expect("windows");
             assert_eq!(rows.len(), 2);
-            assert_eq!(rows[0]["title"], "ES");
+            assert_eq!((rows[0]["title"].as_str(), rows[0]["symbol"].as_str()), (Some("ES"), Some("ES")));
             assert_eq!(rows[1]["title"], "NQ");
-            assert_eq!(rows[1]["custom"], false);
-
-            let renamed = command(&first, &["windows", "rename", &second.window_id().to_string(), "Tech"]);
-            assert_eq!(renamed.code, 0, "{}", renamed.err);
-            assert_eq!(second.title(), "Tech");
+            assert_eq!(rows[1]["linked"], 1);
+            assert_eq!(rows[1]["charts"], 1);
+            let text = command(&first, &["windows"]);
+            assert!(text.out.contains("1 of 1 linked"), "{}", text.out);
 
             // Named back with the chart it changed.
             let set = command(&second, &["chart", "set", "--resolution", "5m"]);
             assert_eq!(set.code, 0, "{}", set.err);
-            assert!(set.out.trim_end().ends_with(", window Tech"), "{}", set.out);
+            assert!(set.out.trim_end().ends_with(", window NQ"), "{}", set.out);
             let json = command(&second, &["chart", "set", "--resolution", "15m", "--json"]);
             let json: serde_json::Value = serde_json::from_str(&json.out).expect("json");
-            assert_eq!(json["window"]["title"], "Tech");
+            assert_eq!(json["window"]["title"], "NQ");
 
-            // A name two windows share is refused, naming both.
-            first.rename(Some("Tech"));
-            let both = command(&first, &["windows", "focus", "Tech"]);
+            // A title two windows share is refused, naming both.
+            first.show(find("NQ"));
+            let both = command(&first, &["windows", "focus", "nq"]);
             assert_eq!(both.code, crate::cli::EXIT_AMBIGUOUS);
             assert!(both.err.contains(&format!("id {}", first.window_id())) && both.err.contains(&format!("id {}", second.window_id())), "{}", both.err);
+            let gone = command(&first, &["windows", "rename", "1", "Tech"]);
+            assert_ne!(gone.code, 0, "no renaming a window");
 
             // With none open, `--window` picks among those written down.
             first.save_workspace();

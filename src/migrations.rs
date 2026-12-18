@@ -38,7 +38,7 @@ use rusqlite::{params, Connection};
 
 /// How far the migrations go. A database claiming more than this was written
 /// by a newer Omacharts than the one opening it.
-pub const LATEST: i32 = 15;
+pub const LATEST: i32 = 16;
 
 /// How far the market data file's own migrations go.
 pub const MARKET_LATEST: i32 = 6;
@@ -386,7 +386,167 @@ Migration {
     // arrangement, so a snapshot first.
     risky: true,
     step: Step::Rust(rails_link_to_a_group),
+},
+Migration {
+    version: 16,
+    name: "one symbol per window, and each chart linked to it or not",
+    // Link groups, and the link modes before them, go: each window has one
+    // symbol, and a chart is linked to it or not. Follow, any group and
+    // Watchlist are linked; Focus, Pinned and none are not. Each window
+    // starts on the symbol of the focused chart of its chartbook showing
+    // when that chart is linked, else of the first linked chart, else of the
+    // focused chart. The rails' groups and the windows' own titles go: a
+    // window is called by its symbol. With no list of windows written yet,
+    // the one workspace of before becomes window 1, and its row is left for
+    // an older build. Rewrites the stored arrangement, so a snapshot first.
+    risky: true,
+    step: Step::Rust(one_symbol_per_window),
 }];
+
+/// Version 16: see its entry. Linked charts that showed something else than
+/// the window's symbol show it from now on, which is said in the log.
+fn one_symbol_per_window(tx: &Connection) -> rusqlite::Result<()> {
+    use serde_json::{json, Value};
+    // Whether a chart written by any version before this one is linked.
+    fn truthy(link: &Value) -> bool {
+        match link {
+            Value::Bool(linked) => *linked,
+            Value::Number(n) => n.as_f64().is_some_and(|n| n >= 1.0),
+            Value::String(word) => {
+                let word = word.trim().to_ascii_lowercase();
+                match word.as_str() {
+                    "follow" | "watchlist" => true,
+                    other => other.strip_prefix("group").unwrap_or(other).trim().parse::<u32>().is_ok_and(|n| n >= 1),
+                }
+            }
+            _ => false,
+        }
+    }
+    fn linked(pane: &Value) -> bool {
+        match (pane.get("linked").filter(|v| !v.is_null()), pane.get("link").filter(|v| !v.is_null())) {
+            (Some(linked), _) => truthy(linked),
+            (None, Some(link)) => truthy(link),
+            // A chart with neither was on no group and in Focus mode alike.
+            (None, None) => false,
+        }
+    }
+    fn shown(pane: &Value) -> Option<(String, Option<String>)> {
+        let symbol = pane["symbol"].as_str().filter(|symbol| !symbol.is_empty())?;
+        Some((symbol.to_string(), pane["suffix"].as_str().map(String::from)))
+    }
+    // One window's entry, brought forward. How many linked charts now show
+    // the window's symbol in place of their own.
+    fn forward(entry: &mut Value) -> usize {
+        if let Some(fields) = entry.as_object_mut() {
+            fields.remove("title");
+        }
+        let workspace = &mut entry["workspace"];
+        let mut books: Vec<&mut Value> = match workspace.get("books").is_some() {
+            true => workspace["books"].as_array_mut().map(|books| books.iter_mut().collect()).unwrap_or_default(),
+            false if workspace.is_object() => vec![workspace],
+            false => Vec::new(),
+        };
+        for book in books.iter_mut().filter(|book| book.is_object()) {
+            if let Some(fields) = book.as_object_mut() {
+                fields.remove("rail_link");
+            }
+            for pane in book.get_mut("panes").and_then(Value::as_array_mut).into_iter().flatten() {
+                let Some(fields) = pane.as_object_mut() else { continue };
+                let was = linked(&Value::Object(fields.clone()));
+                fields.remove("link");
+                fields.insert("linked".to_string(), json!(was));
+            }
+        }
+        let active = entry["workspace"]["active"].as_u64().unwrap_or(0) as usize;
+        let books: Vec<Value> = match entry["workspace"]["books"].as_array() {
+            Some(books) => books.clone(),
+            None if entry["workspace"].is_object() => vec![entry["workspace"].clone()],
+            None => Vec::new(),
+        };
+        let focused = books.get(active.min(books.len().saturating_sub(1))).and_then(|book| {
+            let panes = book["panes"].as_array()?;
+            panes.iter().find(|pane| pane["id"].as_u64() == book["focused"].as_u64()).or_else(|| panes.first()).cloned()
+        });
+        let all = || books.iter().flat_map(|book| book["panes"].as_array().cloned().unwrap_or_default());
+        let symbol = match entry["symbol"].as_str().filter(|symbol| !symbol.is_empty()) {
+            Some(symbol) => Some((symbol.to_string(), entry["suffix"].as_str().map(String::from))),
+            None => focused
+                .as_ref()
+                .filter(|pane| linked(pane))
+                .and_then(shown)
+                .or_else(|| all().filter(linked).find_map(|pane| shown(&pane)))
+                .or_else(|| focused.as_ref().and_then(shown)),
+        };
+        let Some((symbol, suffix)) = symbol else { return 0 };
+        entry["symbol"] = json!(symbol);
+        entry["suffix"] = json!(suffix);
+        // Every linked chart shows the window's symbol from now on.
+        let mut moved = 0;
+        let workspace = &mut entry["workspace"];
+        let books: Vec<&mut Value> = match workspace.get("books").is_some() {
+            true => workspace["books"].as_array_mut().map(|books| books.iter_mut().collect()).unwrap_or_default(),
+            false if workspace.is_object() => vec![workspace],
+            false => Vec::new(),
+        };
+        for book in books {
+            for pane in book.get_mut("panes").and_then(Value::as_array_mut).into_iter().flatten() {
+                if pane["linked"] != json!(true) || shown(pane) == Some((symbol.clone(), suffix.clone())) {
+                    continue;
+                }
+                pane["symbol"] = json!(symbol);
+                pane["suffix"] = json!(suffix);
+                // What it traded goes with what it charted.
+                if let Some(fields) = pane.as_object_mut() {
+                    fields.remove("trading_symbol");
+                    fields.remove("trading_suffix");
+                }
+                moved += 1;
+            }
+        }
+        moved
+    }
+    let read = |key: &str| -> rusqlite::Result<Option<String>> {
+        match tx.query_row("SELECT value FROM main.settings WHERE key = ?1", [key], |row| row.get(0)) {
+            Ok(value) => Ok(Some(value)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(error) => Err(error),
+        }
+    };
+    let mut windows = match read("windows")? {
+        Some(json) => match serde_json::from_str::<Value>(&json) {
+            Ok(windows @ Value::Array(_)) => windows,
+            // A list nobody can read is left for the app, which reads it as
+            // no windows at all.
+            _ => return Ok(()),
+        },
+        None => match read("workspace")?.and_then(|json| serde_json::from_str::<Value>(&json).ok()) {
+            Some(workspace) if workspace.is_object() => json!([{ "id": 1, "workspace": workspace }]),
+            _ => return Ok(()),
+        },
+    };
+    let mut moved = Vec::new();
+    for entry in windows.as_array_mut().into_iter().flatten().filter(|entry| entry.is_object()) {
+        let charts = forward(entry);
+        if charts > 0 {
+            let name = entry["symbol"].as_str().unwrap_or_default().to_string();
+            moved.push(format!("{charts} in the {name} window"));
+        }
+    }
+    tx.execute(
+        "INSERT INTO main.settings (key, value) VALUES ('windows', ?1)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        [windows.to_string()],
+    )?;
+    if !moved.is_empty() {
+        let said = format!(
+            "Linked charts now show their window's symbol: {} changed to it, linked across chartbooks that showed different symbols",
+            moved.join(", ")
+        );
+        eprintln!("omacharts: {said}");
+        omacharts_engine::log::add(omacharts_engine::log::Entry::info("Settings", said));
+    }
+    Ok(())
+}
 
 /// Version 15: every stored chartbook, in every window and in the one
 /// workspace of the builds before several windows, gets `rail_link`, the
@@ -1149,7 +1309,7 @@ mod tests {
         for (key, value) in [("windows", windows), ("workspace", workspace), ("active_watchlist", "7"), ("other", "keep")] {
             conn.execute("INSERT INTO settings (key, value) VALUES (?1, ?2)", [key, value]).unwrap();
         }
-        run(&conn, None).unwrap();
+        apply(&conn, "main", &MIGRATIONS[..15], 15, None).unwrap();
         let read = |key: &str| -> serde_json::Value {
             let json: String = conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).unwrap();
             serde_json::from_str(&json).unwrap()
@@ -1162,6 +1322,87 @@ mod tests {
         assert!(read("windows")[1]["workspace"].is_null(), "a window with nothing written stays so");
         assert_eq!(read("workspace")["books"][0]["rail_link"], 0);
         assert!(conn.prepare("SELECT link_group FROM watchlists").is_err(), "the column is gone");
+    }
+
+    /// The settings at version 15 with `settings` written, carried to 16.
+    fn at_sixteen(settings: &[(&str, &str)]) -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute("ATTACH ':memory:' AS market", []).unwrap();
+        apply(&conn, MARKET, MARKET_MIGRATIONS, MARKET_LATEST, None).unwrap();
+        apply(&conn, "main", &MIGRATIONS[..15], 15, None).unwrap();
+        for (key, value) in settings {
+            conn.execute("INSERT INTO settings (key, value) VALUES (?1, ?2)", [key, value]).unwrap();
+        }
+        apply(&conn, "main", MIGRATIONS, 16, None).unwrap();
+        conn
+    }
+
+    fn setting(conn: &Connection, key: &str) -> serde_json::Value {
+        let json: String = conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).unwrap();
+        serde_json::from_str(&json).unwrap()
+    }
+
+    /// From main's link modes: Follow is linked, Focus and Pinned are not.
+    /// The one workspace of before becomes window 1, on its focused chart's
+    /// symbol when that is linked, and its own row is left as it was.
+    #[test]
+    fn the_link_modes_come_forward_linked_or_not() {
+        let workspace = r#"{"books": [
+            {"focused": 2, "rail_link": 1, "panes": [
+                {"id": 1, "symbol": "NQ", "link": "follow", "trading_symbol": "MNQ"},
+                {"id": 2, "symbol": "ES", "link": "follow"},
+                {"id": 3, "symbol": "SPY", "link": "pinned"}
+            ]},
+            {"focused": 4, "panes": [{"id": 4, "symbol": "CL", "link": "focus"}, {"id": 5, "symbol": "GC", "link": "follow"}]}
+        ], "active": 0}"#;
+        let conn = at_sixteen(&[("workspace", workspace)]);
+        let windows = setting(&conn, "windows");
+        let window = &windows[0];
+        assert_eq!(window["id"], 1);
+        assert_eq!((window["symbol"].as_str(), window["suffix"].as_str()), (Some("ES"), None));
+        let books = window["workspace"]["books"].as_array().unwrap();
+        assert!(books.iter().all(|book| book.get("rail_link").is_none()), "the rails' groups go");
+        let charts: Vec<(bool, &str)> = books
+            .iter()
+            .flat_map(|book| book["panes"].as_array().unwrap())
+            .map(|pane| (pane["linked"].as_bool().unwrap(), pane["symbol"].as_str().unwrap()))
+            .collect();
+        // The linked ones all show the window's symbol, across both books.
+        assert_eq!(charts, [(true, "ES"), (true, "ES"), (false, "SPY"), (false, "CL"), (true, "ES")]);
+        assert!(books[0]["panes"][0].get("trading_symbol").is_none(), "what it traded went with NQ");
+        assert!(books.iter().flat_map(|book| book["panes"].as_array().unwrap()).all(|pane| pane.get("link").is_none()));
+        assert_eq!(setting(&conn, "workspace")["books"][0]["panes"][0]["link"], "follow", "the old row left for an older build");
+    }
+
+    /// From this branch's groups: any group or Watchlist is linked, none is
+    /// not. A window's own title goes; a window whose focused chart is not
+    /// linked starts on the first linked one, and one with no linked chart
+    /// on its focused chart's.
+    #[test]
+    fn the_link_groups_come_forward_linked_or_not() {
+        let windows = r#"[
+            {"id": 1, "title": "Metals", "workspace": {"books": [
+                {"focused": 1, "rail_link": 2, "panes": [{"id": 1, "symbol": "SPY", "link": 0}, {"id": 2, "symbol": "GC", "link": 3}]},
+                {"focused": 3, "panes": [{"id": 3, "symbol": "SI", "link": "watchlist"}]}
+            ], "active": 0}},
+            {"id": 2, "workspace": {"books": [{"focused": 7, "panes": [{"id": 7, "symbol": "SAP", "suffix": "DE", "link": 0}]}], "active": 0}},
+            {"id": 3, "workspace": null}
+        ]"#;
+        let conn = at_sixteen(&[("windows", windows)]);
+        let windows = setting(&conn, "windows");
+        assert!(windows[0].get("title").is_none(), "no title of its own any more");
+        assert_eq!(windows[0]["symbol"], "GC");
+        let panes: Vec<(bool, &str)> = windows[0]["workspace"]["books"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|book| book["panes"].as_array().unwrap())
+            .map(|pane| (pane["linked"].as_bool().unwrap(), pane["symbol"].as_str().unwrap()))
+            .collect();
+        assert_eq!(panes, [(false, "SPY"), (true, "GC"), (true, "GC")]);
+        assert_eq!((windows[1]["symbol"].as_str(), windows[1]["suffix"].as_str()), (Some("SAP"), Some("DE")));
+        assert_eq!(windows[1]["workspace"]["books"][0]["panes"][0]["linked"], false);
+        assert!(windows[2]["workspace"].is_null());
     }
 
     /// A header somebody chose gets the account where the note on it sat,
