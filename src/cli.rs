@@ -743,9 +743,9 @@ pub fn run_for(
 ) -> Outcome {
     // Still on the line when the caller did not peel the launch options:
     // taken off here, so the parser never sees it.
-    let (args, typed) = strip_window(args);
-    let args = args.as_slice();
-    let window = window.or(typed.as_deref());
+    let stripped = args.iter().any(|arg| arg.starts_with("--window")).then(|| strip_window(args));
+    let args = stripped.as_ref().map_or(args, |(kept, _)| kept.as_slice());
+    let window = window.or(stripped.as_ref().and_then(|(_, typed)| typed.as_deref()));
     let target = match (live.and_then(Live::window_id), window) {
         (Some(id), _) => Some(id),
         (None, Some(named)) => match pick_window(&crate::windows::named(store), named) {
@@ -809,18 +809,21 @@ fn names_its_window(args: &[String]) -> bool {
 /// object of JSON. With one window there is no wrong one to catch it going
 /// to, and the answer is as it always was.
 fn name_the_window(outcome: &mut Outcome, store: &Store, live: Option<&dyn Live>, target: Option<crate::windows::Id>) {
-    let (count, id, title) = match live {
-        Some(live) => (live.window_count(), live.window_id(), live.window_title()),
-        None => {
-            let id = target.or_else(|| crate::windows::last_used(store));
-            let title = id.and_then(|id| crate::windows::entry(store, id)).map(|entry| crate::windows::title(&entry));
-            (crate::windows::entries(store).len(), id, title)
-        }
+    let count = match live {
+        Some(live) => live.window_count(),
+        None => crate::windows::entries(store).len(),
     };
-    let (Some(id), Some(title)) = (id, title) else { return };
     if count < 2 || outcome.out.trim().is_empty() {
         return;
     }
+    let (id, title) = match live {
+        Some(live) => (live.window_id(), live.window_title()),
+        None => {
+            let id = target.or_else(|| crate::windows::last_used(store));
+            (id, id.and_then(|id| crate::windows::entry(store, id)).map(|entry| crate::windows::title(&entry)))
+        }
+    };
+    let (Some(id), Some(title)) = (id, title) else { return };
     let text = outcome.out.trim_end();
     if let Ok(serde_json::Value::Object(mut fields)) = serde_json::from_str::<serde_json::Value>(text) {
         fields.insert("window".into(), serde_json::json!({"id": id, "title": title}));
