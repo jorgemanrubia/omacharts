@@ -74,7 +74,7 @@ crop: 0,1080,720,360   (the menu with 20px layout margin, the strip under it)
 | **Remove** | Removes the chartbook and its charts, after asking. |
 | **Take screenshot** | A picture of the whole chartbook. See [Screenshots](/manual/screenshots/). |
 | **Template** | **None**, the chartbook templates, **Save as New Template…** and **Manage Templates…**. See [Chartbook templates](/manual/chartbook-templates/). |
-| **Link all charts to group…** | **Unlinked** and **Group 1** to **Group 10**. See [Linking every chart in a chartbook](#linking-every-chart-in-a-chartbook). |
+| **Link all charts to group…** | **Unlinked**, **Watchlist** and **Group 1** to **Group 10**. See [Linking every chart in a chartbook](#linking-every-chart-in-a-chartbook). |
 
 ## Keys
 
@@ -139,6 +139,8 @@ chartbook, and its sidebar, on the group you pick
 ([Link groups](/manual/watchlists/#link-groups)). To a group that already has
 charts, they all move to its symbol. To a group with none, they take the
 focused chart's symbol. **Unlinked** unlinks them all and moves nothing.
+**Watchlist** puts them all on Watchlist, in the sidebar's group, and leaves
+the sidebar where it is ([Watchlist](/manual/watchlists/#watchlist)).
 
 Groups reach every chartbook and every window, so this is how several
 chartbooks become one market's set. Link each of them to Group 2 and pick NQ once, and every chart

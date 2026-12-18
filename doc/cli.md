@@ -441,7 +441,8 @@ Group 1 to Group 10, each with a colour from the theme's palette: 1 Blue,
 neutral (white on a dark theme, black on a light one) and 10 a grey. A chart
 on no group is unlinked, and changes only when somebody changes that chart.
 Each chartbook's rail, the sidebar with its watchlist, is on a group too, or
-on none.
+on none. A chart can also be on Watchlist, which puts it in whatever group
+its chartbook's rail is on ([Watchlist](#watchlist)).
 
 Changing the symbol of any chart in a group changes every chart in that
 group, in every chartbook and every window, the ones not on screen too: the
@@ -461,8 +462,8 @@ chart 3: on Group 3, now showing MU
 
 A group with no charts in it yet takes the symbol of the chart that joins.
 Leaving a group moves nothing, and nor does naming the group a chart is
-already on. Anything other than `unlinked` or `1` to `10` is refused with
-exit 2, `0` and the old `follow` among them.
+already on. Anything other than `unlinked`, `watchlist` or `1` to `10` is
+refused with exit 2, `0` and the old `follow` among them.
 
 `--symbol` on a chart in a group moves the whole group, in every chartbook
 and every window:
@@ -476,8 +477,11 @@ chart 1: symbol NVDA; 1 other chart in Group 1 now shows NVDA
 `--symbol` and `--link` together put the chart on the group and move the
 group to that symbol.
 
-`chart list` has a column for each chart's group, `Group 3` or `unlinked`; `--json` gives it as `"link": "3"` or
-`"link": "unlinked"`, and `status show` names it beside each chart.
+`chart list` has a column for each chart's group, `Group 3`, `unlinked`, or
+`Watchlist (Group 2)` for a chart on Watchlist with the group that puts it
+in; `--json` gives it as `"link": "3"`, `"link": "unlinked"` or
+`"link": "watchlist"`, with `"group"` the group the chart is in (the rail's,
+for Watchlist), and `status show` names it beside each chart.
 
 ```
 $ omacharts chart list
@@ -492,8 +496,31 @@ while the pointer is over the chart, solid in the group's colour or an
 empty outline when unlinked, and picks another. The chart menu
 has the same picker under Link group. Alt+Shift+1 to Alt+Shift+9 link the
 focused chart to Group 1 to Group 9, Alt+Shift+0 unlinks it, and Ctrl+L and
-Ctrl+Shift+L step it to the next or previous group round Unlinked. With the
-sidebar holding the keyboard, the same keys act on the chartbook's rail.
+Ctrl+Shift+L step it to the next or previous group round Unlinked, Watchlist
+and the groups. With the sidebar holding the keyboard, the same keys act on
+the chartbook's rail, which has no Watchlist.
+
+### Watchlist
+
+A chart on Watchlist is in the group of its chartbook's rail, and stays with
+the rail: link the rail to Group 2 and the chart is in Group 2, showing its
+symbol; link the rail to Group 5 and the chart moves to Group 5 and its
+symbol. With the rail unlinked the chart is unlinked too, until the rail has
+a group again. It is written down as `watchlist`, never as the group it means
+at the time, so a new window's copy, whose rail goes on a group of its own,
+keeps it following that rail.
+
+```
+$ omacharts chart set --chart pos:0 --link watchlist
+chart 1: on Watchlist (Group 2)
+  [exit 0]
+```
+
+Its chain wears the colour of the rail's group, or the empty outline while
+the rail is unlinked. In the picker Watchlist sits in a section of its own
+between Unlinked and the groups, its chain in the colour of the group it
+would join. Alt+Shift has no digit for it. A rail cannot be on Watchlist:
+`rail link watchlist` is refused with exit 2.
 
 ### Linking a rail
 
@@ -518,7 +545,9 @@ the rail of chartbook "Macro" is linked to no group; a click in it moves no char
   [exit 0]
 ```
 
-Nothing moves when you link it; the next click does. `--json` gives
+Nothing moves when you link it, but the chartbook's charts on Watchlist,
+which join the new group and take its symbol; the next click moves the
+group. `--json` gives
 `{"chartbook": "Macro", "link": "3"}`, the link `unlinked` or `1` to `10`.
 With no `--book` and no window open there is no chartbook showing, and it
 exits 6.
@@ -540,7 +569,8 @@ To a group with no charts the reply is `linked every chart in "Chips" and
 its rail to Group 2`, and `unlinked` says `unlinked every chart in "Chips"
 and its rail`.
 
-`unlinked` unlinks them all and moves nothing. Linking each of several
+`unlinked` unlinks them all and moves nothing. `watchlist` puts them all on
+Watchlist, in the rail's group, and leaves the rail where it is. Linking each of several
 chartbooks to Group 2 and picking NQ once makes them all an NQ set.
 
 ### Every group in use
@@ -548,7 +578,8 @@ chartbooks to Group 2 and picking NQ once makes them all an NQ set.
 `omacharts links`, the same as `links list`, lists every group that has a
 chart or a rail on it, in every window: its colour, named and as the hex of
 the theme in force, the symbol it shows, its charts by chartbook and
-`pos:N`, and its rails by chartbook (`rail:` when there is one).
+`pos:N`, a chart on Watchlist marked `(Watchlist)`, and its rails by
+chartbook (`rail:` when there is one).
 
 ```
 $ omacharts links
@@ -562,7 +593,8 @@ With several windows each place is named with its window, as in `Macro,
 window NQ`. With none in use it says `no link groups in use; every chart
 and rail is unlinked`. `links list --json` gives the same as a list of
 groups, each with `"charts"`, such as `[{"chartbook": "Macro", "chart":
-"pos:0"}]`, and `"rails"`, such as `[{"chartbook": "Macro"}]`; with several
+"pos:0"}]` (with `"watchlist": true` on a chart on Watchlist), and
+`"rails"`, such as `[{"chartbook": "Macro"}]`; with several
 windows each place adds `"window": {"id": 2, "title": "NQ"}`.
 
 ### New charts

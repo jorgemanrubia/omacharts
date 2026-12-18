@@ -8,18 +8,21 @@ nav_order: 12
 
 A link group is a set of charts that show the same symbol, in every
 chartbook and every window, and the sidebars that move them. There are ten,
-`1` to `10`; a chart or a sidebar on none is `unlinked`. The commands call a
+`1` to `10`; a chart or a sidebar on none is `unlinked`. A chart can also be
+on `watchlist`, the group of its chartbook's sidebar, whichever that is now.
+The commands call a
 chartbook's sidebar its rail. What groups do in the window, and their
 colours, are in [Link groups](/manual/watchlists/#link-groups).
 
 | Command | Does |
 |---|---|
-| `chart set --link GROUP` | Puts the chart on a group, `1` to `10`, or unlinks it with `unlinked`. Joining a group takes the symbol it shows. |
-| `chartbook link GROUP [BOOK]` | Puts every chart in the chartbook, and its rail, on a group, or unlinks them all. Default: the open one. |
+| `chart set --link GROUP` | Puts the chart on a group, `1` to `10`, on its rail's group with `watchlist`, or unlinks it with `unlinked`. Joining a group takes the symbol it shows. |
+| `chartbook link GROUP [BOOK]` | Puts every chart in the chartbook, and its rail, on a group, or unlinks them all. `watchlist` puts every chart on Watchlist and leaves the rail. Default: the open one. |
 | `rail link GROUP` | Links a chartbook's rail to a group, or to none with `unlinked`. `--book BOOK` names the chartbook; default: the open one. |
 | `links` | Every group in use, in every window, with its colour, its symbol, its charts and its rails. The same as `links list`, which takes `--json`. |
 
-Anything other than `unlinked` or `1` to `10` is refused with exit `2`.
+Anything other than `unlinked`, `watchlist` (for charts) or `1` to `10` is
+refused with exit `2`.
 
 ## A chart's group
 
@@ -45,8 +48,26 @@ chart 1: symbol NVDA; 1 other chart in Group 1 now shows NVDA
 `--symbol` and `--link` together put the chart on the group and move the
 group to that symbol.
 
-`chart list` and `status show` print each chart's group as `Group 3` or
-`unlinked`. With `--json` it is `"link": "3"` or `"link": "unlinked"`.
+`chart list` and `status show` print each chart's group as `Group 3`,
+`unlinked`, or `Watchlist (Group 2)` for a chart on Watchlist, with the group
+that puts it in. With `--json` it is `"link": "3"`, `"link": "unlinked"` or
+`"link": "watchlist"`, and `"group"` is the group the chart is in: the same
+as `"link"`, but for Watchlist, the rail's.
+
+## Watchlist
+
+```
+$ omacharts chart set --chart pos:0 --link watchlist
+chart 1: on Watchlist (Group 2)
+  [exit 0]
+```
+
+A chart on Watchlist is in the group of its chartbook's rail and stays with
+the rail. Link the rail to another group and the chart is in that one,
+showing its symbol; unlink the rail and the chart is unlinked until the rail
+has a group again. It is kept as `watchlist`, never as the group it means
+now. A new window's copy keeps it on Watchlist, following its own rail.
+`rail link` does not take `watchlist`: a rail is what Watchlist follows.
 
 ## Every chart in a chartbook
 
@@ -59,7 +80,8 @@ linked every chart in "Chips" and its rail to Group 2, showing MU
 To a group that already has charts, every chart in the chartbook moves to
 its symbol. To a group with none, they take the focused chart's symbol.
 The chartbook's rail goes on the group too. `unlinked` unlinks them all and
-moves nothing. It is **Link all charts to
+moves nothing. `watchlist` puts them all on Watchlist, in the rail's group,
+and leaves the rail where it is. It is **Link all charts to
 group…** on the chartbook tab's menu
 ([Chartbooks](/manual/chartbooks/#linking-every-chart-in-a-chartbook)).
 
@@ -78,8 +100,10 @@ the rail of chartbook "Macro" is linked to no group; a click in it moves no char
 With `--json`, `{"chartbook": "Macro", "link": "3"}`, the link being
 `unlinked` or `1` to `10`.
 
-Nothing moves when a rail is linked. The next click in it does, and moves
-every chart in the group. A click in an unlinked rail moves no chart.
+Nothing moves when a rail is linked, but for the chartbook's charts on
+Watchlist, which join the new group and take its symbol. The next click in
+it moves every chart in the group. A click in an unlinked rail moves no
+chart.
 
 The group is the rail's, kept with its chartbook, not the watchlist's. The
 same list can move Group 1 in one chartbook and Group 2 in another, and
@@ -102,10 +126,12 @@ Group 3  Violet #b48ead  AAPL
 
 Each group in use, in every window, with its colour named and as the hex of
 the theme in force, the symbol it shows, its charts by chartbook and
-`pos:N`, and its rails by chartbook (`rail:` when there is one). With
+`pos:N`, a chart on Watchlist marked `(Watchlist)`, and its rails by
+chartbook (`rail:` when there is one). With
 several windows open, each place is named with its window, as in
 `Macro, window NQ`. With `--json`, each group has `"charts"`, such as
-`[{"chartbook": "Macro", "chart": "pos:0"}]`, and `"rails"`, such as
+`[{"chartbook": "Macro", "chart": "pos:0"}]`, with `"watchlist": true` on a
+chart on Watchlist, and `"rails"`, such as
 `[{"chartbook": "Macro"}]`, each place with `"window": {"id": 2, "title": "NQ"}`
 when there are several windows. With none in use:
 

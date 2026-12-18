@@ -425,11 +425,12 @@ pub fn apply(
             // drawings: see `cli::charts::copy_pane`.
             pane["drawing_uid"] = json!(gtk::glib::uuid_string_random().to_string());
             pane["drawings"] = json!([]);
-            let copied = had[old].group();
-            let group = links::for_new_chart(rail, Some(copied));
-            if group != copied {
-                links::set_group(&mut pane, group);
-                let shown = shows.cloned().or_else(|| links::shown_by(&had, group));
+            let copied = had[old].link();
+            let link = links::for_new_chart(rail, Some(copied));
+            if link != copied {
+                links::set_group(&mut pane, link);
+                let group = link.resolved(rail);
+                let shown = shows.cloned().or_else(|| links::shown_by(had.iter().map(|chart| (rail, chart)), group));
                 if let Some((symbol, suffix)) = shown {
                     Chart::take(&mut pane, &symbol, suffix.as_deref());
                 }
@@ -689,7 +690,8 @@ mod tests {
     fn a_chart_a_template_adds_goes_on_the_rails_group() {
         let saved = capture(&grid(["A", "B", "C", "D"])).unwrap();
         let groups = |book: &Value| -> Vec<LinkGroup> {
-            in_order(book).unwrap().1.iter().map(|chart| chart.group()).collect()
+            let rail = crate::links::rail_of(book);
+            in_order(book).unwrap().1.iter().map(|chart| chart.group_in(rail)).collect()
         };
 
         // The rail drives Group 2, which the book's NQ chart is on: every

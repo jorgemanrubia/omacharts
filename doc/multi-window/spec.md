@@ -143,6 +143,9 @@ rail linked to a group sends its clicks to that group.
   new chart follows that list from the start. When that watchlist has no
   group, a split copies the group of the chart it came from, and any other
   new chart is Unlinked.
+- **Watchlist**, for a chart only, comes second: the chart is in whatever
+  group its chartbook's rail is linked to, and keeps following the rail. See
+  [Watchlist](#watchlist).
 - **Group 1 to Group 10**, each with its own colour. The colours come from
   the theme's palette, so they look right in every theme and are easy to tell
   apart. A group is named by its number, nothing more.
@@ -167,17 +170,49 @@ rail linked to a group sends its clicks to that group.
   the list a rail shows keeps the rail's group. *Link all charts to group…*
   links the chartbook's rail as well as its charts.
 
+### Watchlist
+
+A chart on **Watchlist** joins the group its chartbook's rail is linked to,
+and keeps following the rail: when the rail's group changes, the chart is
+in the new group, and takes that group's symbol, since joining a group takes
+its symbol. While the rail is Unlinked, a Watchlist chart behaves as
+Unlinked, until the rail gets a group.
+
+- **It is stored as itself** (`"link": "watchlist"`), never resolved to the
+  group it means at the time and frozen there.
+- **Everywhere a chart's group is worked out, a Watchlist chart's group is
+  its chartbook's rail's**: a symbol moving across chartbooks and windows, a
+  click in a rail, `links list`, a new window's groups, templates, and the
+  colour of the chart's chain.
+- **Charts only.** The rail's own picker keeps Unlinked and the groups, with
+  no Watchlist row: the rail is what Watchlist follows.
+- **On the chart** the chain is drawn in the colour of the group it is in,
+  and as the empty outline while the rail is unlinked. Its tooltip and its
+  label say "Watchlist".
+- **The picker** has it in a section of its own between Unlinked and the
+  groups: [Unlinked] — [Watchlist] — [Group 1 … Group 10]. Its row's chain
+  is the colour of the rail group it would join, or the outline when the
+  rail is unlinked.
+- **Keys:** Ctrl+L and Ctrl+Shift+L step through it right after Unlinked.
+  There is no Alt+Shift digit for it.
+- **A new window** keeps a Watchlist chart on Watchlist: its rail gets a
+  group of its own, and the chart follows it there.
+- **Link all charts to group…** offers Watchlist too: every chart goes on
+  Watchlist, and the rail stays where it is.
+- **New charts** get the group they always did; nothing starts on Watchlist
+  unless it was split from a chart on it while the rail is unlinked.
+
 ### Where it shows
 
 - **On the chart:** where the link chain is today, a small dot in the group's
-  colour, with its number. Clicking it opens the picker: Unlinked, then Group
-  1 to Group 10, each with its colour. An unlinked chart shows no dot until
+  colour, with its number. Clicking it opens the picker: Unlinked, then
+  Watchlist, then Group 1 to Group 10, each with its colour. An unlinked chart shows no dot until
   the pointer is over it, so a chart that links to nothing looks as it does
   today. The chart menu has the same picker.
 - **On the watchlist:** the same dot and picker in the rail's header.
 - **Chartbook tab, right-click:** *Link all charts to group…* opens a submenu
-  of Unlinked and Group 1 to Group 10 and puts every chart in that chartbook
-  on the one chosen. Linking every chart in a chartbook to a group that
+  of Unlinked, Watchlist and Group 1 to Group 10 and puts every chart in that
+  chartbook on the one chosen. Linking every chart in a chartbook to a group that
   already has charts moves them all to its symbol. That is how a window
   becomes the NQ window in one step: link each of its chartbooks to Group 2
   and pick NQ once.
@@ -210,10 +245,11 @@ are read straight into the new groups.
 
 ### From the command line
 
-- `omacharts chart set --link unlinked|1..10` (`--chart pos:N` as usual).
-  `chart list` shows each chart's group.
+- `omacharts chart set --link unlinked|watchlist|1..10` (`--chart pos:N` as
+  usual). `chart list` shows each chart's group, a Watchlist chart as
+  "Watchlist (Group N)".
 - `omacharts chartbook link GROUP [NAME]`, which is *Link all charts to
-  group…*.
+  group…*; `watchlist` puts the charts on Watchlist and leaves the rail.
 - `omacharts rail link GROUP|unlinked [--book NAME]`: the rail of the chartbook
   showing, or the one named. It replaces `watchlist link`, which a rail-level
   link makes meaningless.
@@ -221,7 +257,8 @@ are read straight into the new groups.
   active chartbook's rail: it moves the rail's group. When the rail is linked
   to no group, it refuses and says so.
 - `omacharts links` lists every group in use: its colour, its symbol, and
-  its charts and rails, with the chartbook and window each is in.
+  its charts and rails, with the chartbook and window each is in. A
+  Watchlist chart is listed under its rail's group, marked "(Watchlist)".
 
 ## One app, several windows
 

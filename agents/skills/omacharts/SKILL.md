@@ -322,6 +322,15 @@ omacharts chartbook link 2
 omacharts links
 ```
 
+**A chart on `watchlist` follows its chartbook's rail**, whichever group
+that is: `chart set --link watchlist` (or `chartbook link watchlist` for
+every chart in it, leaving the rail alone). Link the rail to another group
+and the chart moves to that group and its symbol; unlink the rail and the
+chart is unlinked until the rail has a group again. `chart list` shows it as
+`Watchlist (Group 2)`, `--json` as `"link": "watchlist"` with `"group"` the
+group it is in now. A rail cannot be on `watchlist`. When somebody wants a
+chart to "follow the list" whatever group the list drives, this is it.
+
 **A chartbook is the whole screen, saved** — an arrangement with its own
 watchlist beside it. Build a setup once and switch back to it later:
 

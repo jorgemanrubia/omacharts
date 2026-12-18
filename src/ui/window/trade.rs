@@ -5135,7 +5135,8 @@ pub(super) mod tests {
             window.set_rail_group(omacharts_engine::LinkGroup::Group(1));
             window.split_focused(true);
             for each in window.panes.borrow().iter() {
-                each.set_group(omacharts_engine::LinkGroup::Group(1), None);
+                let group = omacharts_engine::LinkGroup::Group(1);
+                each.set_group(group, group, None);
             }
             window.show_from_rail(find("ES"));
             assert!(window.panes.borrow().iter().all(|each| each.trading_symbol.borrow().is_none()), "MNQ kept on a chart of ES");

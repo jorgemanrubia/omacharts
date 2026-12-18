@@ -102,7 +102,7 @@ From anywhere:
 | <kbd>Alt</kbd> + <kbd>←</kbd> <kbd>→</kbd> | Focuses the previous or next chart, row by row, wrapping at either end | [Layouts](/manual/layouts/) |
 | <kbd>Alt</kbd> + <kbd>↑</kbd> <kbd>↓</kbd> | Focuses the chart above or below | [Layouts](/manual/layouts/) |
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> | Grows the focused chart in that direction, by moving the divider it sits against | [Layouts](/manual/layouts/) |
-| <kbd>Ctrl</kbd> + <kbd>L</kbd> / <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>L</kbd> | The focused chart's next or previous link group, round Unlinked, Group 1 to Group 10. With the sidebar holding the keyboard, the sidebar's | [Choosing a group](/manual/watchlists/#choosing-a-group) |
+| <kbd>Ctrl</kbd> + <kbd>L</kbd> / <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>L</kbd> | The focused chart's next or previous link group, round Unlinked, Watchlist, Group 1 to Group 10. With the sidebar holding the keyboard, the sidebar's | [Choosing a group](/manual/watchlists/#choosing-a-group) |
 | <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>1</kbd> … <kbd>9</kbd> | Links the focused chart to Group 1 to Group 9, or the sidebar when it has the keyboard, on the number row whatever your layout prints there | [Choosing a group](/manual/watchlists/#choosing-a-group) |
 | <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>0</kbd> | Unlinks the focused chart, or the sidebar when it has the keyboard | [Choosing a group](/manual/watchlists/#choosing-a-group) |
 | <kbd>Ctrl</kbd> + <kbd>O</kbd> | A screenshot of the focused chart, to the clipboard | [Screenshots](/manual/screenshots/) |
@@ -276,7 +276,7 @@ On a chart:
 | Double-click an indicator's name in the legend | Its settings. The eye, gear and bin beside it hide it, open its settings, or remove it | [Indicators](/manual/indicators/) |
 | The gear, top-right | Chart settings | [Chart settings](/manual/chart-settings/) |
 | The corner arrows, top-right | Gives the chart the whole window, or puts it back | [Layouts](/manual/layouts/) |
-| The dot, top-right | The link group: Unlinked, Group 1 to Group 10 | [Choosing a group](/manual/watchlists/#choosing-a-group) |
+| The chain, top-right | The link group: Unlinked, Watchlist, Group 1 to Group 10 | [Choosing a group](/manual/watchlists/#choosing-a-group) |
 | An indicator strip's ×, and its chevrons | Removes the strip, or moves it up or down the stack | [Indicators](/manual/indicators/) |
 | Drag the edge of an indicator strip | Makes it taller or shorter | [Indicators](/manual/indicators/) |
 | Drag the divider between two charts | Resizes them | [Layouts](/manual/layouts/) |

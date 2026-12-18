@@ -19,8 +19,11 @@
 //! - **A new chart goes on the group of its chartbook's rail**, and only
 //!   when that rail is on none, on the group of the chart it was split from
 //!   ([`for_new_chart`]).
+//! - **A chart on Watchlist is in its chartbook's rail's group**, whatever
+//!   that is now. So every chart comes with the rail of the chartbook it is
+//!   in, `(rail, chart)`, and its group is worked out from both.
 
-use omacharts_engine::LinkGroup;
+use omacharts_engine::{ChartLink, LinkGroup};
 use serde_json::{json, Value};
 
 
@@ -30,7 +33,12 @@ pub type Shown = (String, Option<String>);
 /// A chart, as far as link groups are concerned: which group it is in, what
 /// it shows, and how to put something else on it.
 pub trait Chart {
-    fn group(&self) -> LinkGroup;
+    /// What it is linked to, as chosen: a group, none, or Watchlist.
+    fn link(&self) -> ChartLink;
+    /// The group it is in, in a chartbook whose rail is on `rail`.
+    fn group_in(&self, rail: LinkGroup) -> LinkGroup {
+        self.link().resolved(rail)
+    }
     /// Its symbol and venue suffix, or nothing for a chart with no symbol.
     fn showing(&self) -> Option<(String, Option<String>)>;
     /// Put `symbol` on it. `true` when that changed what it shows.
@@ -41,9 +49,9 @@ pub trait Chart {
 /// that in a chartbook whose rail drives a group every chart follows the
 /// rail from the start. With the rail on none, a chart split from another
 /// stays in that one's group, and anything else starts on none.
-pub fn for_new_chart(rail: LinkGroup, split_from: Option<LinkGroup>) -> LinkGroup {
+pub fn for_new_chart(rail: LinkGroup, split_from: Option<ChartLink>) -> ChartLink {
     match rail.is_linked() {
-        true => rail,
+        true => ChartLink::Group(rail),
         false => split_from.unwrap_or_default(),
     }
 }
@@ -52,13 +60,13 @@ pub fn for_new_chart(rail: LinkGroup, split_from: Option<LinkGroup>) -> LinkGrou
 /// shows one. Nothing for `Unlinked`, which is no pool to agree with, and
 /// for a group no chart with a symbol is in.
 pub fn shown_by<'a, C: Chart + 'a>(
-    charts: impl IntoIterator<Item = &'a C>,
+    charts: impl IntoIterator<Item = (LinkGroup, &'a C)>,
     group: LinkGroup,
 ) -> Option<(String, Option<String>)> {
     if !group.is_linked() {
         return None;
     }
-    charts.into_iter().filter(|chart| chart.group() == group).find_map(|chart| chart.showing())
+    charts.into_iter().filter(|(rail, chart)| chart.group_in(*rail) == group).find_map(|(_, chart)| chart.showing())
 }
 
 /// Put `symbol` on every one of `charts` in `group`. How many changed.
@@ -66,7 +74,7 @@ pub fn shown_by<'a, C: Chart + 'a>(
 /// `Unlinked` moves nothing: an unlinked chart changes only when somebody
 /// changes that chart.
 pub fn move_group<'a, C: Chart + 'a>(
-    charts: impl IntoIterator<Item = &'a mut C>,
+    charts: impl IntoIterator<Item = (LinkGroup, &'a mut C)>,
     group: LinkGroup,
     symbol: &str,
     suffix: Option<&str>,
@@ -75,8 +83,8 @@ pub fn move_group<'a, C: Chart + 'a>(
         return 0;
     }
     let mut moved = 0;
-    for chart in charts {
-        if chart.group() == group && chart.take(symbol, suffix) {
+    for (rail, chart) in charts {
+        if chart.group_in(rail) == group && chart.take(symbol, suffix) {
             moved += 1;
         }
     }
@@ -102,7 +110,7 @@ pub fn in_use(charts: impl IntoIterator<Item = LinkGroup>, rails: impl IntoItera
 /// `Value` has a `take` of its own, which a method call finds first: call
 /// this one as `Chart::take`.
 impl Chart for Value {
-    fn group(&self) -> LinkGroup {
+    fn link(&self) -> ChartLink {
         serde_json::from_value(self["link"].clone()).unwrap_or_default()
     }
 
@@ -132,22 +140,60 @@ impl Chart for Value {
     }
 }
 
-/// Write a chart's group.
-pub fn set_group(chart: &mut Value, group: LinkGroup) {
-    chart["link"] = json!(group.number());
+/// Write what a chart is linked to.
+pub fn set_group(chart: &mut Value, link: impl Into<ChartLink>) {
+    chart["link"] = json!(link.into());
 }
 
-/// Every chart of every stored chartbook.
-pub fn charts(books: &[Value]) -> impl Iterator<Item = &Value> {
-    books.iter().flat_map(|book| book["panes"].as_array().map(|panes| panes.as_slice()).unwrap_or(&[]))
+/// Every chart of every stored chartbook, each with its chartbook's rail.
+pub fn charts(books: &[Value]) -> impl Iterator<Item = (LinkGroup, &Value)> {
+    books.iter().flat_map(in_book)
 }
 
-/// Every chart of every stored chartbook, to change.
-pub fn charts_mut(books: &mut [Value]) -> impl Iterator<Item = &mut Value> {
-    books.iter_mut().flat_map(|book| match book["panes"].as_array_mut() {
-        Some(panes) => panes.iter_mut(),
-        None => Default::default(),
+/// Every chart of one stored chartbook, each with the chartbook's rail.
+pub fn in_book(book: &Value) -> impl Iterator<Item = (LinkGroup, &Value)> {
+    let rail = rail_of(book);
+    book["panes"].as_array().map(|panes| panes.as_slice()).unwrap_or(&[]).iter().map(move |chart| (rail, chart))
+}
+
+/// Every chart of every stored chartbook, to change, each with its
+/// chartbook's rail.
+pub fn charts_mut(books: &mut [Value]) -> impl Iterator<Item = (LinkGroup, &mut Value)> {
+    books.iter_mut().flat_map(|book| {
+        let rail = rail_of(book);
+        let panes = match book["panes"].as_array_mut() {
+            Some(panes) => panes.iter_mut(),
+            None => Default::default(),
+        };
+        panes.map(move |chart| (rail, chart))
     })
+}
+
+/// Bring the charts on Watchlist in stored chartbook `at` to the symbol
+/// of its rail's group, after the rail changed group or they were put on
+/// Watchlist: joining a group takes its symbol. `elsewhere` is what the
+/// group shows in charts beyond `books`, asked when nothing in them
+/// answers. A group that shows nothing yet keeps what they show. How many
+/// changed.
+pub fn join_rail(books: &mut [Value], at: usize, elsewhere: impl FnOnce(LinkGroup) -> Option<Shown>) -> usize {
+    let Some(book) = books.get(at) else { return 0 };
+    let rail = rail_of(book);
+    if !rail.is_linked() {
+        return 0;
+    }
+    let others = books
+        .iter()
+        .enumerate()
+        .flat_map(|(n, book)| in_book(book).filter(move |(_, chart)| n != at || !chart.link().is_watchlist()));
+    let Some((symbol, suffix)) = shown_by(others, rail).or_else(|| elsewhere(rail)) else { return 0 };
+    let Some(panes) = books[at]["panes"].as_array_mut() else { return 0 };
+    let mut moved = 0;
+    for chart in panes.iter_mut().filter(|chart| chart.link().is_watchlist()) {
+        if Chart::take(chart, &symbol, suffix.as_deref()) {
+            moved += 1;
+        }
+    }
+    moved
 }
 
 /// The group a stored chartbook's rail is linked to: the group a click in
@@ -231,28 +277,31 @@ mod tests {
     #[test]
     fn a_new_chart_goes_on_the_rails_group_and_else_on_its_sources() {
         let (none, one, two) = (LinkGroup::Unlinked, LinkGroup::Group(1), LinkGroup::Group(2));
-        assert_eq!(for_new_chart(one, Some(two)), one, "the rail's group wins");
-        assert_eq!(for_new_chart(one, None), one);
-        assert_eq!(for_new_chart(none, Some(two)), two, "a split keeps its source's group");
-        assert_eq!(for_new_chart(none, None), none, "anything else starts on none");
+        assert_eq!(for_new_chart(one, Some(two.into())), one.into(), "the rail's group wins");
+        assert_eq!(for_new_chart(one, None), one.into());
+        assert_eq!(for_new_chart(none, Some(two.into())), two.into(), "a split keeps its source's group");
+        assert_eq!(for_new_chart(none, Some(ChartLink::Watchlist)), ChartLink::Watchlist);
+        assert_eq!(for_new_chart(none, None), none.into(), "anything else starts on none");
     }
 
     #[test]
     fn a_group_moves_together_and_nothing_else_does() {
         let mut charts = [chart("ES", 1), chart("NQ", 2), chart("ES", 1), chart("SPY", 0), chart("GC", 0)];
-        assert_eq!(move_group(charts.iter_mut(), LinkGroup::Group(1), "CL", None), 2);
+        let none = LinkGroup::Unlinked;
+        assert_eq!(move_group(charts.iter_mut().map(|c| (none, c)), LinkGroup::Group(1), "CL", None), 2);
         let shown: Vec<&str> = charts.iter().map(|c| c["symbol"].as_str().unwrap()).collect();
         assert_eq!(shown, ["CL", "NQ", "CL", "SPY", "GC"]);
-        assert_eq!(move_group(charts.iter_mut(), LinkGroup::Unlinked, "AAPL", None), 0, "unlinked is no group");
-        assert_eq!(move_group(charts.iter_mut(), LinkGroup::Group(1), "CL", None), 0, "already there");
+        assert_eq!(move_group(charts.iter_mut().map(|c| (none, c)), none, "AAPL", None), 0, "unlinked is no group");
+        assert_eq!(move_group(charts.iter_mut().map(|c| (none, c)), LinkGroup::Group(1), "CL", None), 0, "already there");
     }
 
     #[test]
     fn a_group_shows_the_symbol_of_its_charts_and_unlinked_shows_none() {
         let charts = [json!({"symbol": "", "link": 3}), chart("NQ", 3), chart("SPY", 0)];
-        assert_eq!(shown_by(&charts, LinkGroup::Group(3)), Some(("NQ".to_string(), None)));
-        assert_eq!(shown_by(&charts, LinkGroup::Group(4)), None);
-        assert_eq!(shown_by(&charts, LinkGroup::Unlinked), None);
+        let all = || charts.iter().map(|c| (LinkGroup::Unlinked, c));
+        assert_eq!(shown_by(all(), LinkGroup::Group(3)), Some(("NQ".to_string(), None)));
+        assert_eq!(shown_by(all(), LinkGroup::Group(4)), None);
+        assert_eq!(shown_by(all(), LinkGroup::Unlinked), None);
     }
 
     #[test]
@@ -273,7 +322,8 @@ mod tests {
             {"id": 4, "link": "follow"}
         ]}]});
         assert!(upgrade(&mut old));
-        let groups: Vec<LinkGroup> = charts(old["books"].as_array().unwrap()).map(Chart::group).collect();
+        let groups: Vec<LinkGroup> =
+            charts(old["books"].as_array().unwrap()).map(|(rail, chart)| chart.group_in(rail)).collect();
         assert_eq!(groups, [LinkGroup::Group(1), LinkGroup::Group(4), LinkGroup::Unlinked, LinkGroup::Group(1)]);
         assert!(!upgrade(&mut old), "nothing left to carry");
         // And a layout from before chartbooks, one book at the top.
@@ -301,5 +351,30 @@ mod tests {
             [LinkGroup::Group(3), LinkGroup::Group(10)],
         );
         assert_eq!(used, [LinkGroup::Group(1), LinkGroup::Group(3), LinkGroup::Group(10)]);
+    }
+
+    #[test]
+    fn a_chart_on_watchlist_is_in_its_rails_group_and_moves_with_it() {
+        let mut books = vec![
+            json!({"rail_link": 2, "panes": [
+                {"symbol": "ES", "link": "watchlist"}, {"symbol": "GC", "link": 0}
+            ]}),
+            json!({"rail_link": 0, "panes": [{"symbol": "CL", "link": "watchlist"}, {"symbol": "NQ", "link": 2}]}),
+        ];
+        let groups: Vec<LinkGroup> = charts(&books).map(|(rail, chart)| chart.group_in(rail)).collect();
+        assert_eq!(groups, [LinkGroup::Group(2), LinkGroup::Unlinked, LinkGroup::Unlinked, LinkGroup::Group(2)]);
+        assert_eq!(move_group(charts_mut(&mut books), LinkGroup::Group(2), "YM", None), 2);
+        assert_eq!(books[0]["panes"][0]["symbol"], "YM");
+        assert_eq!(books[1]["panes"][0]["symbol"], "CL", "a rail on none takes Watchlist nowhere");
+        // The rail goes to Group 2's neighbour, and its Watchlist charts with it.
+        set_rail(&mut books[1], LinkGroup::Group(2));
+        assert_eq!(join_rail(&mut books, 1, |_| None), 1);
+        assert_eq!(books[1]["panes"][0]["symbol"], "YM");
+        assert_eq!(books[1]["panes"][0]["link"], "watchlist", "still Watchlist, not the group it means");
+        // A group nobody else is in keeps what they show.
+        set_rail(&mut books[0], LinkGroup::Group(9));
+        assert_eq!(join_rail(&mut books, 0, |_| None), 0);
+        assert_eq!(join_rail(&mut books, 0, |_| Some(("ZB".into(), None))), 1, "found in another window");
+        assert_eq!(books[0]["panes"][0]["symbol"], "ZB");
     }
 }

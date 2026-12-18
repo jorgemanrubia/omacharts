@@ -15,7 +15,7 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 use omacharts_engine::{
-    BarStyle, FetchFailure, Indicator, Instrument, LinkGroup, Session, Theme, Timeframe,
+    BarStyle, ChartLink, FetchFailure, Indicator, Instrument, LinkGroup, Session, Theme, Timeframe,
 };
 
 use crate::ui::chart::{ChartView, Hidden};
@@ -206,6 +206,10 @@ pub struct ChartPane {
     pub hidden_glyphs: Vec<(Hideable, gtk::Button)>,
     /// The link group's dot, and its picker.
     pub link: crate::ui::link_dot::LinkDot,
+    /// The group the chart is in: the one its link names, or for Watchlist
+    /// the group of its chartbook's rail, which only the window knows and
+    /// hands in with the link.
+    in_group: Cell<LinkGroup>,
     /// Fills the window with this chart, and puts it back. In the top right
     /// corner, out from under the legend, and only there while the pointer is
     /// on the chart: with four charts open, four of these drawn all the time
@@ -455,7 +459,7 @@ impl ChartPane {
         bar_style: BarStyle,
         session: Session,
         show_grid: bool,
-        group: LinkGroup,
+        link_to: ChartLink,
     ) -> Rc<ChartPane> {
         let view = ChartView::new(theme, scheme);
 
@@ -488,7 +492,7 @@ impl ChartPane {
         // The group's colour comes with the theme, which the window has and
         // hands in through `set_group`.
         let link = crate::ui::link_dot::LinkDot::new("Chart");
-        link.set(group, None);
+        link.set(link_to, None);
 
         let gear = gtk::Button::from_icon_name("emblem-system-symbolic");
         gear.add_css_class("flat");
@@ -883,6 +887,7 @@ impl ChartPane {
             gear,
             hidden_glyphs,
             link,
+            in_group: Cell::new(link_to.group().unwrap_or_default()),
             expand,
             shade,
             expand_icon,
@@ -1091,15 +1096,25 @@ impl ChartPane {
         self.indicator_legend.set_visible(focused);
     }
 
+    /// The group the chart is in, which for a chart on Watchlist is its
+    /// chartbook's rail's.
     pub fn group(&self) -> LinkGroup {
-        self.link.group()
+        self.in_group.get()
     }
 
-    /// Put this chart on a link group, as far as it shows. The colour is
-    /// resolved against the live theme by the window and handed in, because
-    /// a pane has no theme of its own to ask once the user has changed it.
-    pub fn set_group(&self, group: LinkGroup, colour: Option<String>) {
-        self.link.set(group, colour);
+    /// What the chart is linked to, as chosen: Watchlist rather than the
+    /// group it means.
+    pub fn link_choice(&self) -> ChartLink {
+        self.link.link()
+    }
+
+    /// Put this chart on `link`, which puts it in `group`, as far as it
+    /// shows. The colour is resolved against the live theme by the window
+    /// and handed in, because a pane has no theme of its own to ask once the
+    /// user has changed it.
+    pub fn set_group(&self, link: impl Into<ChartLink>, group: LinkGroup, colour: Option<String>) {
+        self.in_group.set(group);
+        self.link.set(link, colour);
     }
 
     /// Push the maximize corner in from the right, to leave room for
@@ -2462,7 +2477,7 @@ mod tests {
             BarStyle::default(),
             Session::default(),
             true,
-            LinkGroup::default(),
+            ChartLink::default(),
         )
     }
 

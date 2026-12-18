@@ -171,6 +171,120 @@ impl LinkGroup {
     }
 }
 
+/// What a chart is linked to: a group, or none, as a rail can be, or the
+/// group its chartbook's rail is on.
+///
+/// `Watchlist` is a choice of its own rather than the rail's group copied in,
+/// because it goes on following the rail: link the rail to Group 2 and every
+/// chart on Watchlist is in Group 2, taking its symbol, and with the rail on
+/// none they are on none until it has a group again. So it is written down
+/// as itself, and [`ChartLink::resolved`] says which group it means each time
+/// it is asked. A rail cannot be on Watchlist: it is what Watchlist follows.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum ChartLink {
+    Group(LinkGroup),
+    Watchlist,
+}
+
+impl Default for ChartLink {
+    fn default() -> ChartLink {
+        ChartLink::Group(LinkGroup::Unlinked)
+    }
+}
+
+impl From<LinkGroup> for ChartLink {
+    fn from(group: LinkGroup) -> ChartLink {
+        ChartLink::Group(group)
+    }
+}
+
+/// Every choice a chart's picker offers, in its order: the way out, then
+/// the rail's group, then the groups. Ctrl+L walks the same order.
+pub const CHART_LINKS: [ChartLink; 2 + GROUP_COUNT as usize] = {
+    let mut all = [ChartLink::Watchlist; 2 + GROUP_COUNT as usize];
+    all[0] = ChartLink::Group(LinkGroup::Unlinked);
+    let mut n = 1;
+    while n <= GROUP_COUNT {
+        all[1 + n as usize] = ChartLink::Group(LinkGroup::Group(n));
+        n += 1;
+    }
+    all
+};
+
+impl ChartLink {
+    /// The group it puts a chart in, for a chart whose chartbook's rail is
+    /// on `rail`.
+    pub fn resolved(self, rail: LinkGroup) -> LinkGroup {
+        match self {
+            ChartLink::Group(group) => group,
+            ChartLink::Watchlist => rail,
+        }
+    }
+
+    /// The group it names itself, and nothing for `Watchlist`.
+    pub fn group(self) -> Option<LinkGroup> {
+        match self {
+            ChartLink::Group(group) => Some(group),
+            ChartLink::Watchlist => None,
+        }
+    }
+
+    pub fn is_watchlist(self) -> bool {
+        self == ChartLink::Watchlist
+    }
+
+    /// The choice after this one, or before it when `back`, round the
+    /// picker's order: what Ctrl+L and Ctrl+Shift+L do to a chart.
+    pub fn cycled(self, back: bool) -> ChartLink {
+        let at = CHART_LINKS.iter().position(|link| *link == self).unwrap_or(0);
+        let step = if back { CHART_LINKS.len() - 1 } else { 1 };
+        CHART_LINKS[(at + step) % CHART_LINKS.len()]
+    }
+
+    /// How a command spells it: `watchlist`, or as [`LinkGroup::key`].
+    pub fn key(self) -> String {
+        match self {
+            ChartLink::Group(group) => group.key(),
+            ChartLink::Watchlist => WATCHLIST.to_string(),
+        }
+    }
+
+    /// Read what a command was given: `watchlist`, or anything
+    /// [`LinkGroup::from_key`] reads.
+    pub fn from_key(key: &str) -> Option<ChartLink> {
+        match key.trim().eq_ignore_ascii_case(WATCHLIST) {
+            true => Some(ChartLink::Watchlist),
+            false => LinkGroup::from_key(key).map(ChartLink::Group),
+        }
+    }
+
+    /// What a menu row calls it.
+    pub fn label(self) -> String {
+        match self {
+            ChartLink::Group(group) => group.label(),
+            ChartLink::Watchlist => "Watchlist".to_string(),
+        }
+    }
+
+    /// What a listing calls it, with the group it means now: "Watchlist
+    /// (Group 2)", or "Watchlist (Unlinked)" while the rail is on none.
+    pub fn described(self, rail: LinkGroup) -> String {
+        match self {
+            ChartLink::Group(group) => group.label(),
+            ChartLink::Watchlist => format!("Watchlist ({})", rail.label()),
+        }
+    }
+}
+
+/// How `Watchlist` is spelt, on the command line and when written down.
+const WATCHLIST: &str = "watchlist";
+
+impl fmt::Display for ChartLink {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(&self.label())
+    }
+}
+
 /// How much of a palette colour's chroma a group keeps, and how far its
 /// lightness is drawn towards the chart's ground, on a dark chart and on a
 /// light one. A light theme's palette is already darker and quieter, and
@@ -282,6 +396,61 @@ impl Visitor<'_> for LinkGroupVisitor {
 
     fn visit_unit<E: serde::de::Error>(self) -> Result<LinkGroup, E> {
         Ok(LinkGroup::Unlinked)
+    }
+}
+
+/// A group as its number, as [`LinkGroup`] is written, and `Watchlist` as
+/// the word.
+impl Serialize for ChartLink {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            ChartLink::Group(group) => group.serialize(serializer),
+            ChartLink::Watchlist => serializer.serialize_str(WATCHLIST),
+        }
+    }
+}
+
+/// `"watchlist"`, and otherwise everything [`LinkGroup`] reads, as leniently.
+impl<'de> Deserialize<'de> for ChartLink {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<ChartLink, D::Error> {
+        deserializer.deserialize_any(ChartLinkVisitor)
+    }
+}
+
+struct ChartLinkVisitor;
+
+impl Visitor<'_> for ChartLinkVisitor {
+    type Value = ChartLink;
+
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("a link group from 0 to 10, or \"watchlist\"")
+    }
+
+    fn visit_str<E: serde::de::Error>(self, key: &str) -> Result<ChartLink, E> {
+        match key.trim().eq_ignore_ascii_case(WATCHLIST) {
+            true => Ok(ChartLink::Watchlist),
+            false => LinkGroupVisitor.visit_str(key).map(ChartLink::Group),
+        }
+    }
+
+    fn visit_bool<E: serde::de::Error>(self, linked: bool) -> Result<ChartLink, E> {
+        LinkGroupVisitor.visit_bool(linked).map(ChartLink::Group)
+    }
+
+    fn visit_u64<E: serde::de::Error>(self, n: u64) -> Result<ChartLink, E> {
+        LinkGroupVisitor.visit_u64(n).map(ChartLink::Group)
+    }
+
+    fn visit_i64<E: serde::de::Error>(self, n: i64) -> Result<ChartLink, E> {
+        LinkGroupVisitor.visit_i64(n).map(ChartLink::Group)
+    }
+
+    fn visit_f64<E: serde::de::Error>(self, n: f64) -> Result<ChartLink, E> {
+        LinkGroupVisitor.visit_f64(n).map(ChartLink::Group)
+    }
+
+    fn visit_unit<E: serde::de::Error>(self) -> Result<ChartLink, E> {
+        Ok(ChartLink::default())
     }
 }
 
@@ -417,5 +586,41 @@ mod tests {
         let mut theme = builtin_themes()[0].clone();
         theme.swatches.retain(|s| s.name != "Violet");
         assert_eq!(LinkGroup::Group(3).colour(&theme), Some(muted(&theme.ui.accent, &theme)));
+    }
+
+
+    #[test]
+    fn watchlist_is_written_as_itself_and_read_back() {
+        let json = serde_json::to_string(&ChartLink::Watchlist).unwrap();
+        assert_eq!(json, "\"watchlist\"");
+        for link in CHART_LINKS {
+            let json = serde_json::to_string(&link).unwrap();
+            assert_eq!(serde_json::from_str::<ChartLink>(&json).unwrap(), link, "{json}");
+            assert_eq!(ChartLink::from_key(&link.key()), Some(link));
+        }
+        // A rail reads the word as none: it cannot follow itself.
+        assert_eq!(serde_json::from_str::<LinkGroup>("\"watchlist\"").unwrap(), LinkGroup::Unlinked);
+        assert_eq!(serde_json::from_str::<ChartLink>("\"follow\"").unwrap(), ChartLink::Group(LinkGroup::Group(1)));
+        assert_eq!(serde_json::from_str::<ChartLink>("null").unwrap(), ChartLink::default());
+    }
+
+    #[test]
+    fn watchlist_means_the_rails_group_whatever_it_is_now() {
+        assert_eq!(ChartLink::Watchlist.resolved(LinkGroup::Group(4)), LinkGroup::Group(4));
+        assert_eq!(ChartLink::Watchlist.resolved(LinkGroup::Unlinked), LinkGroup::Unlinked);
+        assert_eq!(ChartLink::Group(LinkGroup::Group(2)).resolved(LinkGroup::Group(4)), LinkGroup::Group(2));
+        assert_eq!(ChartLink::Watchlist.described(LinkGroup::Group(4)), "Watchlist (Group 4)");
+        assert_eq!(ChartLink::Watchlist.label(), "Watchlist");
+    }
+
+    #[test]
+    fn a_chart_steps_from_unlinked_to_watchlist_and_on_through_the_groups() {
+        assert_eq!(CHART_LINKS[0], ChartLink::default());
+        assert_eq!(CHART_LINKS[1], ChartLink::Watchlist);
+        assert_eq!(CHART_LINKS[2], ChartLink::Group(LinkGroup::Group(1)));
+        assert_eq!(CHART_LINKS[11], ChartLink::Group(LinkGroup::Group(10)));
+        assert_eq!(ChartLink::default().cycled(false), ChartLink::Watchlist);
+        assert_eq!(ChartLink::Watchlist.cycled(true), ChartLink::default());
+        assert_eq!(ChartLink::default().cycled(true), ChartLink::Group(LinkGroup::Group(10)));
     }
 }

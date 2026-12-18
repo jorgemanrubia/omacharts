@@ -37,7 +37,7 @@ use crate::ui::pane::{self, ChartPane, Hideable, LadderSource, Node};
 use crate::ui::drop_line;
 use crate::ui::screenshot;
 use omacharts_engine::theme::StoredColouring;
-use omacharts_engine::LinkGroup;
+use omacharts_engine::{ChartLink, LinkGroup};
 use crate::ui::colors;
 use crate::ui::preferences::Preferences;
 use crate::ui::pick_frame::Over;
@@ -601,7 +601,7 @@ mod tests {
     }
 
     fn groups(book: &Chartbook) -> Vec<LinkGroup> {
-        book.panes.iter().map(|pane| pane.link).collect()
+        book.charts().map(|(rail, pane)| pane.link.resolved(rail)).collect()
     }
 
     /// Every chart stored before there were groups says `"linked": true` or
@@ -678,8 +678,13 @@ mod tests {
             assert!(json.contains(&format!(r#""link":{}"#, group.number())), "{json}");
             assert!(!json.contains(r#""linked""#), "{json}");
             let back: StoredPane = serde_json::from_str(&json).unwrap();
-            assert_eq!(back.link, group);
+            assert_eq!(back.link, group.into());
         }
+        let mut watching = stored_pane(1, "SPY", LinkGroup::Unlinked);
+        watching.link = ChartLink::Watchlist;
+        let json = serde_json::to_string(&watching).unwrap();
+        assert!(json.contains(r#""link":"watchlist""#), "{json}");
+        assert_eq!(serde_json::from_str::<StoredPane>(&json).unwrap().link, ChartLink::Watchlist);
     }
 
     /// A click in the bar widget hands back a canonical ticker and a suffix,
@@ -735,7 +740,7 @@ mod tests {
                 session: "extended".to_string(),
                 continuous: None,
                 show_grid: true,
-                link: LinkGroup::Unlinked,
+                link: ChartLink::default(),
                 shows_drawings: true,
                 show_drawings: None,
                 sends_drawings: true,
@@ -877,7 +882,7 @@ mod tests {
             session: "extended".to_string(),
             continuous: None,
             show_grid: true,
-            link,
+            link: link.into(),
             shows_drawings: true,
             show_drawings: None,
             sends_drawings: true,
@@ -1062,8 +1067,8 @@ mod tests {
         assert_eq!(second.indicators.len(), 1);
         assert_eq!(second.timeframe, "4h", "the resolution did not reach the book off screen");
         assert_eq!(second.symbol, "NG", "a symbol is the book's own");
-        assert_eq!(second.link, LinkGroup::Unlinked, "a link group is the book's own");
-        assert_eq!(closed.panes.iter().find(|p| p.id == 7).unwrap().link, LinkGroup::Group(3));
+        assert_eq!(second.link, LinkGroup::Unlinked.into(), "a link group is the book's own");
+        assert_eq!(closed.panes.iter().find(|p| p.id == 7).unwrap().link, LinkGroup::Group(3).into());
     }
 
     /// Something may well have been filling the window when one of these was
@@ -2636,12 +2641,12 @@ mod link_group_tests {
             window.show(find("SPY"));
             window.split_focused(true);
             window.show(find("QQQ"));
-            assert_eq!(window.book_group(), Some(LinkGroup::Unlinked));
+            assert_eq!(window.book_group(), Some(LinkGroup::Unlinked.into()));
 
             window.link_book(LinkGroup::Group(5));
             let panes = window.panes.borrow().clone();
             assert!(panes.iter().all(|pane| pane.group() == LinkGroup::Group(5) && shown(pane) == "QQQ"));
-            assert_eq!(window.book_group(), Some(LinkGroup::Group(5)));
+            assert_eq!(window.book_group(), Some(LinkGroup::Group(5).into()));
             assert_eq!(window.rail_group(), LinkGroup::Group(5), "its rail with them");
 
             // Linked from the keyboard, one chart at a time: 0 is none.
@@ -2649,10 +2654,60 @@ mod link_group_tests {
             assert_eq!(window.focused_pane().group(), LinkGroup::Unlinked);
             assert_eq!(window.book_group(), None, "no longer all on one");
             window.step_link_group(false);
+            assert_eq!(window.focused_pane().link_choice(), ChartLink::Watchlist, "Watchlist after Unlinked");
+            assert_eq!(window.focused_pane().group(), LinkGroup::Group(5), "in the rail's group");
+            window.step_link_group(false);
             assert_eq!(window.focused_pane().group(), LinkGroup::Group(1));
             window.step_link_group(true);
             window.step_link_group(true);
+            window.step_link_group(true);
             assert_eq!(window.focused_pane().group(), LinkGroup::Group(10), "round Unlinked to the last");
+        });
+    }
+
+    /// A chart on Watchlist is in the group of its chartbook's rail, and
+    /// goes where the rail goes, taking the group's symbol; with the rail on
+    /// none it is on none. Kept as Watchlist, not as the group it means.
+    #[test]
+    fn a_chart_on_watchlist_follows_its_rail() {
+        crate::ui::on_gtk(|| {
+            let store = Rc::new(Store::memory().expect("a store"));
+            let window = bare_window(&store);
+            let find = |symbol: &str| window.index.find(symbol, None).expect(symbol);
+            window.set_rail_group(LinkGroup::Unlinked);
+            let watching = window.focused_pane();
+            window.set_pane_group(watching.id, ChartLink::Watchlist);
+            window.show(find("SPY"));
+            assert_eq!(watching.group(), LinkGroup::Unlinked, "the rail is on none");
+            assert!(watching.link.button.has_css_class("quiet"), "and so is its chain");
+            window.split_focused(true);
+            let other = window.focused_pane();
+            window.set_pane_group(other.id, LinkGroup::Group(2));
+            window.show(find("QQQ"));
+            assert_eq!(shown(&watching), "SPY");
+
+            window.set_rail_group(LinkGroup::Group(2));
+            assert_eq!(watching.group(), LinkGroup::Group(2));
+            assert_eq!(shown(&watching), "QQQ", "joining the rail's group takes its symbol");
+            assert!(!watching.link.button.has_css_class("quiet"));
+            window.show(find("NVDA"));
+            assert_eq!(shown(&watching), "NVDA", "and moves with it");
+
+            // A click in the rail moves it as it moves the group.
+            window.set_rail_group(LinkGroup::Group(7));
+            assert_eq!(watching.group(), LinkGroup::Group(7));
+            assert_eq!(shown(&watching), "NVDA", "a group nobody else is in keeps what it shows");
+            assert_eq!(other.group(), LinkGroup::Group(2));
+
+            // Written down as Watchlist, and back as it.
+            let kept = window.capture_book("Kept".into());
+            assert!(kept.panes.iter().any(|pane| pane.link == ChartLink::Watchlist));
+
+            // Watchlist for the whole book leaves the rail where it is.
+            window.link_book(ChartLink::Watchlist);
+            assert_eq!(window.rail_group(), LinkGroup::Group(7));
+            assert!(window.panes.borrow().iter().all(|pane| pane.group() == LinkGroup::Group(7)));
+            assert_eq!(window.book_group(), Some(ChartLink::Watchlist));
         });
     }
 
@@ -4920,13 +4975,13 @@ struct StoredPane {
     #[serde(default)]
     continuous: Option<String>,
     show_grid: bool,
-    /// The link group it is on, as its number, 0 for none. Missing from a
-    /// chart on none. A chart written with a link mode reads as Group 1 for
+    /// The link group it is on, as its number, 0 for none, or `"watchlist"`
+    /// for the group of its chartbook's rail. Missing from a chart on none. A chart written with a link mode reads as Group 1 for
     /// Follow and as on none for the others, and one written with the single
     /// link of the oldest layouts is carried over by [`crate::links::upgrade`]
     /// before it is read; see [`LinkGroup`]'s reading of it.
     #[serde(default)]
-    link: LinkGroup,
+    link: ChartLink,
     /// Whether the price axis fits itself to the visible bars, or has been
     /// taken off automatic to be dragged. Missing from a chart written before
     /// this was remembered, and every one of those was fitting itself.
@@ -5039,7 +5094,7 @@ struct StoredPane {
 /// A chart kept as data, in a chartbook that is not on screen: what a link
 /// group moving writes into.
 impl crate::links::Chart for StoredPane {
-    fn group(&self) -> LinkGroup {
+    fn link(&self) -> ChartLink {
         self.link
     }
 
@@ -5095,7 +5150,7 @@ impl StoredPane {
             session: String::new(),
             continuous: None,
             show_grid: true,
-            link: LinkGroup::default(),
+            link: ChartLink::default(),
             auto_scale: true,
             price_window: None,
             strip_windows: Default::default(),
@@ -5234,6 +5289,18 @@ struct Chartbook {
 }
 
 impl Chartbook {
+    /// The group its rail is on, as [`crate::links::rail_of`] reads it.
+    fn rail(&self) -> LinkGroup {
+        self.rail_link.unwrap_or(crate::links::FIRST_RAIL)
+    }
+
+    /// Its charts, each with its rail's group, as [`crate::links`] takes
+    /// them.
+    fn charts(&self) -> impl Iterator<Item = (LinkGroup, &StoredPane)> {
+        let rail = self.rail();
+        self.panes.iter().map(move |pane| (rail, pane))
+    }
+
     /// A book with nothing in it, written down. See [`mend`].
     fn blank() -> Chartbook {
         Chartbook {
@@ -6097,9 +6164,11 @@ impl Window {
         crate::ui::link_dot::wire(
             &watchlist.link,
             move || theming.upgrade().map(|window| window.theming.borrow().theme()),
-            move || marked.upgrade().map(|window| window.rail_group()).unwrap_or_default(),
-            move |group| {
-                if let Some(window) = choosing.upgrade() {
+            move || ChartLink::Group(marked.upgrade().map(|window| window.rail_group()).unwrap_or_default()),
+            // A rail is what Watchlist follows, so it is not on offer here.
+            || None,
+            move |link| {
+                if let (Some(window), ChartLink::Group(group)) = (choosing.upgrade(), link) {
                     window.set_rail_group(group);
                 }
             },
@@ -6282,7 +6351,7 @@ impl Window {
             defaults.look(),
             defaults.session,
             defaults.show_grid,
-            LinkGroup::default(),
+            ChartLink::default(),
         );
         pane.template.set(template.map(|t| t.id));
         self.show_header_on(&pane);
@@ -6307,7 +6376,7 @@ impl Window {
         look: StoredColouring,
         session: Session,
         show_grid: bool,
-        group: LinkGroup,
+        link: ChartLink,
     ) -> Rc<ChartPane> {
         let id = self.next_pane.get();
         self.next_pane.set(id + 1);
@@ -6315,7 +6384,7 @@ impl Window {
         let theme = self.theming.borrow().theme();
         let scheme = look.colouring.scheme(&theme).worn(look.swapped, look.hollow_up);
         let pane = ChartPane::new(
-            id, theme, scheme, timeframe, indicators, bar_style, session, show_grid, group,
+            id, theme, scheme, timeframe, indicators, bar_style, session, show_grid, link,
         );
         pane.colouring.set(look.colouring);
         pane.swapped.set(look.swapped);
@@ -6418,18 +6487,20 @@ impl Window {
 
         // The dot opens the groups. By id rather than by holding the pane:
         // the pane owns the button that owns this menu.
-        let (theming, marked, choosing) = (Rc::downgrade(self), Rc::downgrade(self), Rc::downgrade(self));
+        let (theming, marked, following, choosing) =
+            (Rc::downgrade(self), Rc::downgrade(self), Rc::downgrade(self), Rc::downgrade(self));
         crate::ui::link_dot::wire(
             &pane.link,
             move || theming.upgrade().map(|window| window.theming.borrow().theme()),
-            move || marked.upgrade().and_then(|window| window.pane(id)).map(|pane| pane.group()).unwrap_or_default(),
-            move |group| {
+            move || marked.upgrade().and_then(|window| window.pane(id)).map(|pane| pane.link_choice()).unwrap_or_default(),
+            move || following.upgrade().map(|window| window.rail_group()),
+            move |link| {
                 let Some(window) = choosing.upgrade() else { return };
                 window.focus(id);
-                window.set_pane_group(id, group);
+                window.set_pane_group(id, link);
             },
         );
-        self.draw_group(&pane, group);
+        self.draw_group(&pane, link);
 
         // Right-clicking a strip offers to edit the list, rather than throwing
         // a modal at you for a click you may not have meant. The list is one
@@ -6897,7 +6968,7 @@ impl Window {
         let from = self.focused_pane();
         // A new chart: on the group of its chartbook's rail, or with the
         // rail on none, on the group of the chart it was split from.
-        let group = crate::links::for_new_chart(self.rail_group(), Some(from.group()));
+        let link = crate::links::for_new_chart(self.rail_group(), Some(from.link_choice()));
         let added = self.new_pane(
             from.timeframe.get(),
             from.indicators.borrow().clone(),
@@ -6905,7 +6976,7 @@ impl Window {
             pane_look(&from),
             from.session.get(),
             from.show_grid.get(),
-            group,
+            link,
         );
         added.template.set(from.template.get());
         self.show_header_on(&added);
@@ -6925,7 +6996,7 @@ impl Window {
         self.rebuild_layout();
         // A copy of what it was split from, unless it went on another group,
         // whose symbol it then takes.
-        let joined = (group != from.group()).then(|| self.group_instrument(group, Some(added.id))).flatten();
+        let joined = (added.group() != from.group()).then(|| self.group_instrument(added.group(), Some(added.id))).flatten();
         if let Some(instrument) = joined.or_else(|| from.instrument.borrow().clone()) {
             self.show_in(&added, instrument);
         }
@@ -7431,13 +7502,19 @@ impl Window {
     ///
     /// Picking the group a chart is already on does nothing at all, so a menu
     /// that applies its own state again as it opens moves no chart.
-    pub fn set_pane_group(self: &Rc<Self>, id: u32, group: LinkGroup) {
+    ///
+    /// Watchlist puts it in the group of the chartbook's rail, which it
+    /// joins the same way; moving to Watchlist from that very group moves
+    /// nothing.
+    pub fn set_pane_group(self: &Rc<Self>, id: u32, link: impl Into<ChartLink>) {
+        let link = link.into();
         let Some(pane) = self.pane(id) else { return };
-        if pane.group() == group {
+        if pane.link_choice() == link {
             return;
         }
-        let shown = self.group_instrument(group, Some(id));
-        self.draw_group(&pane, group);
+        let group = link.resolved(self.rail_group());
+        let shown = (group != pane.group()).then(|| self.group_instrument(group, Some(id))).flatten();
+        self.draw_group(&pane, link);
         self.sync_chart_actions(&pane);
         if let Some(instrument) = shown.filter(|instrument| !shows(&pane, instrument)) {
             self.show_in(&pane, instrument);
@@ -7453,16 +7530,23 @@ impl Window {
     /// is how a window becomes the NQ window in one step. A group with none
     /// takes the focused chart's, the chart that joins it, as it would one
     /// chart joining.
-    pub fn link_book(self: &Rc<Self>, group: LinkGroup) {
+    ///
+    /// Watchlist puts every chart on it, in the group of the rail, and
+    /// leaves the rail where it is.
+    pub fn link_book(self: &Rc<Self>, link: impl Into<ChartLink>) {
+        let link = link.into();
+        if let ChartLink::Group(group) = link {
+            self.rail_link.set(group);
+        }
+        let group = link.resolved(self.rail_group());
         let shown = self.group_instrument(group, None).or_else(|| self.focused_pane().instrument.borrow().clone());
         let panes: Vec<Rc<ChartPane>> = self.panes.borrow().clone();
         for pane in &panes {
-            self.draw_group(pane, group);
+            self.draw_group(pane, link);
             if let Some(instrument) = shown.as_ref().filter(|instrument| group.is_linked() && !shows(pane, instrument)) {
                 self.show_in(pane, instrument.clone());
             }
         }
-        self.rail_link.set(group);
         self.sync_chart_actions(&self.focused_pane());
         self.sync_rail_link();
         self.save_workspace();
@@ -7470,10 +7554,10 @@ impl Window {
 
     /// The group every chart in the chartbook on screen is on, when they
     /// are all on one: what the tab's menu marks.
-    fn book_group(&self) -> Option<LinkGroup> {
+    fn book_group(&self) -> Option<ChartLink> {
         let panes = self.panes.borrow();
-        let first = panes.first()?.group();
-        panes.iter().all(|pane| pane.group() == first).then_some(first)
+        let first = panes.first()?.link_choice();
+        panes.iter().all(|pane| pane.link_choice() == first).then_some(first)
     }
 
     /// Ctrl+L and Ctrl+Shift+L: the next group, or the one before, round
@@ -7484,7 +7568,7 @@ impl Window {
             true => self.set_rail_group(self.rail_group().cycled(back)),
             false => {
                 let pane = self.focused_pane();
-                self.set_pane_group(pane.id, pane.group().cycled(back));
+                self.set_pane_group(pane.id, pane.link_choice().cycled(back));
             }
         }
     }
@@ -7511,8 +7595,39 @@ impl Window {
         if self.rail_link.replace(group) == group {
             return;
         }
+        self.follow_rail();
         self.sync_rail_link();
         self.save_workspace();
+    }
+
+    /// Put the charts on Watchlist in the chartbook on screen in the group
+    /// its rail is on now, taking what that group shows: joining a group
+    /// takes its symbol. A group nobody else is in takes the focused one's,
+    /// or the first's, so they all agree. A rail on none takes them out of
+    /// every group, and they keep what they show.
+    fn follow_rail(self: &Rc<Self>) {
+        let rail = self.rail_group();
+        let following: Vec<Rc<ChartPane>> = self
+            .panes
+            .borrow()
+            .iter()
+            .filter(|pane| pane.link_choice().is_watchlist() && pane.group() != rail)
+            .cloned()
+            .collect();
+        let Some(first) = following.first() else { return };
+        // Asked before they are in it, so the answer is somebody else's.
+        let shown = self.group_instrument(rail, None).or_else(|| {
+            let focused = self.focused.get();
+            let leader = following.iter().find(|pane| pane.id == focused).unwrap_or(first);
+            leader.instrument.borrow().clone()
+        });
+        for pane in &following {
+            self.draw_group(pane, ChartLink::Watchlist);
+            if let Some(instrument) = shown.as_ref().filter(|instrument| rail.is_linked() && !shows(pane, instrument)) {
+                self.show_in(pane, instrument.clone());
+            }
+        }
+        self.sync_chart_actions(&self.focused_pane());
     }
 
     /// Link the rail of chartbook `at` to `group`: the one on screen as its
@@ -7523,9 +7638,17 @@ impl Window {
             self.set_rail_group(group);
             return true;
         }
+        // What the group shows, asked before the book's charts on Watchlist
+        // are in it: they join it, and take its symbol.
+        let shown = self.group_instrument(group, None);
         let found = match self.books.borrow_mut().get_mut(at) {
             Some(book) => {
                 book.rail_link = Some(group);
+                if let Some(instrument) = shown.filter(|_| group.is_linked()) {
+                    for pane in book.panes.iter_mut().filter(|pane| pane.link.is_watchlist()) {
+                        crate::links::Chart::take(pane, &instrument.symbol, instrument.suffix.as_deref());
+                    }
+                }
                 true
             }
             None => false,
@@ -7563,9 +7686,12 @@ impl Window {
         }
     }
 
-    /// Show `group` on a chart's dot, in the theme's colour for it.
-    fn draw_group(&self, pane: &ChartPane, group: LinkGroup) {
-        pane.set_group(group, group.colour(&self.theming.borrow().theme()));
+    /// Show `link` on a chart's dot, in the theme's colour for the group it
+    /// puts the chart in, which for Watchlist is the rail's.
+    fn draw_group(&self, pane: &ChartPane, link: impl Into<ChartLink>) {
+        let link = link.into();
+        let group = link.resolved(self.rail_group());
+        pane.set_group(link, group, group.colour(&self.theming.borrow().theme()));
     }
 
     /// What `group` is showing, wherever its charts are, leaving out the
@@ -7603,7 +7729,7 @@ impl Window {
         }
         let active = self.active.get();
         let books = self.books.borrow();
-        let kept = books.iter().enumerate().filter(|(at, _)| *at != active).flat_map(|(_, book)| book.panes.iter());
+        let kept = books.iter().enumerate().filter(|(at, _)| *at != active).flat_map(|(_, book)| book.charts());
         let (symbol, suffix) = crate::links::shown_by(kept, group)?;
         self.index.find(&symbol, suffix.as_deref())
     }
@@ -7648,7 +7774,9 @@ impl Window {
         }
         let active = self.active.get();
         for (_, book) in self.books.borrow_mut().iter_mut().enumerate().filter(|(at, _)| *at != active) {
-            moved |= crate::links::move_group(book.panes.iter_mut(), group, &instrument.symbol, instrument.suffix.as_deref()) > 0;
+            let rail = book.rail();
+            let charts = book.panes.iter_mut().map(|pane| (rail, pane));
+            moved |= crate::links::move_group(charts, group, &instrument.symbol, instrument.suffix.as_deref()) > 0;
         }
         if self.rail_group() == group {
             let rail = self.watchlist.borrow().as_ref().cloned();
@@ -7938,7 +8066,7 @@ impl Window {
                     session: pane.session.get().key().to_string(),
                     continuous: Some(pane.continuous.get().key().to_string()),
                     show_grid: pane.show_grid.get(),
-                    link: pane.group(),
+                    link: pane.link_choice(),
                     shows_drawings: pane.shows_drawings.get().any(),
                     show_drawings: Some(pane.shows_drawings.get()),
                     sends_drawings: pane.sends_drawings.get(),
@@ -9374,6 +9502,7 @@ impl Window {
             let groups = crate::ui::link_dot::picker(
                 &this.theming.borrow().theme(),
                 this.book_group(),
+                Some(this.rail_group()),
                 Rc::new(move |group| {
                     if let Some(window) = linking.upgrade() {
                         window.link_book(group);
@@ -10364,7 +10493,7 @@ impl Window {
             self.apply_marks_to(pane);
             // The colour is the theme's answer about the group, which has
             // just changed.
-            self.draw_group(pane, pane.group());
+            self.draw_group(pane, pane.link_choice());
         }
         // Indicators without a colour of their own take one from the theme's
         // palette, and that answer just changed. Repainting without asking
@@ -15174,7 +15303,8 @@ impl Window {
         let id = self.focused.get();
         crate::ui::link_dot::picker(
             &self.theming.borrow().theme(),
-            Some(self.focused_pane().group()),
+            Some(self.focused_pane().link_choice()),
+            Some(self.rail_group()),
             Rc::new(move |group| {
                 if let Some(window) = this.upgrade() {
                     window.set_pane_group(id, group);

@@ -175,7 +175,9 @@ From anywhere:
 
 A link group is a set of charts that show the same symbol, and the
 sidebars that move them. There are ten, **Group 1** to **Group 10**, each
-with its own colour. A chart or a sidebar on no group is **Unlinked**.
+with its own colour. A chart or a sidebar on no group is **Unlinked**. A
+chart can also be on **Watchlist**, which puts it in whatever group its
+chartbook's sidebar is linked to ([Watchlist](#watchlist)).
 
 <!-- regenerate:
 theme: tokyo-night
@@ -214,6 +216,21 @@ another. Showing another list in the sidebar keeps its group.
   joins.
 - Leaving a group moves nothing.
 - Linking a sidebar to a group moves nothing. The next click in it does.
+  Charts on Watchlist in that chartbook are the exception: they join the
+  new group, and take its symbol.
+
+### Watchlist
+
+A chart on **Watchlist** is in the group of its chartbook's sidebar, and
+stays with the sidebar: link the sidebar to Group 2 and the chart is in
+Group 2, showing Group 2's symbol; link it to Group 5 and the chart moves to
+Group 5 and its symbol. While the sidebar is unlinked, the chart is
+unlinked too, until the sidebar has a group again. It is the way to say
+"this chart follows the list", whichever group the list happens to drive.
+
+The chart's chain wears the colour of the sidebar's group, or the empty
+outline while the sidebar is unlinked. Its tooltip says **Watchlist**. Only
+a chart can be on Watchlist: a sidebar is what Watchlist follows.
 
 ### The groups
 
@@ -222,6 +239,7 @@ The colours come from the theme's palette, so they change with the theme.
 | Group | Colour |
 |---|---|
 | **Unlinked** | None. |
+| **Watchlist** | The colour of the sidebar's group. Charts only. |
 | **Group 1** | Blue |
 | **Group 2** | Amber |
 | **Group 3** | Violet |
@@ -259,16 +277,16 @@ crop: 0,0,1120,370
 
 | Where | How |
 |---|---|
-| The chain | Click it for **Unlinked**, then **Group 1** to **Group 10**, each with its coloured chain. |
+| The chain | Click it for **Unlinked**, then **Watchlist**, then **Group 1** to **Group 10**, each with its coloured chain. Watchlist's chain is the colour of the group it would join, the sidebar's. |
 | The chart menu | Right-click the chart › **Link group** ([Charts](/manual/charts/)). |
-| The sidebar's header | The chain after the list's name links the sidebar. It is not shown on the page of watchlists. |
-| The chartbook's tab | Right-click › **Link all charts to group…** puts every chart in the chartbook, and its sidebar, on one group ([Chartbooks](/manual/chartbooks/#linking-every-chart-in-a-chartbook)). |
+| The sidebar's header | The chain after the list's name links the sidebar: **Unlinked**, then **Group 1** to **Group 10**. It is not shown on the page of watchlists. |
+| The chartbook's tab | Right-click › **Link all charts to group…** puts every chart in the chartbook, and its sidebar, on one group ([Chartbooks](/manual/chartbooks/#linking-every-chart-in-a-chartbook)). **Watchlist** there puts every chart on Watchlist and leaves the sidebar where it is. |
 | <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>1</kbd> … <kbd>9</kbd> | Links the focused chart to Group 1 to Group 9, or the sidebar when it has the keyboard. On the number row, whatever your layout prints there. |
 | <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>0</kbd> | Unlinks the focused chart, or the sidebar when it has the keyboard. |
-| <kbd>Ctrl</kbd> + <kbd>L</kbd> | The next group: Unlinked, Group 1 to Group 10 and round to Unlinked. |
+| <kbd>Ctrl</kbd> + <kbd>L</kbd> | The next group: Unlinked, Watchlist (for a chart), Group 1 to Group 10 and round to Unlinked. |
 | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>L</kbd> | The same, the other way round. |
 
-Group 10 has no number key.
+Group 10 and Watchlist have no number key.
 
 ### New charts and new chartbooks
 

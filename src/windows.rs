@@ -311,7 +311,7 @@ pub fn groups_in_use(store: &Store) -> Vec<omacharts_engine::LinkGroup> {
     let mut rails = Vec::new();
     for entry in entries(store) {
         let books = books_of(&entry["workspace"]);
-        charts.extend(crate::links::charts(&books).map(Chart::group));
+        charts.extend(crate::links::charts(&books).map(|(rail, chart)| chart.group_in(rail)));
         rails.extend(books.iter().filter(|book| book.is_object()).map(crate::links::rail_of));
     }
     crate::links::in_use(charts, rails)
@@ -331,8 +331,9 @@ fn books_of(workspace: &Value) -> Vec<Value> {
 /// are in becomes the next one nobody in `used` is on, the same one for
 /// every chart and rail that was in it, so what moved together still does,
 /// and never with what it was copied from. Out of groups, the rest are
-/// Unlinked. How many charts, and how many rails, were left unlinked for
-/// want of a group.
+/// Unlinked. A chart on Watchlist stays there, in the group its rail is
+/// given. How many charts, and how many rails, were left unlinked for want
+/// of a group.
 pub fn regroup(workspace: &mut Value, used: &[omacharts_engine::LinkGroup]) -> (usize, usize) {
     use crate::links::Chart;
     use omacharts_engine::LinkGroup;
@@ -370,8 +371,10 @@ pub fn regroup(workspace: &mut Value, used: &[omacharts_engine::LinkGroup]) -> (
         rails += usize::from(was.is_linked() && !rail.is_linked());
         crate::links::set_rail(book, rail);
         let Some(panes) = book.get_mut("panes").and_then(Value::as_array_mut) else { continue };
-        for pane in panes.iter_mut() {
-            let was = pane.group();
+        // A chart on Watchlist stays on it: it follows the rail, which has
+        // just been given its group.
+        for pane in panes.iter_mut().filter(|pane| !pane.link().is_watchlist()) {
+            let was = pane.group_in(was);
             let now = regrouped(was);
             charts += usize::from(was.is_linked() && !now.is_linked());
             pane["link"] = json!(now.number());
@@ -477,7 +480,7 @@ mod tests {
         let used = [LinkGroup::Group(1), LinkGroup::Group(2), LinkGroup::Group(3)];
         assert_eq!(regroup(&mut workspace, &used), (0, 0));
         let links: Vec<u64> = crate::links::charts(workspace["books"].as_array().unwrap())
-            .map(|pane| pane["link"].as_u64().unwrap())
+            .map(|(_, pane)| pane["link"].as_u64().unwrap())
             .collect();
         assert_eq!(links, [4, 4, 0, 5, 4], "group 1 is 4 everywhere, group 3 is 5");
         let rails: Vec<u64> = workspace["books"].as_array().unwrap().iter().map(|book| book["rail_link"].as_u64().unwrap()).collect();

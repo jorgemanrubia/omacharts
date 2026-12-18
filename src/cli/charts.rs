@@ -129,7 +129,7 @@ impl Workspace {
             .filter_map(|entry| entry.get("workspace").cloned())
             .map(|value| {
                 let mut other = Workspace::of(value, 0);
-                crate::links::charts_mut(other.books_mut()).filter(|pane| pane["template"].as_u64() == Some(u64::from(template))).count()
+                crate::links::charts_mut(other.books_mut()).filter(|(_, pane)| pane["template"].as_u64() == Some(u64::from(template))).count()
             })
             .sum()
     }
@@ -379,13 +379,23 @@ impl Workspace {
         if !group.is_linked() {
             return None;
         }
-        self.group_shows(group, except).or_else(|| {
-            crate::windows::entries(store)
-                .iter()
-                .filter_map(|entry| entry["id"].as_u64())
-                .filter(|id| *id != self.window)
-                .find_map(|id| Workspace::load_of(store, id).group_shows(group, None))
-        })
+        self.group_shows(group, except).or_else(|| self.group_shows_elsewhere(store, group))
+    }
+
+    /// What `group` shows in any window but this one.
+    pub fn group_shows_elsewhere(
+        &self,
+        store: &Store,
+        group: omacharts_engine::LinkGroup,
+    ) -> Option<(String, Option<String>)> {
+        if !group.is_linked() {
+            return None;
+        }
+        crate::windows::entries(store)
+            .iter()
+            .filter_map(|entry| entry["id"].as_u64())
+            .filter(|id| *id != self.window)
+            .find_map(|id| Workspace::load_of(store, id).group_shows(group, None))
     }
 
     /// What `group` shows across every book of this window, leaving out
@@ -396,7 +406,7 @@ impl Workspace {
         except: Option<(usize, u32)>,
     ) -> Option<(String, Option<String>)> {
         let charts = self.books().iter().enumerate().flat_map(|(at, book)| {
-            panes(book).iter().filter(move |pane| {
+            crate::links::in_book(book).filter(move |(_, pane)| {
                 except.is_none_or(|(book, id)| book != at || pane["id"].as_u64() != Some(u64::from(id)))
             })
         });
@@ -431,7 +441,7 @@ impl Workspace {
 /// Every chart on a chart template brought to the studies it holds now, and
 /// one whose template has gone left with what it showed, as its own.
 pub fn follow_chart_templates(books: &mut [Value], templates: &[crate::templates::Template]) {
-    for pane in crate::links::charts_mut(books) {
+    for (_, pane) in crate::links::charts_mut(books) {
         let Some(id) = pane["template"].as_u64() else { continue };
         match templates.iter().find(|template| u64::from(template.id) == id) {
             // Compared as studies rather than as JSON: one written by an

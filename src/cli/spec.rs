@@ -457,8 +457,11 @@ const SWITCHES: &[&str] = &["on", "off"];
 /// Which other charts' drawings a chart shows; `on` and `off` are what the
 /// switch it was took, read as `all` and `none`.
 const SHOW_DRAWINGS: &[&str] = &["none", "chartbook", "all", "on", "off"];
-/// The link groups a chart or a watchlist can be on: none, or one of ten.
+/// The link groups a rail can be on: none, or one of ten.
 const LINKS: &[&str] = &["unlinked", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"];
+/// What a chart can be linked to: what a rail can, or `watchlist`, the
+/// group of its chartbook's rail, whichever that is.
+const CHART_LINKS: &[&str] = &["unlinked", "watchlist", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"];
 /// The answers `config bars` gives and takes. `coloured`, `hollow` and
 /// `red-up` are what a released version took: `coloured` is `vivid`, and the
 /// other two are `vivid` with that switch on, on every chart.
@@ -1163,9 +1166,13 @@ pub const SURFACE: &[Noun] = &[
             },
             Verb {
                 name: "link",
-                about: "Put every chart in a chartbook on one link group, or on none; a group with charts \
-                        elsewhere brings them all to its symbol",
-                args: &[Arg::req("GROUP", "a link group from 1 to 10, or unlinked").of(LINKS), Arg::opt("BOOK", SELECTOR)],
+                about: "Put every chart in a chartbook on one link group, or on none, and its rail with them; \
+                        a group with charts elsewhere brings them all to its symbol. watchlist puts them in the \
+                        group of the chartbook's rail, following it, and leaves the rail where it is",
+                args: &[
+                    Arg::req("GROUP", "a link group from 1 to 10, watchlist, or unlinked").of(CHART_LINKS),
+                    Arg::opt("BOOK", SELECTOR),
+                ],
                 flags: &[],
                 example: "omacharts chartbook link 2",
                 json: true,
@@ -1371,9 +1378,10 @@ pub const SURFACE: &[Noun] = &[
                         "link",
                         "GROUP",
                         "its link group, whose charts all show one symbol: joining one takes the symbol it shows, \
-                         and with --symbol the whole group moves to that; unlinked for none",
+                         and with --symbol the whole group moves to that; watchlist for the group of the \
+                         chartbook's rail, whichever it is; unlinked for none",
                     )
-                    .of(LINKS),
+                    .of(CHART_LINKS),
                     Flag::valued("grid", "BOOL", "draw the grid").of(&["on", "off"]),
                     Flag::valued(
                         "show-drawings",

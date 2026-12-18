@@ -66,7 +66,7 @@ omacharts: "12x" is not a resolution; try 5m, 1h, 1D, 1W, 100v or 8r
 | `--log-scale on` or `off` | Logarithmic or linear price axis | [Logarithmic scale](/manual/charts/#logarithmic-scale) |
 | `--indicators on` or `off` | Draws the chart's indicators, or hides them all | [Hiding every indicator](/manual/indicators/#hiding-every-indicator) |
 | `--legend on` or `off` | Shows the indicator legend, or none of it | [The legend](/manual/indicators/#the-legend) |
-| `--link GROUP` | `unlinked`, `1` to `10`. Joining a group takes the symbol it shows; with `--symbol` the whole group moves to that | [Link groups](/manual/cli/linking/) |
+| `--link GROUP` | `unlinked`, `watchlist` (the rail's group), `1` to `10`. Joining a group takes the symbol it shows; with `--symbol` the whole group moves to that | [Link groups](/manual/cli/linking/) |
 | `--template T` | A chart template, or `none` | [Chart templates](/manual/chart-templates/) |
 | `--drawings on` or `off` | Draws the chart's drawings, its own and the shared, or hides them all | [Hiding the drawings](/manual/drawings/#hiding-the-drawings) |
 | `--show-drawings none`, `chartbook` or `all`, `--send-drawings on` or `off` | Drawings from other charts: Hide, This chartbook or All chartbooks (`on` and `off` still work, as `all` and `none`); and whether it sends its own. `chart list --json` reads the choice back as `show_drawings`, and `shows_drawings` is still there, true unless it is `none` | [Drawings](/manual/drawings/) |

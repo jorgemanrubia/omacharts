@@ -22,7 +22,7 @@ use omacharts_engine::theme::{
     ColorChoice, PALETTE_NAMES, THEME_QUIET_ID, THEME_MONO_ID, THEME_SOFT_ID,
 };
 use omacharts_engine::{
-    BarStyle, Indicator, IndicatorKind, LinkGroup, Reset, Session, Timeframe,
+    BarStyle, ChartLink, Indicator, IndicatorKind, LinkGroup, Reset, Session, Timeframe,
 };
 
 use super::charts::{self, Workspace};
@@ -978,6 +978,26 @@ fn link_group(text: &str) -> Result<LinkGroup, Fault> {
     })
 }
 
+/// What a chart is linked to, as a command spells it: `unlinked`,
+/// `watchlist`, or 1 to 10.
+fn chart_link(text: &str) -> Result<ChartLink, Fault> {
+    ChartLink::from_key(text).ok_or_else(|| {
+        Fault::usage(format!(
+            "{text:?} is not a link group; use unlinked, watchlist, or a group from 1 to {}",
+            omacharts_engine::link::GROUP_COUNT
+        ))
+    })
+}
+
+/// How a listing names what a chart is linked to, in a chartbook whose rail
+/// is on `rail`: `Group 3`, `unlinked`, or `Watchlist (Group 2)`.
+fn link_label(link: ChartLink, rail: LinkGroup) -> String {
+    match link {
+        ChartLink::Group(group) => group_label(group),
+        ChartLink::Watchlist => format!("Watchlist ({})", group_label(rail)),
+    }
+}
+
 /// How a listing names a group: `Group 3`, or `unlinked`.
 fn group_label(group: LinkGroup) -> String {
     match group.is_linked() {
@@ -1151,6 +1171,10 @@ fn rail_link(store: &Store, m: &clap::ArgMatches, as_json: bool, live: Option<&d
     let name = workspace.name_of(at);
     if !live.is_some_and(|live| live.link_rail(at, group)) {
         links::set_rail(workspace.book_mut(at)?, group);
+        // Its charts on Watchlist are in the new group now, and take its
+        // symbol.
+        let elsewhere = workspace.group_shows_elsewhere(store, group);
+        links::join_rail(workspace.books_mut(), at, |_| elsewhere);
         workspace.save(store);
     }
     let text = match group.is_linked() {
@@ -1181,7 +1205,9 @@ fn links_list(store: &Store, as_json: bool) -> Result<String, Fault> {
     }
     let several = every.len() > 1;
     let groups = links::in_use(
-        every.iter().flat_map(|(_, _, workspace)| links::charts(workspace.books()).map(|chart| chart.group())),
+        every
+            .iter()
+            .flat_map(|(_, _, workspace)| links::charts(workspace.books()).map(|(rail, chart)| chart.group_in(rail))),
         every.iter().flat_map(|(_, _, workspace)| workspace.books().iter().map(links::rail_of)),
     );
     let theme = crate::theming::Theming::load(store).theme();
@@ -1204,16 +1230,16 @@ fn links_list(store: &Store, as_json: bool) -> Result<String, Fault> {
     let mut rows = Vec::new();
     let mut text = String::new();
     for group in &groups {
-        let mut charts: Vec<(String, String, Option<Named>)> = Vec::new();
+        let mut charts: Vec<(String, String, Option<Named>, bool)> = Vec::new();
         let mut rails: Vec<(String, Option<Named>)> = Vec::new();
         for (window, title, workspace) in &every {
             let named = several.then(|| (*window, title.clone()));
             for (at, book) in workspace.books().iter().enumerate() {
                 let name = workspace.name_of(at);
-                for pane in charts::panes(book).iter().filter(|pane| pane.group() == *group) {
+                for (_, pane) in links::in_book(book).filter(|(rail, pane)| pane.group_in(*rail) == *group) {
                     let id = pane["id"].as_u64().unwrap_or(0) as u32;
                     let at = charts::position_of(book, id).map(|at| format!("pos:{at}")).unwrap_or_default();
-                    charts.push((name.clone(), at, named.clone()));
+                    charts.push((name.clone(), at, named.clone(), pane.link().is_watchlist()));
                 }
                 if links::rail_of(book) == *group {
                     rails.push((name, named.clone()));
@@ -1231,7 +1257,16 @@ fn links_list(store: &Store, as_json: bool) -> Result<String, Fault> {
                 "colour": group.swatch(),
                 "hex": colour,
                 "symbol": shows,
-                "charts": charts.iter().map(|(book, at, window)| place_json(book, window, Some(at))).collect::<Vec<_>>(),
+                "charts": charts
+                    .iter()
+                    .map(|(book, at, window, watchlist)| {
+                        let mut row = place_json(book, window, Some(at));
+                        if *watchlist {
+                            row["watchlist"] = json!(true);
+                        }
+                        row
+                    })
+                    .collect::<Vec<_>>(),
                 "rails": rails.iter().map(|(book, window)| place_json(book, window, None)).collect::<Vec<_>>(),
             })
             .to_string(),
@@ -1242,8 +1277,12 @@ fn links_list(store: &Store, as_json: bool) -> Result<String, Fault> {
             shows.as_deref().unwrap_or("no symbol yet")
         ));
         let mut by_book: Vec<(String, Vec<String>)> = Vec::new();
-        for (book, at, window) in charts {
+        for (book, at, window, watchlist) in charts {
             let book = place(&book, &window);
+            let at = match watchlist {
+                true => format!("{at} (Watchlist)"),
+                false => at,
+            };
             match by_book.iter_mut().find(|(named, _)| *named == book) {
                 Some((_, ats)) => ats.push(at),
                 None => by_book.push((book, vec![at])),
@@ -1801,7 +1840,8 @@ fn charts_verb(
         ("chartbook", "show") | ("chart", "list") => {
             let at = workspace.resolve(selector.map(String::as_str))?;
             let book = workspace.book(at)?;
-            let rows: Vec<String> = charts::panes(book).iter().map(pane_json).collect();
+            let rail = links::rail_of(book);
+            let rows: Vec<String> = charts::panes(book).iter().map(|pane| pane_json(pane, rail)).collect();
             return Ok(match as_json {
                 true => format!(
                     "{{\"chartbook\":{},\"watchlist\":{},\"sidebar\":{},\"charts\":[{}]}}\n",
@@ -1841,7 +1881,7 @@ fn charts_verb(
                                 ),
                                 pane["timeframe"].as_str().unwrap_or(""),
                                 shown_style(pane),
-                                group_label(pane.group()),
+                                link_label(pane.link(), links::rail_of(book)),
                                 title,
                             )
                             .trim_end(),
@@ -1963,8 +2003,11 @@ fn charts_verb(
         }
         ("chartbook", "link") => {
             let at = workspace.resolve(selector.map(String::as_str))?;
-            let group = link_group(required(m, "GROUP")?)?;
+            let link = chart_link(required(m, "GROUP")?)?;
             let name = workspace.name_of(at);
+            // On Watchlist, the charts go in the group of the rail, which
+            // stays where it is.
+            let group = link.resolved(links::rail_of(workspace.book(at)?));
             // A group with charts anywhere brings them all to its symbol;
             // one with none takes the focused chart's, the chart joining it.
             let book = workspace.book(at)?.clone();
@@ -1974,14 +2017,26 @@ fn charts_verb(
             });
             let target = workspace.book_mut(at)?;
             // Its rail with them, so a click in it moves them all.
-            links::set_rail(target, group);
+            if let ChartLink::Group(group) = link {
+                links::set_rail(target, group);
+            }
             for pane in charts::panes_mut(target)? {
-                links::set_group(pane, group);
+                links::set_group(pane, link);
                 if let Some((symbol, suffix)) = shows.as_ref().filter(|_| group.is_linked()) {
                     Chart::take(pane, symbol, suffix.as_deref());
                 }
             }
             match (group.is_linked(), &shows) {
+                _ if link.is_watchlist() => match (group.is_linked(), &shows) {
+                    (true, Some((symbol, suffix))) => format!(
+                        "put every chart in {name:?} on Watchlist, in {group} with its rail, showing {}",
+                        spell(symbol, suffix.as_deref())
+                    ),
+                    (true, None) => format!("put every chart in {name:?} on Watchlist, in {group} with its rail"),
+                    (false, _) => format!(
+                        "put every chart in {name:?} on Watchlist; its rail is linked to no group, so they move with nothing until it is"
+                    ),
+                },
                 (false, _) => format!("unlinked every chart in {name:?} and its rail"),
                 (true, Some((symbol, suffix))) => format!(
                     "linked every chart in {name:?} and its rail to {group}, showing {}",
@@ -2539,10 +2594,12 @@ fn chart_verb(
             // rail on none, on the group of the chart it was split from; on another group than that one's, it takes what the
             // group shows.
             let mut copy = charts::copy_pane(&from, added);
-            let group = links::for_new_chart(links::rail_of(&book), Some(from.group()));
+            let rail = links::rail_of(&book);
+            let link = links::for_new_chart(rail, Some(from.link()));
+            let group = link.resolved(rail);
             let mut joined = String::new();
-            if group != from.group() {
-                links::set_group(&mut copy, group);
+            if link != from.link() {
+                links::set_group(&mut copy, link);
                 joined = format!(", on {group}");
                 if let Some((symbol, suffix)) = workspace.group_shows_anywhere(store, group, None) {
                     Chart::take(&mut copy, &symbol, suffix.as_deref());
@@ -2660,7 +2717,7 @@ fn chart_set(
                 .ok_or_else(|| Fault::usage(format!("{text:?} is not back-adjusted or as-traded")))?,
         ),
     };
-    let group = arg(m, "link").map(|text| link_group(text)).transpose()?;
+    let link = arg(m, "link").map(|text| chart_link(text)).transpose()?;
     let switch = |id: &str| -> Result<Option<bool>, Fault> {
         match arg(m, id).map(String::as_str) {
             None => Ok(None),
@@ -2719,11 +2776,14 @@ fn chart_set(
     // Which group it was on, read before anything is written: only joining
     // one takes its symbol. Re-stating the group a chart is already on is
     // not somebody asking for it to move.
+    let rail = links::rail_of(workspace.book(at)?);
     let was = charts::panes(workspace.book(at)?)
         .iter()
         .find(|p| p["id"].as_u64() == Some(u64::from(pane)))
-        .map(|p| p.group())
+        .map(|p| p.group_in(rail))
         .unwrap_or_default();
+    // The group the link puts it in: for Watchlist, the rail's.
+    let group = link.map(|link| link.resolved(rail));
     // What a group it joins shows, wherever its charts are, read before this
     // chart is on it.
     let joined = group.filter(|group| *group != was && group.is_linked());
@@ -2807,11 +2867,12 @@ fn chart_set(
         chart["continuous"] = json!(continuous.key());
         changed.push(format!("continuous futures {}", continuous.key()));
     }
-    if let Some(group) = group {
-        links::set_group(chart, group);
-        changed.push(match group.is_linked() {
-            true => format!("on {group}"),
-            false => "unlinked".to_string(),
+    if let Some(link) = link {
+        links::set_group(chart, link);
+        changed.push(match link {
+            ChartLink::Watchlist => format!("on {}", link_label(link, rail)),
+            ChartLink::Group(group) if group.is_linked() => format!("on {group}"),
+            ChartLink::Group(_) => "unlinked".to_string(),
         });
     }
     if let Some(grid) = arg(m, "grid") {
@@ -2981,7 +3042,7 @@ fn chart_set(
     }
     said(
         as_json,
-        json!({"chart": pane, "changed": changed, "link": now.key(), "moved": moved}),
+        json!({"chart": pane, "changed": changed, "link": link.map_or_else(|| now.key(), |link| link.key()), "group": now.key(), "moved": moved}),
         text,
     )
 }
@@ -7342,7 +7403,8 @@ fn chart_feed(
     Ok(Some((next, said)))
 }
 
-fn pane_json(pane: &Value) -> String {
+/// A chart as JSON, in a chartbook whose rail is on `rail`.
+fn pane_json(pane: &Value, rail: LinkGroup) -> String {
     json!({
         "id": pane["id"],
         // Null for a chart nobody titled.
@@ -7376,7 +7438,10 @@ fn pane_json(pane: &Value) -> String {
         // And with its legend, before it could be turned off.
         "legend": pane["shows_legend"].as_bool().unwrap_or(true),
         // The link group, as `--link` spells it: unlinked, or its number.
-        "link": pane.group().key(),
+        // What it is linked to, as chosen, and the group that puts it in:
+        // the same but for Watchlist, which is in its rail's.
+        "link": pane.link().key(),
+        "group": pane.group_in(rail).key(),
         "shows_drawings": charts::shows_drawings(pane).any(),
         "show_drawings": charts::shows_drawings(pane).key(),
         "sends_drawings": pane["sends_drawings"].as_bool().unwrap_or(true),
@@ -7878,7 +7943,7 @@ fn status(store: &Store, window_open: bool, as_json: bool) -> Result<String, Fau
             Some(format!(
                 "{{\"position\":{i},\"target\":\"pos:{i}\",\"focused\":{},\"chart\":{}}}",
                 Some(*id) == Some(focused),
-                pane_json(pane)
+                pane_json(pane, links::rail_of(&book))
             ))
         })
         .collect();
@@ -7927,7 +7992,7 @@ fn status(store: &Store, window_open: bool, as_json: bool) -> Result<String, Fau
             if *id == focused { "*" } else { " " },
             spell(pane["symbol"].as_str().unwrap_or("?"), pane["suffix"].as_str()),
             pane["timeframe"].as_str().unwrap_or(""),
-            group_label(pane.group()),
+            link_label(pane.link(), links::rail_of(&book)),
         ));
     }
     Ok(out)
@@ -10663,6 +10728,45 @@ mod tests {
         let listed = json_of(&run("chart list --book Macro --json", &store));
         assert_eq!(listed["charts"][0]["link"], "unlinked");
         assert_eq!(symbols_of(&store, "Macro"), ["MU", "MU"], "unlinking moves nothing");
+    }
+
+    /// A chart on Watchlist is in its chartbook's rail's group, written down
+    /// as Watchlist and listed as such, and goes with the rail when it
+    /// changes group, taking that group's symbol.
+    #[test]
+    fn a_chart_on_watchlist_follows_its_chartbooks_rail() {
+        let store = bare();
+        ok("chartbook create Macro --symbol AAPL --switch", &store);
+        ok("chartbook link 4 Macro", &store);
+        ok("chartbook create Chips --symbol MU", &store);
+        ok("chartbook link unlinked Chips", &store);
+        let said = ok("chart set --book Chips --chart pos:0 --link watchlist", &store);
+        assert!(said.contains("on Watchlist (unlinked)"), "{said}");
+        let listed = json_of(&run("chart list --book Chips --json", &store));
+        assert_eq!((listed["charts"][0]["link"].clone(), listed["charts"][0]["group"].clone()), (json!("watchlist"), json!("unlinked")));
+        assert!(ok("chart list --book Chips", &store).contains("Watchlist (unlinked)"));
+        assert_eq!(symbols_of(&store, "Chips"), ["MU"]);
+
+        // The rail goes to Group 4, and the chart with it, onto its symbol.
+        ok("rail link 4 --book Chips", &store);
+        assert_eq!(symbols_of(&store, "Chips"), ["AAPL"]);
+        assert!(ok("chart list --book Chips", &store).contains("Watchlist (Group 4)"));
+        let listed = ok("links", &store);
+        assert!(listed.contains("Chips: pos:0 (Watchlist)"), "{listed}");
+        // A group moving moves it.
+        ok("chart set --book Macro --chart pos:0 --symbol NVDA", &store);
+        assert_eq!(symbols_of(&store, "Chips"), ["NVDA"]);
+
+        // A whole chartbook on Watchlist; the rail stays put.
+        ok("chart split horizontal --book Chips", &store);
+        ok("rail link 6 --book Chips", &store);
+        let said = ok("chartbook link watchlist Chips", &store);
+        assert!(said.contains("on Watchlist, in Group 6"), "{said}");
+        let chips = Workspace::load(&store).find("Chips").unwrap();
+        assert_eq!(links::rail_of(&Workspace::load(&store).books()[chips]), LinkGroup::Group(6));
+        let listed = json_of(&run("chart list --book Chips --json", &store));
+        assert!(listed["charts"].as_array().unwrap().iter().all(|chart| chart["link"] == "watchlist" && chart["group"] == "6"));
+        assert_eq!(run("rail link watchlist --book Chips", &store).code, super::super::EXIT_USAGE, "a rail cannot follow itself");
     }
 
     /// A rail is linked to a group or to none, and `links` lists every group

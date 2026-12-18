@@ -509,7 +509,7 @@ crop: 560,262,640,986   (the whole menu, 20px layout margin)
 | **Sidebars** › **Drawing tools**, **Watchlist** | Shows or hides each sidebar, ticked while it is open, with its key | [The tools](/manual/drawings/#the-tools), [The sidebar](/manual/watchlists/#the-sidebar) |
 | **Maximize** / **Restore** | Gives the chart the window, or puts it back. Only with two charts or more | [Splitting and arranging charts](/manual/layouts/#maximising-a-chart) |
 | **Close chart** | Closes it. Only with two charts or more | [Splitting and arranging charts](/manual/layouts/#closing-a-chart) |
-| **Link group** › **Unlinked**, **Group 1** … **Group 10** | The chart's link group, each with its coloured dot | [Choosing a group](/manual/watchlists/#choosing-a-group) |
+| **Link group** › **Unlinked**, **Watchlist**, **Group 1** … **Group 10** | The chart's link group, each with its coloured chain; Watchlist is the sidebar's group | [Choosing a group](/manual/watchlists/#choosing-a-group) |
 | **Take screenshot** | A picture of the chart, to the clipboard | [Screenshots](/manual/screenshots/) |
 | **Remove all drawings** | Deletes every drawing on the chart. Only there while it has some | [Drawings](/manual/drawings/) |
 | **Indicators…** | The Indicators page of Chart settings | [Indicators](/manual/indicators/) |

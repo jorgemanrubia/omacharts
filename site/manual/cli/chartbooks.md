@@ -24,7 +24,7 @@ names.
 | `chartbook delete BOOK` | Removes it and its charts. The only chartbook is refused, exit `5`. |
 | `chartbook switch BOOK` | Opens it. |
 | `chartbook watchlist BOOK LIST` | Gives it a watchlist. A list another chartbook shows is refused, exit `5`, naming the book. |
-| `chartbook link GROUP [BOOK]` | Puts every chart in it, and its rail, on a link group, `1` to `10`, or unlinks them all with `unlinked` ([Link groups](/manual/cli/linking/#every-chart-in-a-chartbook)). Default: the open one. |
+| `chartbook link GROUP [BOOK]` | Puts every chart in it, and its rail, on a link group, `1` to `10`, or unlinks them all with `unlinked`; `watchlist` puts the charts on their rail's group and leaves the rail ([Link groups](/manual/cli/linking/#every-chart-in-a-chartbook)). Default: the open one. |
 | `chartbook duplicate [BOOK]` | Copies it beside itself. `--name NAME` (default: the name and *copy*), `--switch` to open the copy. Default: the open one. |
 
 <!-- TODO(manual): `chartbook create … --watchlist LIST` is in the surface
