@@ -40,11 +40,11 @@ The main menu gets a Windows submenu:
   chartbooks on the same templates, the same symbols, the same rail. Then you
   change what it charts. A copy never carries a custom title, so two windows
   are never both called "ES" by name. The copy starts out on its own groups:
-  each group its charts are in becomes the next group no chart or watchlist
-  uses, the same one for every chart that was in it. Charts that moved
+  each group its charts and rails are in becomes the next group no chart or
+  rail uses, the same one for every chart and rail that was in it. Charts that moved
   together in the original still move together in the copy, and never with
   the original. If there are not enough free groups, the rest of the copy's
-  charts become Unlinked, and the window says so.
+  charts and rails become Unlinked, and the window says so.
 - **Rename window…** — a dialog with a single name field. While it is empty,
   its placeholder reads "Leave empty to use the current symbol as the window
   title". Saving a name sets a custom title. Saving it empty goes back to
@@ -158,10 +158,14 @@ watchlist linked to a group sends its clicks to that group.
   studies and everything else stay each chart's own.
 - **Joining a group** takes the symbol the group already shows. A group with
   no charts in it yet takes the symbol of the chart that joins.
-- **A watchlist can be linked to a group**, or to none. A click on a symbol
-  in a linked list changes every chart in that group. A list linked to none
-  changes nothing when clicked, apart from showing its selection. The link
-  belongs to the watchlist, wherever it is showing.
+- **A rail is linked to a group**, or to none. A click on a symbol in the
+  rail changes every chart in that group. A rail linked to none changes
+  nothing when clicked, apart from showing its selection. The link belongs to
+  the rail, which is each chartbook's rail and is stored with the chartbook
+  like the list it shows, not to the watchlist. So the same "Futures" list
+  can drive Group 1 in the ES window and Group 2 in the NQ window. Changing
+  the list a rail shows keeps the rail's group. *Link all charts to group…*
+  links the chartbook's rail as well as its charts.
 
 ### Where it shows
 
@@ -199,7 +203,7 @@ pages in the manual and `doc/cli.md` that explain them.
 
 ### Bringing old layouts forward
 
-A chart saved as Follow goes on Group 1, and every watchlist goes on Group 1,
+A chart saved as Follow goes on Group 1, and every chartbook's rail goes on Group 1,
 so what used to follow the list still follows it. Focus and Pinned charts
 become Unlinked. Old saved layouts that still have the nine numbered groups
 are read straight into the new groups.
@@ -210,7 +214,9 @@ are read straight into the new groups.
   `chart list` shows each chart's group.
 - `omacharts chartbook link GROUP [NAME]`, which is *Link all charts to
   group…*.
-- `omacharts watchlist link NAME GROUP|unlinked`.
+- `omacharts rail link GROUP|unlinked [--book NAME]`: the rail of the chartbook
+  showing, or the one named. It replaces `watchlist link`, which a rail-level
+  link makes meaningless.
 - `omacharts SYMBOL` (the bar widget's click) acts like a click in the
   active watchlist: it moves that list's group. When the list is linked to no
   group, it refuses and says so.
