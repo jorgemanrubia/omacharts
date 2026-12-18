@@ -299,7 +299,7 @@ pub trait Live {
     /// Open a copy of this window, as New window does, with `title` as its
     /// own: its id and title.
     fn new_window(&self, _title: Option<&str>) -> Result<crate::windows::Named, Fault> {
-        Err(Fault::no_window("window to copy"))
+        Err(Fault::no_window("window"))
     }
     /// Give window `id` a title of its own, or with `None` the automatic one
     /// again: what it is called now.

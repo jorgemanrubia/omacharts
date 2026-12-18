@@ -17,7 +17,7 @@ pub fn run(store: &Store, verb: &str, m: &clap::ArgMatches, as_json: bool, live:
     match verb {
         "list" => list(store, live, as_json),
         "new" => {
-            let live = live.ok_or_else(|| Fault::no_window("window to copy"))?;
+            let live = live.ok_or_else(|| Fault::no_window("window"))?;
             let title = arg(m, "title").map(|title| title.trim()).filter(|title| !title.is_empty());
             let from = live.window_title().unwrap_or_default();
             let made = live.new_window(title)?;
@@ -72,7 +72,7 @@ pub fn run(store: &Store, verb: &str, m: &clap::ArgMatches, as_json: bool, live:
             said(as_json, json!({"id": id, "closed": true}), format!("closed window {id}; it does not come back next launch"))
         }
         "focus" => {
-            let live = live.ok_or_else(|| Fault::no_window("window to raise"))?;
+            let live = live.ok_or_else(|| Fault::no_window("window"))?;
             let id = pick(store, Some(live), required(m, "WINDOW")?)?;
             live.focus_window(id)?;
             let title = live.windows().into_iter().find(|window| window.id == id).map(|window| window.title).unwrap_or_default();
