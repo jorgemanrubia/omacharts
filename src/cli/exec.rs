@@ -125,7 +125,7 @@ pub fn dispatch(
         // What every window holds, for the commands that read or change
         // more than the one they act on.
         match (noun, verb) {
-            ("links", _) | ("windows", _) => live.flush_every_workspace(),
+            ("links", _) | ("windows", _) | ("backup", _) => live.flush_every_workspace(),
             _ => live.flush_workspace(),
         }
     }
@@ -340,6 +340,8 @@ pub fn dispatch(
             if let Some(live) = live.filter(|_| spec.writes && !TELL_THE_WINDOW.contains(&(noun, verb))) {
                 match spec.workspace {
                     true if ONLY_INDICATORS.contains(&(noun, verb)) => live.adopt_indicators(),
+                    // Every window's arrangement was put back.
+                    true if (noun, verb) == ("backup", "restore") => live.reload_every_workspace(),
                     true => live.reload_workspace(),
                     false => live.reload_watchlists(),
                 }
@@ -1141,6 +1143,9 @@ fn watchlist_link(store: &Store, m: &clap::ArgMatches, as_json: bool) -> Result<
 /// Every link group in use, from the stored arrangement and the watchlists:
 /// its colour in the theme in force, what it shows, and its charts, by
 /// chartbook and position, and its watchlists.
+/// A window, by its id and its title.
+type Named = (crate::windows::Id, String);
+
 fn links_list(store: &Store, as_json: bool) -> Result<String, Fault> {
     // Every window's: a group spans them all. Each named by its title once
     // there is more than one to tell apart.
@@ -1166,7 +1171,7 @@ fn links_list(store: &Store, as_json: bool) -> Result<String, Fault> {
     let mut rows = Vec::new();
     let mut text = String::new();
     for group in &groups {
-        let charts: Vec<(String, String, Option<(crate::windows::Id, String)>)> = every
+        let charts: Vec<(String, String, Option<Named>)> = every
             .iter()
             .flat_map(|(window, title, workspace)| {
                 workspace.books().iter().enumerate().flat_map(move |(at, book)| {
@@ -9085,7 +9090,6 @@ fn backup_restore(
         live.adopt_zoom();
         live.adopt_pnl();
         live.reload_watchlists();
-        live.reload_every_workspace();
     }
     said(
         as_json,
@@ -10714,7 +10718,7 @@ mod tests {
         let store = bare();
         run("chartbook create Macro --symbol SPY --switch", &store);
         let stored = |store: &Store| -> serde_json::Value {
-            serde_json::from_str(&crate::windows::first_workspace(&store).unwrap()).unwrap()
+            serde_json::from_str(&crate::windows::first_workspace(store).unwrap()).unwrap()
         };
         let mut workspace = stored(&store);
         workspace["books"][0]["panes"][0]["auto_scale"] = serde_json::json!(false);
@@ -10933,7 +10937,7 @@ mod tests {
         run("chart split horizontal --book Macro", &store);
         run("chart split horizontal --book Macro", &store);
         let stored = |store: &Store| -> serde_json::Value {
-            serde_json::from_str(&crate::windows::first_workspace(&store).unwrap()).unwrap()
+            serde_json::from_str(&crate::windows::first_workspace(store).unwrap()).unwrap()
         };
         let mut workspace = stored(&store);
         workspace["books"][0]["maximized"] = serde_json::json!(2);

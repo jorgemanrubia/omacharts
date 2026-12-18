@@ -741,6 +741,11 @@ pub fn run_for(
     caller: &dyn Caller,
     window: Option<&str>,
 ) -> Outcome {
+    // Still on the line when the caller did not peel the launch options:
+    // taken off here, so the parser never sees it.
+    let (args, typed) = strip_window(args);
+    let args = args.as_slice();
+    let window = window.or(typed.as_deref());
     let target = match (live.and_then(Live::window_id), window) {
         (Some(id), _) => Some(id),
         (None, Some(named)) => match pick_window(&crate::windows::named(store), named) {
@@ -756,6 +761,21 @@ pub fn run_for(
         name_the_window(&mut outcome, store, live, target);
     }
     outcome
+}
+
+/// `args` without `--window` and its value, and the value.
+fn strip_window(args: &[String]) -> (Vec<String>, Option<String>) {
+    let mut kept = Vec::with_capacity(args.len());
+    let mut named = None;
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.strip_prefix("--window") {
+            Some("") => named = rest.next().cloned(),
+            Some(value) if value.starts_with('=') => named = Some(value[1..].to_string()),
+            _ => kept.push(arg.clone()),
+        }
+    }
+    (kept, named)
 }
 
 /// The window `selector` names among `windows`, or why none does.

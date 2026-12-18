@@ -46,6 +46,15 @@ pub fn run(store: &Store, verb: &str, m: &clap::ArgMatches, as_json: bool, live:
         }
         "close" => {
             let id = pick(store, live, required(m, "WINDOW")?)?;
+            // The last window open closing is a quit, which keeps it.
+            if let Some(live) = live.filter(|live| live.window_count() < 2) {
+                live.close_window(id)?;
+                return said(
+                    as_json,
+                    json!({"id": id, "closed": true, "kept": true}),
+                    format!("closed window {id}, the last one, which quits; it opens again next launch"),
+                );
+            }
             match live {
                 Some(live) => live.close_window(id)?,
                 None => {
