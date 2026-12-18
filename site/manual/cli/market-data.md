@@ -13,6 +13,12 @@ uses a feed for one launch without changing the stored setting ([Launching
 the app](/manual/cli/#launching-the-app)). The feed in use is `--provider` when it was
 given, otherwise the stored setting, otherwise Yahoo.
 
+Each window charts from its own feeds. `config set provider NAME` switches the
+window used last, or the one `--window` names, and stores the feed for every
+window opened afterwards. The other windows keep the feeds they had.
+`provider list` and `provider status` describe the feed of the window used
+last ([Windows](/manual/cli/windows/)).
+
 thinkorswim signs in through Chromium, Chrome, Brave or Edge. If the app does
 not find your browser on its own, set `TOS_BROWSER` to its path.
 

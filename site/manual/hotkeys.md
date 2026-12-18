@@ -58,6 +58,16 @@ Omarchy plugin's panel has keys of its own, in
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>←</kbd> <kbd>→</kbd> | The previous or next chartbook | [Chartbooks](/manual/chartbooks/) |
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>O</kbd> | A screenshot of the open chartbook, to the clipboard | [Screenshots](/manual/screenshots/) |
 
+## Windows
+
+| Key | Does | See |
+|---|---|---|
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>N</kbd> | **New window**, a copy of this one | [Several windows](/manual/window/#several-windows) |
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>R</kbd> | **Rename window…** | [Several windows](/manual/window/#several-windows) |
+| <kbd>Ctrl</kbd> + <kbd>Q</kbd> | Quits, from any window. Every window opens again next launch | [Several windows](/manual/window/#closing-and-quitting) |
+
+Omarchy's own key for closing a window is **Close window**.
+
 ## Watchlist
 
 With the keyboard in the sidebar:

@@ -13,7 +13,7 @@ description: >-
   orders, RSI, MACD, ATR), for session times — "shade the overnight", "shade
   the London session", "show RTH", "a lunch hour background" — and for
   which time zone and 12 or 24 hours the charts show, resolutions and sessions, bar styles and colours, watchlists and their
-  sections, chartbooks, link groups, the instrument search, and the cached
+  sections, chartbooks, windows, link groups, the instrument search, and the cached
   price data. Also for marking a chart up — "draw the trendline", "box the
   range", "circle that gap", "mark the breakout", "label this high" — which
   is lines, horizontal levels, arrows, zig-zags, boxes, circles, words and
@@ -57,6 +57,18 @@ names back what it hit.
 chartbook it actually touched — with an implicit target, the only way to catch
 it reaching the wrong one. These are not fire-and-forget.
 
+**Several windows: a command goes to the one used last.** Each window has its
+own chartbooks, data feeds and trading account. A `chart` or `chartbook`
+command acts on the window the user used last; `--window NAME` or `--window
+ID`, anywhere on the line, picks another, and `omacharts windows` lists them
+with `*` on the one used last. A title two windows share exits 4 with both
+ids. With two or more windows open, a reply ends `, window NQ`: read it back
+like the chart. "The same setup for NQ" is `windows new` (needs the app
+open), which copies the window onto link groups nobody else uses, so setting
+the copy's symbol leaves the original alone; then `chart set --symbol NQ` in
+it, since the new window is the one used last. `windows rename ID TITLE`
+names one, and `""` names it after its focused chart's symbol again.
+
 **On exit 6, start the app or name a chart.** Never retry, and never fall back
 to the stored arrangement — you cannot tell last week's from what is on screen.
 
@@ -74,8 +86,9 @@ template; `template list` says which template has how many charts.
 indicators: None is the empty set, and the chart is left with none.
 
 **A feed change is immediate, and a sign-in needs the user.** `config set
-provider tos` switches a window that is open to the other feed on the spot
-and stores it; `--provider tos` on a running window switches that window
+provider tos` switches the window used last to the other feed on the spot
+and stores it for windows opened later, leaving the other windows' feeds as
+they were; `--provider tos` on a running window switches that window
 without storing. A feed that charts somebody's brokerage account has to be signed in to
 in a browser, by them: `provider login` opens one and waits, so run it only
 when the user has asked for it and never as a step inside something else.

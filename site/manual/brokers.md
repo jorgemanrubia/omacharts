@@ -75,7 +75,7 @@ crop: 1956x1528+422+138
 | **Sign in…** | Opens the dialog again, filled in but for the password |
 | **Remove** | Removes the login, its password, its accounts and its data feed, after asking |
 
-Under each login are its accounts, each with its currency and balance. One account is the **Default**: a chart trades on it until you give the chart one of its own. **Make default** on another moves it.
+Under each login are its accounts, each with its currency and balance. One account is the **Default**: a chart trades on it until you give the chart one of its own. **Make default** on another moves it. Each window has its own default: **Make default** chooses it for the window you opened Preferences from and for every window opened afterwards, and the other windows keep theirs ([Several windows](/manual/window/#several-windows)).
 
 ## Orders and P&L on charts
 

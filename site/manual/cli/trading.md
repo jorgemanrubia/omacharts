@@ -21,7 +21,7 @@ chart trades with are [`chart set`](/manual/cli/charts/#chart-set) flags: `--acc
 | `trading data LOGIN` | Puts this login's data feed at the top of the data feeds |
 | `trading sync` | Asks every signed-in login for its accounts again, and what they hold, as the panel's sync does: an account opened since sign-in is listed once its login answers. Nothing signs out |
 | `trading accounts` | Every account with its balance, the day's and the open P&L, its loss limit and liquidation level; `*` marks the default |
-| `trading default ACCOUNT` | The account charts trade on until given one of their own |
+| `trading default ACCOUNT` | The account charts trade on until given one of their own, in the window used last (or the one `--window` names) and in every window opened afterwards. The other windows keep theirs |
 | `trading positions` | What every account holds, at what average, with its open P&L |
 | `trading orders [--all]` | The day's working orders; with `--all`, the filled and cancelled ones too |
 | `trading buy`, `trading sell` | An order for what the chart trades, on its account: at the market, or with `--limit PRICE` or `--stop PRICE`. `--quantity N`, any whole number, instead of the chart's Qty. `--template T` brackets it with an order template, or `none`, instead of the chart's |

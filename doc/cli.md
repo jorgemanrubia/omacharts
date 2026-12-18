@@ -64,6 +64,54 @@ which you meant with `id:N`:
 omacharts watchlist show id:3
 ```
 
+## Windows
+
+Omacharts can have several windows open, each with its own chartbooks,
+sidebar, drawing tools and trading panel. A command that acts on the chart
+or chartbook you are looking at acts on the window you used last. `--window`
+names another, by its title or its id, and goes anywhere on the line:
+
+```
+$ omacharts --window NQ chart set --resolution 5m
+chart 4: resolution 5m, window NQ
+  [exit 0]
+```
+
+A title two windows share is refused with code 4, naming both ids. A window
+is named by what its title bar says: its own title, or with none the symbol of
+the focused chart in the chartbook it shows (`ES`, not `ESH7`). With no
+window open, `--window` picks among the windows the next launch opens, and a
+command that needs the chart on screen still fails with code 6.
+
+With more than one window, a chart, chartbook, feed or trading command says
+which window it acted in: `, window NQ` after a one-line answer, a first line
+`window NQ (id 2)` before a longer one, and a `window` field with its `id`
+and `title` in `--json`. With one window the answer is as it always was.
+
+`omacharts windows` lists them. `*` marks the one used last, which is the one a
+command acts on:
+
+```
+$ omacharts windows
+    1  ES      automatic Trading
+*   2  Metals  custom    Structure
+  [exit 0]
+```
+
+| Command | Does |
+|---|---|
+| `windows list` | Every window: its id, its title, whether the title is its own (`custom`) or the focused chart's symbol (`automatic`), and the chartbook it shows. `--json` adds `lastUsed` and `open`. `omacharts windows` alone is the same. |
+| `windows new [--title T]` | Opens a copy of the window used last, or of the one `--window` names, as **New window** does, and names it `T`. Needs a window open. |
+| `windows rename WINDOW TITLE` | Gives the window a title of its own. `""` goes back to the focused chart's symbol. |
+| `windows close WINDOW` | Closes the window and forgets it, as **Close window** does. The last window open is closed as a quit, and opens again next launch. With none open, forgets it from the next launch, unless it is the only one. |
+| `windows focus WINDOW` | Raises the window, which makes it the one used last. Needs a window open. |
+
+A copy has the same chartbooks, symbols, sidebar, feeds and trading account,
+and no title of its own. Each link group its charts are in becomes the next
+group no chart and no watchlist uses, the same group for every chart that
+was in it. With no group free, the rest of its charts are unlinked, and the
+new window says so.
+
 ## Worked example: fine-tuning the chart in front of you
 
 This is what the whole thing is for. Somebody is looking at a chart and says
@@ -1478,6 +1526,12 @@ The order is: `--provider` for this launch, otherwise the stored setting,
 otherwise Yahoo. A name that is not a feed stops the launch with code 2 rather
 than quietly charting from the wrong source.
 
+Each window charts from its own feeds. `config set provider` changes the
+stored choice, which every window opened afterwards starts with, and the
+window used last (or the one `--window` names), which charts from it from
+then on. Every other window keeps the feeds it charted from. A window that
+never chose follows the stored choice.
+
 A change takes effect at once. `config set provider tos` with a window open
 switches its charts to the other feed on the spot — each chart paints from
 that feed's cache where it has one and keeps what it shows until the new bars
@@ -1775,6 +1829,11 @@ signed-in login for them again, and for what they hold, as the sync at the
 Trading panel's top right does: an account opened since, such as one bought
 that day, is in `trading accounts` once its login answers. Nothing signs
 out, and the reply is the logins asked; the Log says how each went.
+
+Each window trades in an account of its own. `trading default ACCOUNT` makes
+it the account the window used last trades in (or the one `--window` names),
+and the default every window opened afterwards starts with. Every other
+window keeps trading in the account it traded in.
 
 A chart's trading is set with `chart set`: `--account` (a name, a number,
 login and number such as `Acme Futures/ACME-0001`, or `default`), `--quantity`, `--trading-symbol` (the other size of what it
@@ -2167,6 +2226,7 @@ with no confirmation. Nothing here guards an order that was dictated.
 | `chart` | the charts inside a chartbook |
 | `template` | chart templates: named sets of indicators that charts share |
 | `links` | link groups: the charts that share a symbol, and the watchlists that move them |
+| `windows` | the windows: listing, opening, renaming, closing and raising them |
 | `provider` | the data feed, and signing in to one that needs it |
 | `trading` | trading logins, accounts, positions and orders (experimental) |
 | `config` | stored preferences |

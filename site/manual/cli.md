@@ -70,6 +70,7 @@ The commands are documented by topic, each on a page of its own:
 | `omacharts SYMBOL [SUFFIX]` | The same, and selects the symbol in its watchlist, as a click there would. The second word is the venue: `omacharts SAP DE` |
 | `omacharts --watchlist LIST [SYMBOL]` | Shows that watchlist, by switching to the chartbook that shows it or pointing the open one at it, and selects the symbol in it. `LIST` is a name or `id:N` |
 | `omacharts --provider NAME [SYMBOL]` | Charts from that feed for this launch only, without changing the stored setting ([Market data](/manual/cli/market-data/)). Typed at an open window, switches it for as long as it stays open |
+| `omacharts --window WINDOW [SYMBOL]` | The same in another window than the one used last, by its title or its id. On a command, picks the window it acts on ([Windows](/manual/cli/windows/)) |
 | `omacharts --help`, `-h` | The groups, the launch options and a few examples |
 | `omacharts --version`, `-V` | `omacharts 0.1.22` |
 
@@ -77,7 +78,8 @@ The commands are documented by topic, each on a page of its own:
 list has it, otherwise in the first chartbook whose list has it, which then
 opens. A symbol no list holds brings the window up and changes nothing.
 
-A second `omacharts` acts on the open window; it never opens another.
+A second `omacharts` acts on the window used last; it never opens another.
+`omacharts windows new` does ([Windows](/manual/cli/windows/)).
 
 ```
 $ omacharts NVDA
@@ -109,7 +111,9 @@ what you piped in. `-` with nothing piped is refused with exit `2`.
 ## Which chart a command acts on
 
 Every `chart` and `chartbook` command acts on the focused chart in the open
-chartbook unless told otherwise:
+chartbook of the window you used last, unless told otherwise. `--window`
+names another window ([Windows](/manual/cli/windows/)).
+
 
 | Flag | Takes | Default |
 |---|---|---|
@@ -339,6 +343,7 @@ codes](#exit-codes).
 | `chart` | The charts in a chartbook | [Charts](/manual/cli/charts/) (`set`, `range`), [Indicators](/manual/cli/indicators/), [Drawings](/manual/cli/drawings/), [Measure](/manual/cli/drawings/measure/), [Zoom](/manual/cli/drawings/zoom/), [Arranging charts](/manual/cli/arranging-charts/) (`list`, `split`, `close`, `focus`), [Linking](/manual/cli/linking/), [Sharing the crosshair](/manual/cli/sharing-the-crosshair/) (`crosshair`), [Showing and hiding the sidebars](/manual/cli/showing-and-hiding-the-sidebars/) (`drawing-tools`), [Screenshots](/manual/cli/screenshots/) |
 | `template` | Chart templates | [Chart templates](/manual/cli/chart-templates/) |
 | `links` | Link groups: the charts that share a symbol, and the watchlists that move them | [Link groups](/manual/cli/linking/) |
+| `windows` | The windows: listing, opening, renaming, closing and raising them | [Windows](/manual/cli/windows/) |
 | `provider` | The data feed, and signing in to one | [Market data](/manual/cli/market-data/) |
 | `trading` | Trading logins, accounts, positions and orders | [Trading](/manual/cli/trading/) |
 | `config` | Stored preferences | [Preferences](/manual/cli/preferences/); `config bars` under [Charts](/manual/cli/charts/#config-bars) |

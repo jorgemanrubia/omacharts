@@ -37,8 +37,14 @@ Around the chart:
 - **The chartbook strip**, along the bottom, with a tab per chartbook. It
   appears when you make a second chartbook (<kbd>Ctrl</kbd> + <kbd>N</kbd>).
 - **The window's corner**, top right, holds the watchlist toggle and the
-  main menu (**New chartbook**, **Preferences** and **Keyboard Shortcuts**).
-  Drag the blank space beside them to move the window.
+  main menu (**New chartbook**, **Windows**, **Preferences** and **Keyboard
+  Shortcuts**). Drag the blank space beside them to move the window.
+
+You can open more windows, each a whole one with its own chartbooks, sidebar
+and data feeds, from the main menu's **Windows**. A new window is a copy of
+the one you opened it from, and each is named after the symbol of its
+focused chart. Quit with <kbd>Ctrl</kbd> + <kbd>Q</kbd> and every window
+opens again next launch ([Several windows](/manual/window/#several-windows)).
 
 Each chart shows its symbol and resolution at its top-left. Click either to
 change it.
