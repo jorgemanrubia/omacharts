@@ -77,7 +77,7 @@ out loud to a colleague, rewrite it.
 - **Says what happens at the edge**, plainly: what is refused, what changes
   nothing.
 - **Uses plain words, and the app's own.** Chartbook, watchlist, sidebar,
-  strip, chart template, link mode, Omarchy plugin: the words the UI uses, the same word
+  strip, chart template, link group, Omarchy plugin: the words the UI uses, the same word
   every time. No synonyms for variety.
 - **British spelling** in prose: colour, licence, maximise, centre. Code is
   spelled as the code spells it: `--color`, `chart set --colouring`.
@@ -157,7 +157,7 @@ list.
 
 Headings are sentence case and name the topic plainly, the way a table of
 contents would: "Chart templates", "Changing a template", "Choosing a link
-mode". Not slogans or claims ("Templates: change one, and everything on it
+group". Not slogans or claims ("Templates: change one, and everything on it
 follows").
 
 ## Commands, keys and names
@@ -180,7 +180,7 @@ follows").
 - **Paths through the UI** with ›: Preferences › Charts › Defaults. Labels as
   the UI spells them, in the same case, in bold: **Apply to all charts now**.
 - **Enumerated values** as the command takes them: `regular`, `extended`;
-  `focus`, `follow`, `pinned`.
+  `unlinked`, `1` to `10`.
 - **The app** is Omacharts; **the command** is `omacharts`. A chart is named
   `pos:N`, counting from 0.
 - **Settings** by key in backticks, with the values they take:

@@ -384,99 +384,183 @@ London:
 omacharts chart indicator set session_times --add-range custom --name London --from 8am --to 4:30pm --zone Europe/London
 ```
 
-## Link modes
+## Link groups
 
-Each chart has a link mode: what a click in the watchlist does to it.
+A link group is a set of charts that show the same symbol. There are ten,
+Group 1 to Group 10, each with a colour from the theme's palette: 1 Blue,
+2 Amber, 3 Violet, 4 Teal, 5 Orange, 6 Cyan, 7 Green, 8 Rose, 9 the theme's
+neutral (white on a dark theme, black on a light one) and 10 a grey. A chart
+on no group is unlinked, and changes only when somebody changes that chart.
 
-* **`focus`** (the default) takes the click while it is the focused chart.
-  Split a chart and click a symbol, and the chart in front of you takes it
-  while the other keeps what it had.
-* **`follow`** takes every click. Follow charts show the same instrument: a
-  symbol typed on one moves the others. Make a chart Follow, split it, change the new one's resolution,
-  and both walk the watchlist together.
-* **`pinned`** takes none, focused or not — for a context chart such as SPY
-  beside a stock. A click that moves nothing, because the focused chart is
-  pinned and nothing follows, lights up its pin.
+Changing the symbol of any chart in a group changes every chart in that
+group, in every chartbook, the ones not on screen too: the symbol search,
+typing a symbol on the chart, ↑ and ↓ walking the watchlist from a chart, a
+command, or a click in a linked watchlist. The resolution, the indicators
+and everything else stay each chart's own.
+
+`chart set --link` puts a chart on a group, `1` to `10`, or takes it off
+with `unlinked`. Joining a group takes the symbol the group already shows,
+and the reply says what it took:
 
 ```
-omacharts chart set --link follow   # follow the watchlist, and lead the others
-omacharts chart set --link pinned   # never moved by the watchlist
-omacharts chart list                # the last column is the mode
+$ omacharts chart set --chart pos:1 --link 3
+chart 3: on Group 3, now showing MU
+  [exit 0]
 ```
 
-The chain in a chart's top-right corner picks any of the three once there is a
-second chart to tell apart, and the chart menu has them under Watchlist. A lone
-chart shows its chain only while it is pinned. Ctrl+L moves the focused chart
-on to its next mode, round Focus, Follow and Pinned, and Ctrl+Shift+L back the
-other way; arriving at Follow, it takes what the other Follow charts show rather
-than moving them to what it had. Following is within the open
-chartbook: a chartbook you come back to is as you left it.
+A group with no charts in it yet takes the symbol of the chart that joins.
+Leaving a group moves nothing, and nor does naming the group a chart is
+already on. Anything other than `unlinked` or `1` to `10` is refused with
+exit 2, `0` and the old `follow` among them.
+
+`--symbol` on a chart in a group moves the whole group, in every chartbook:
+
+```
+$ omacharts chart set --symbol NVDA
+chart 1: symbol NVDA; 1 other chart in Group 1 now shows NVDA
+  [exit 0]
+```
+
+`--symbol` and `--link` together put the chart on the group and move the
+group to that symbol.
+
+`chart list` has a column for each chart's group, `Group 3` or `unlinked`; `--json` gives it as `"link": "3"` or
+`"link": "unlinked"`, and `status show` names it beside each chart.
+
+```
+$ omacharts chart list
+Macro — watchlist "Default"
+* 1    AAPL         1D     candles  Group 1
+  2    NVDA         1h     candles  unlinked
+  [exit 0]
+```
+
+In the window, the dot in a chart's top-right corner shows its group, in
+the group's colour with its number, and picks another; an unlinked chart
+shows a faint ring there only while the pointer is over it. The chart menu
+has the same picker under Link group. Alt+Shift+1 to Alt+Shift+9 link the
+focused chart to Group 1 to Group 9, Alt+Shift+0 unlinks it, and Ctrl+L and
+Ctrl+Shift+L step it to the next or previous group round Unlinked. With the
+sidebar holding the keyboard, the same keys act on the watchlist.
+
+### Linking a watchlist
+
+A watchlist is linked to a group, or to none. A click on a symbol in a
+linked list moves every chart in that group. A click in a list on no group
+changes nothing but the selection. The link belongs to the watchlist,
+wherever it shows.
+
+```
+$ omacharts watchlist link Semis 2
+watchlist "Semis" is linked to Group 2; a click in it moves that group's charts
+  [exit 0]
+```
+
+Nothing moves when you link it; the next click does. `unlinked` takes the
+list off its group.
+
+A new watchlist goes on the group of the list it was made beside: the one
+the open chartbook's sidebar shows, for `watchlist create`, the sidebar's +
+and the New chartbook dialog, or the list a section was promoted out of.
+The reply says which:
+
+```
+$ omacharts watchlist create Semis
+created watchlist "Semis" (id 3), linked to Group 3
+  [exit 0]
+```
+
+### Every chart in a chartbook
+
+`chartbook link` puts every chart in a chartbook on one group, the open
+chartbook unless you name another. It is **Link all charts to group…** on
+the chartbook tab's menu. To a group that already has charts, they all move
+to its symbol; to a group with none, they take the focused chart's.
+
+```
+$ omacharts chartbook link 2 Chips
+linked every chart in "Chips" to Group 2, showing MU
+  [exit 0]
+```
+
+`unlinked` unlinks them all and moves nothing. Linking each of several
+chartbooks to Group 2 and picking NQ once makes them all an NQ set.
+
+### Every group in use
+
+`omacharts links`, the same as `links list`, lists every group that has a
+chart or a watchlist on it: its colour, named and as the hex of the theme in
+force, the symbol it shows, its charts by chartbook and `pos:N`, and its
+watchlists.
+
+```
+$ omacharts links
+Group 3  Violet #b48ead  AAPL
+  Macro: pos:0 pos:1
+  watchlists: "Default", "Semis"
+  [exit 0]
+```
+
+With none in use it says `no link groups in use; every chart and watchlist
+is unlinked`. `links list --json` gives the same as a list of groups.
+
+### New charts
+
+A new chart, whether a split, a new chartbook's chart or a chart a
+chartbook template adds, goes on the group linked to the watchlist its
+chartbook's sidebar shows, and shows what that group shows. When that
+watchlist is on no group, a split keeps the group of the chart it was split
+from, and any other new chart is unlinked. A split says when the new chart
+went on another group than its source:
+
+```
+$ omacharts chart split horizontal
+split chart 1 horizontally; the new chart is 4, on Group 2 showing MU
+  [exit 0]
+```
+
+`chartbook create` without `--symbol` puts its chart on the group of its
+watchlist, showing what that group shows. With a `--symbol` the group is not
+showing, the chart starts unlinked rather than moving the group, and says
+so:
+
+```
+$ omacharts chartbook create Metals --symbol GC
+created chartbook "Metals" (id:3) showing GC, unlinked: Group 2 shows ES
+  [exit 0]
+
+$ omacharts chartbook create Futures
+created chartbook "Futures" (id:4) showing ES, on Group 2
+  [exit 0]
+```
+
+### `omacharts SYMBOL`
 
 `omacharts SYMBOL`, which is what a click in the bar widget runs, picks the
-symbol in a watchlist the way a click does. When nothing takes it, because the
-focused chart is pinned and nothing follows, it says so and exits 5.
-
-A chartbook saved when charts were in one of nine link groups keeps what a
-click did to each chart: a chart in the group its chartbook's watchlist drove
-becomes `follow` and any other chart `focus`.
-
-### Sorting a watchlist
-
-The sidebar's column headers sort it: click one for low to high, again for high to
-low, and a third time to go back to the order the list was written in. The same
-from a terminal, kept per watchlist:
+symbol in the active watchlist the way a click does, and moves that list's
+group. When the list is linked to no group it moves no chart, so it refuses
+and exits 5:
 
 ```
-$ omacharts watchlist sort Semis change_pct --descending
-"Semis" sorted by change_pct, high to low
-  [exit 0]
-
-$ omacharts watchlist sort Semis
-change_pct:desc
-  [exit 0]
-
-$ omacharts watchlist sort Semis none
-"Semis" is in its own order
-  [exit 0]
+$ omacharts NVDA
+omacharts: NVDA not shown; watchlist "Default" is linked to no group, so it moves no chart. Link it with `omacharts watchlist link "Default" 1`
+  [exit 5]
 ```
 
-A list is sorted **within each section**, so the sections stay where you put
-them, and it keeps itself sorted as prices move. A symbol without a price yet
-sorts last either way. While a list is sorted, dragging a symbol within its
-section does nothing — the sort decides its place — but dragging it into
-another section still moves it.
+### Setups from before link groups
 
-**A chart made `follow` leads.** What that chart is showing becomes what every
-other Follow chart in the chartbook shows, and the watchlist points at it. You
-made *this* chart follow, so this is the symbol you meant them to be on:
-
-```
-$ omacharts chart set --chart pos:1 --link follow
-chart 3: link follow; 1 other Follow chart now shows AMD
-  [exit 0]
-```
-
-`--symbol` and `--link` in one command lead with the new symbol, since that is
-what the chart ends up showing.
-
-Three changes write nothing, which is what makes the control safe to touch:
-
-* **Leaving follow** (`--link focus` or `--link pinned`) changes nobody. The
-  charts still following keep what they had.
-* **Re-stating the mode a chart is already in.** Only an actual change leads,
-  so a script that re-applies a chart's whole state does not rewrite four others
-  every time it runs.
-* **Following from a chart with no symbol.** The Follow charts keep what they
-  were showing rather than being blanked.
-
-`chart set --symbol` on a Follow chart changes that one chart. Spreading a
-symbol over the Follow charts is the window's business — picking in the sidebar,
-or typing in the search — and a command names the charts it means.
+The first launch of a version with link groups puts every chart that was
+Follow on Group 1, and every watchlist on Group 1, so what followed a list
+still follows it. Groups span chartbooks, so the Follow charts of every
+chartbook now move together. Focus and Pinned charts become unlinked. A
+chartbook saved with the nine numbered groups of older versions keeps them,
+read into the groups of the same numbers. On a fresh install the default
+watchlist is on Group 1 and the first chart joins it.
 
 ## The crosshair across charts of one symbol
 
 A pointer on one chart draws a quieter crosshair at the same moment and price
-on every other chart on screen of the same symbol, whatever their link mode or
+on every other chart on screen of the same symbol, whatever their link group or
 resolution. Charts of different symbols never share one. It is one setting
 for the whole app, on by default — Preferences › Charts › Other › Sync
 crosshair across charts, or the key `sync_crosshair`:
@@ -504,7 +588,7 @@ This is a real session, run exactly as written.
 
 ```
 $ omacharts watchlist create Semis
-created watchlist "Semis" (id 3)
+created watchlist "Semis" (id 3), linked to Group 1
   [exit 0]
 
 $ omacharts watchlist add Semis NVDA AMD AVGO TSM MU
@@ -639,6 +723,32 @@ moved CL from Energy to Majors in "Default", at the end
   [exit 0]
 ```
 
+### Sorting a watchlist
+
+The sidebar's column headers sort it: click one for low to high, again for high to
+low, and a third time to go back to the order the list was written in. The same
+from a terminal, kept per watchlist:
+
+```
+$ omacharts watchlist sort Semis change_pct --descending
+"Semis" sorted by change_pct, high to low
+  [exit 0]
+
+$ omacharts watchlist sort Semis
+change_pct:desc
+  [exit 0]
+
+$ omacharts watchlist sort Semis none
+"Semis" is in its own order
+  [exit 0]
+```
+
+A list is sorted **within each section**, so the sections stay where you put
+them, and it keeps itself sorted as prices move. A symbol without a price yet
+sorts last either way. While a list is sorted, dragging a symbol within its
+section does nothing — the sort decides its place — but dragging it into
+another section still moves it.
+
 ## Moving watchlists between machines
 
 `watchlist export` writes every watchlist — sections, their order and the
@@ -662,9 +772,10 @@ the default one to the default one whatever either is called. A match gains
 the sections and symbols it lacks, after what it already has; nothing it holds
 is moved or removed, and a symbol it already has is not added again in another
 section. A watchlist with no match is created. So the same file can be imported
-on every machine, as often as you like, and a second run changes nothing. A
-file exported when lists drove link groups still imports; the group is read
-past.
+on every machine, as often as you like, and a second run changes nothing. The
+file carries no link group: a list the import creates goes beside the active
+watchlist, on its group, as a new list does. A file exported when lists drove
+link groups still imports; the group is read past.
 
 `--replace` makes each watchlist in the file exactly what it was where it was
 exported — sections and order — for when this machine should match
@@ -808,8 +919,9 @@ A chartbook template is a chartbook's arrangement under a name: the splits,
 every divider as a share of its split rather than in pixels so it fits any
 window, and for each chart its resolution and its chart template, or its own
 indicators when it has none. The symbols are not in it. A chartbook keeps its
-own symbols and link modes, and taking a template gives them to the charts by
-where they sit; a chart the template adds is a copy of the focused one. A
+own symbols and link groups, and taking a template gives them to the charts by
+where they sit. A chart the template adds is a copy of the focused one, and
+goes on a link group as any new chart does. A
 template saved before resolutions were part of one leaves each chart's own.
 
 ```
@@ -1851,7 +1963,7 @@ does that perfectly and regenerates itself; a hand-written copy would be wrong
 by the second release, and more confidently wrong than no copy at all. The
 skill carries the two things the surface structurally cannot: that this app is
 worth reaching for, and the orders commands go in — a 2×2 of linked charts is
-several commands and a handful of facts about `pos:N` and link modes, none of
+several commands and a handful of facts about `pos:N` and link groups, none of
 which is a word in any one command's help.
 
 **One skill, not one per agent.** Claude reads `~/.claude/skills/<name>/`, Codex
@@ -2054,6 +2166,7 @@ with no confirmation. Nothing here guards an order that was dictated.
 | `chartbook` | saved arrangements of charts |
 | `chart` | the charts inside a chartbook |
 | `template` | chart templates: named sets of indicators that charts share |
+| `links` | link groups: the charts that share a symbol, and the watchlists that move them |
 | `provider` | the data feed, and signing in to one that needs it |
 | `trading` | trading logins, accounts, positions and orders (experimental) |
 | `config` | stored preferences |

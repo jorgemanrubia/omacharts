@@ -51,7 +51,7 @@ omacharts: "12x" is not a resolution; try 5m, 1h, 1D, 1W, 100v or 8r
 | Flag | Takes | Explained in |
 |---|---|---|
 | `--title TITLE` | The chart title, shown in its header; `""` for none | [Chart titles](/manual/charts/#chart-titles) |
-| `--symbol SYMBOL` | The instrument, such as `AAPL` or `2330.TW`, or [arithmetic on symbols](/manual/symbols/#arithmetic-on-symbols), such as `GC/SI` | [Symbols and search](/manual/symbols/) |
+| `--symbol SYMBOL` | The instrument, such as `AAPL` or `2330.TW`, or [arithmetic on symbols](/manual/symbols/#arithmetic-on-symbols), such as `GC/SI`. On a chart in a link group, every chart in the group moves to it | [Symbols and search](/manual/symbols/) |
 | `--suffix S` | Its venue suffix, for a listing abroad | [Symbols and search](/manual/symbols/#listings-abroad) |
 | `--resolution TF` | A resolution as typed on the chart: one of time such as `5m`, `240` or `1D`, a volume one such as `100v`, or a range one such as `8r`. The reply names the last two as `100V` and `8R` | [Resolutions](/manual/resolutions/) |
 | `--style STYLE` | `candles`, `heikin-ashi`, `ohlc`, `line`, or `none` to hide the bars | [Bars](/manual/charts/#bars) |
@@ -66,7 +66,7 @@ omacharts: "12x" is not a resolution; try 5m, 1h, 1D, 1W, 100v or 8r
 | `--log-scale on` or `off` | Logarithmic or linear price axis | [Logarithmic scale](/manual/charts/#logarithmic-scale) |
 | `--indicators on` or `off` | Draws the chart's indicators, or hides them all | [Hiding every indicator](/manual/indicators/#hiding-every-indicator) |
 | `--legend on` or `off` | Shows the indicator legend, or none of it | [The legend](/manual/indicators/#the-legend) |
-| `--link MODE` | `focus`, `follow`, `pinned` | [Linking charts to the watchlist](/manual/watchlists/#linking-charts-to-the-watchlist) |
+| `--link GROUP` | `unlinked`, `1` to `10`. Joining a group takes the symbol it shows; with `--symbol` the whole group moves to that | [Link groups](/manual/cli/linking/) |
 | `--template T` | A chart template, or `none` | [Chart templates](/manual/chart-templates/) |
 | `--drawings on` or `off` | Draws the chart's drawings, its own and the shared, or hides them all | [Hiding the drawings](/manual/drawings/#hiding-the-drawings) |
 | `--show-drawings none`, `chartbook` or `all`, `--send-drawings on` or `off` | Drawings from other charts: Hide, This chartbook or All chartbooks (`on` and `off` still work, as `all` and `none`); and whether it sends its own. `chart list --json` reads the choice back as `show_drawings`, and `shows_drawings` is still there, true unless it is `none` | [Drawings](/manual/drawings/) |

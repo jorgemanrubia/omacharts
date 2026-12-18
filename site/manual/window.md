@@ -32,7 +32,7 @@ crop: none (resized to 2000 wide)
 | The header | Top-left of each chart | The chart's symbol and resolution, its chart title centred across the top, and optionally the day's change and its chart template. Click the chart title to [edit it](/manual/charts/#chart-titles); click the symbol to open the [symbol search](/manual/symbols/); click the resolution for the list of [resolutions](/manual/resolutions/). What it shows is [one setting for every chart](/manual/charts/#the-header). |
 | The indicator legend | Under the header, on the focused chart only | One row per indicator. See [Indicators](/manual/indicators/). |
 | The resolution strip | Left out unless the header puts it in. Shown on the focused chart only | The preset resolutions as buttons. Hidden when the chart is too narrow for it. The resolution in the header offers the same list. |
-| The chart's corner | Top-right of each chart, beside the price axis | The gear (**Chart settings**), the **Maximize** button and the link button. See [The corners](#the-corners). |
+| The chart's corner | Top-right of each chart, beside the price axis | The gear (**Chart settings**), the **Maximize** button and the link group's dot. See [The corners](#the-corners). |
 | The window's corner | Top-right of the window | The watchlist toggle and the main menu. |
 | The sidebar | Right edge | The open chartbook's watchlist. See [Watchlists](/manual/watchlists/). |
 | The drawing tools | Left edge | One column of tools. See [Drawings](/manual/drawings/). |
@@ -49,7 +49,7 @@ window: 2560x1440 @2, bin/headless-window (HOME sandboxed, theme seeded)
 state:
   (the anatomy state above, then)
   omacharts chart split horizontal
-  omacharts chart set --link focus
+  omacharts chart set --link 1
   move 950 250
 capture: bin/headless-window shot /tmp/corner.png
 crop: 1060,0,1500,170
@@ -60,7 +60,7 @@ crop: 1060,0,1500,170
 |---|---|---|
 | Gear | While the pointer is on the chart | Opens **Chart settings** for that chart. See [Chart settings](/manual/chart-settings/). |
 | **Maximize** (two diagonal arrows) | While the pointer is on the chart and the chartbook has two charts or more | Gives the chart the whole window, or puts it back. The arrows point inward while it is maximised. See [Maximising a chart](/manual/layouts/#maximising-a-chart). |
-| Link button | When the chartbook has two charts or more, or always on a Pinned chart | Opens the chart's link modes. One link on a Focus chart, only under the pointer; a chain on a Follow chart and a pin on a Pinned chart, always shown and in the accent colour. See [Linking charts to the watchlist](/manual/watchlists/#linking-charts-to-the-watchlist). |
+| Link group's dot | Always on a chart in a link group, in the group's colour with its number. On an unlinked chart, a faint ring while the pointer is on the chart | Opens the picker: **Unlinked**, then **Group 1** to **Group 10**. See [Choosing a group](/manual/watchlists/#choosing-a-group). |
 | Watchlist toggle | Always, in the window's corner | Shows or hides the sidebar, like <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>B</kbd>. The key also puts the keyboard in the sidebar, and gives it back to the chart when hiding it. Lit while the sidebar is out. |
 | Main menu | Always, in the window's corner | Opens the [main menu](#the-main-menu). <kbd>F10</kbd> opens it too. |
 | Drawing tools' toggle | Always, in the window's bottom-left corner, level with the dates, and in the same place whether the tools are out or not: over the bottom-left chart, left of its first date, while they are hidden, and at their foot while they are out | Shows or hides the tools, like <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>D</kbd>. Faint while the tools are hidden. |

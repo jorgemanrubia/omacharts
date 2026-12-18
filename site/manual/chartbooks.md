@@ -74,6 +74,7 @@ crop: 0,1080,720,360   (the menu with 20px layout margin, the strip under it)
 | **Remove** | Removes the chartbook and its charts, after asking. |
 | **Take screenshot** | A picture of the whole chartbook. See [Screenshots](/manual/screenshots/). |
 | **Template** | **None**, the chartbook templates, **Save as New Template…** and **Manage Templates…**. See [Chartbook templates](/manual/chartbook-templates/). |
+| **Link all charts to group…** | **Unlinked** and **Group 1** to **Group 10**. See [Linking every chart in a chartbook](#linking-every-chart-in-a-chartbook). |
 
 ## Keys
 
@@ -90,7 +91,10 @@ crop: 0,1080,720,360   (the menu with 20px layout margin, the strip under it)
 ## A new chartbook
 
 **New chartbook** asks for a name, a template and a watchlist, then opens
-the chartbook with one chart on the symbol the focused chart was showing.
+the chartbook with one chart. That chart goes on the
+[link group](/manual/watchlists/#link-groups) of the watchlist and shows
+what the group shows. With the watchlist unlinked, it is unlinked and shows
+the symbol the focused chart was showing.
 
 <!-- regenerate:
 theme: tokyo-night
@@ -110,7 +114,7 @@ crop: 890,355,780,730
 |---|---|
 | **Name** | Filled in with the next number and selected, so typing replaces it. |
 | **Template** | **None**, or a chartbook template to build the chartbook from and keep it on. Shown only once a template exists. |
-| **Watchlist** | The list the sidebar shows. Lists other chartbooks are using are left out. The last choice, **Create a new watchlist**, makes an empty list named after the chartbook when **Create** is pressed. Cancelling leaves nothing behind. |
+| **Watchlist** | The list the sidebar shows. Lists other chartbooks are using are left out. The last choice, **Create a new watchlist**, makes an empty list named after the chartbook when **Create** is pressed, on the link group of the list the sidebar showed. Cancelling leaves nothing behind. |
 
 <kbd>Enter</kbd> in the name, or <kbd>Ctrl</kbd> + <kbd>Enter</kbd>
 anywhere, creates it. <kbd>Esc</kbd> cancels.
@@ -126,6 +130,18 @@ watchlist, which any number of chartbooks may show.
 - Picking another list in the sidebar gives it to the open chartbook. On the
   page of watchlists, a list another chartbook is using is dimmed and names
   that chartbook ([Watchlists](/manual/watchlists/#the-page-of-watchlists)).
+
+## Linking every chart in a chartbook
+
+**Link all charts to group…** in a tab's menu puts every chart in that
+chartbook on the group you pick
+([Link groups](/manual/watchlists/#link-groups)). To a group that already has
+charts, they all move to its symbol. To a group with none, they take the
+focused chart's symbol. **Unlinked** unlinks them all and moves nothing.
+
+Groups reach every chartbook, so this is how several chartbooks become one
+market's set. Link each of them to Group 2 and pick NQ once, and every chart
+in them shows NQ.
 
 ## Duplicating a chartbook
 

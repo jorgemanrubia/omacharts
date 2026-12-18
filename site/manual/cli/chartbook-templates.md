@@ -38,7 +38,7 @@ omacharts: there is already a chartbook template called "Desk"
   [exit 2]
 
 $ omacharts chartbook create Metals --symbol GLD --template Desk --switch
-created chartbook "Metals" (id:2) showing GLD, on chartbook template "Desk": 3 charts
+created chartbook "Metals" (id:2) showing GLD, unlinked: Group 1 shows NVDA, on chartbook template "Desk": 3 charts
   [exit 0]
 
 $ omacharts chartbook template list

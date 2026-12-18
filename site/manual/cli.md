@@ -92,10 +92,10 @@ omacharts: no such data feed: "bogus"; the feeds are yahoo, tos
   [exit 2]
 ```
 
-An unknown option prints the usage and exits `1`. When no chart takes the
-symbol, because the focused chart is pinned and no chart follows the
-watchlist, the launch exits `5` and says so; see [Linking charts to the
-watchlist](/manual/watchlists/#linking-charts-to-the-watchlist).
+An unknown option prints the usage and exits `1`. The symbol moves every
+chart in the watchlist's link group. When the watchlist is linked to no
+group, no chart takes the symbol, and the launch exits `5` and says so; see
+[Link groups](/manual/cli/linking/).
 
 ## Where a command runs
 
@@ -148,17 +148,17 @@ chart 55: resolution 1W
 ## `status show`
 
 `status show` prints the open chartbook and its charts, with `*` on the
-focused one. Each line gives the position, symbol, resolution and link mode,
-spelled the way the other commands take them.
+focused one. Each line gives the position, symbol, resolution and link
+group, `Group 1` or `unlinked`.
 
 ```
 $ omacharts status show
 chartbook  Desk (id:2)
 sidebar on, drawing tools off
-  pos:0  NVDA       1D    follow
-  pos:1  NVDA       1h    follow
-  pos:2  NVDA       15m   follow
-* pos:3  NVDA       5m    follow
+  pos:0  NVDA       1D    Group 1
+  pos:1  NVDA       1h    Group 1
+  pos:2  NVDA       15m   Group 1
+* pos:3  NVDA       5m    Group 1
   [exit 0]
 ```
 
@@ -170,14 +170,14 @@ nothing is open; this is what was stored when the window last closed
 
 chartbook  Semis (id:1)
 sidebar on, drawing tools off
-* pos:0  AMD        1h    follow
+* pos:0  AMD        1h    Group 1
   [exit 0]
 ```
 
 The second line says whether the sidebar and the drawing tools are out ([Showing and hiding the sidebars](/manual/cli/showing-and-hiding-the-sidebars/)).
 
 `--json` adds every chart's settings (style, colouring, session, scales, link
-mode, whether it shows and sends drawings, indicators and chart template),
+group, whether it shows and sends drawings, indicators and chart template),
 `sidebar` and `drawingTools`, and `windowOpen`, which says whether you are
 reading the window or the stored data.
 
@@ -338,6 +338,7 @@ codes](#exit-codes).
 | `chartbook` | Chartbooks | [Chartbooks](/manual/cli/chartbooks/); `chartbook template` under [Chartbook templates](/manual/cli/chartbook-templates/); `chartbook sidebar` under [Showing and hiding the sidebars](/manual/cli/showing-and-hiding-the-sidebars/); `chartbook screenshot` under [Screenshots](/manual/cli/screenshots/) |
 | `chart` | The charts in a chartbook | [Charts](/manual/cli/charts/) (`set`, `range`), [Indicators](/manual/cli/indicators/), [Drawings](/manual/cli/drawings/), [Measure](/manual/cli/drawings/measure/), [Zoom](/manual/cli/drawings/zoom/), [Arranging charts](/manual/cli/arranging-charts/) (`list`, `split`, `close`, `focus`), [Linking](/manual/cli/linking/), [Sharing the crosshair](/manual/cli/sharing-the-crosshair/) (`crosshair`), [Showing and hiding the sidebars](/manual/cli/showing-and-hiding-the-sidebars/) (`drawing-tools`), [Screenshots](/manual/cli/screenshots/) |
 | `template` | Chart templates | [Chart templates](/manual/cli/chart-templates/) |
+| `links` | Link groups: the charts that share a symbol, and the watchlists that move them | [Link groups](/manual/cli/linking/) |
 | `provider` | The data feed, and signing in to one | [Market data](/manual/cli/market-data/) |
 | `trading` | Trading logins, accounts, positions and orders | [Trading](/manual/cli/trading/) |
 | `config` | Stored preferences | [Preferences](/manual/cli/preferences/); `config bars` under [Charts](/manual/cli/charts/#config-bars) |

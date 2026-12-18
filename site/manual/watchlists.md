@@ -8,8 +8,7 @@ nav_order: 22
 A watchlist is a list of symbols in the sidebar, on the right of the window.
 Click a symbol, or step to it with an arrow key, and the charts linked to the
 list show it. Each [chartbook](/manual/chartbooks/) shows one watchlist. Which
-charts a click moves depends on each chart's
-[link mode](#linking-charts-to-the-watchlist).
+charts a click moves is the list's [link group](#link-groups).
 
 <!-- regenerate:
 theme: tokyo-night
@@ -40,7 +39,8 @@ wider or narrower. Whether it is open, and how wide, is saved with each
 chartbook. From a terminal, `omacharts chartbook sidebar on` or `off` ([Command line](/manual/cli/showing-and-hiding-the-sidebars/)).
 
 Across its top are the button for the
-[page of watchlists](#the-page-of-watchlists), the list's name, and **+**,
+[page of watchlists](#the-page-of-watchlists), the list's name, the dot of its
+[link group](#choosing-a-group), and **+**,
 with **Add a symbol** and **Add a section**. An empty list offers
 the same two, with their keys.
 
@@ -110,7 +110,7 @@ crop: 2000,300,560,300
 | Menu item | Does |
 |---|---|
 | **Add symbol…** | Opens the symbol search, its search row naming the list and the section, such as **→ Semis · Memory**. The symbol lands at the end of the section, which unfolds if it was folded. |
-| **Turn into a watchlist** | Makes a watchlist named after the section, moves its symbols into it, removes the section and shows the new list. It doesn't ask. |
+| **Turn into a watchlist** | Makes a watchlist named after the section, moves its symbols into it, removes the section and shows the new list, on the link group of the list it came out of. It doesn't ask. |
 | **Remove section…** | Removes the section and the symbols in it, after asking. |
 
 ## The page of watchlists
@@ -133,7 +133,7 @@ crop: 2000,0,560,340
 | To | Do |
 |---|---|
 | Open a list | Click it, or <kbd>Enter</kbd> on it. The sidebar shows its symbols and the open chartbook takes it. No chart moves until you pick a symbol. |
-| Make a list | **+** on this page. Type the name in the row that appears, <kbd>Enter</kbd>, and the new list opens. <kbd>Esc</kbd> or clicking away makes nothing. |
+| Make a list | **+** on this page. Type the name in the row that appears, <kbd>Enter</kbd>, and the new list opens, on the link group of the list the sidebar showed. <kbd>Esc</kbd> or clicking away makes nothing. |
 | Rename a list | The pencil that shows while the pointer is on the row, or right-click › **Rename**. Type, <kbd>Enter</kbd>. |
 | Delete a list | The bin, or right-click › **Delete…**. It asks first, *Delete "Semis" and the 9 symbols in it?*, with **Cancel** the default. |
 
@@ -159,19 +159,22 @@ In the sidebar:
 | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>N</kbd> | Adds a section. |
 | <kbd>Delete</kbd> | Removes the highlighted symbol from the list. |
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>↑</kbd> <kbd>↓</kbd> | The previous or next watchlist, round the ends. Only in the sidebar; over a chart the same keys resize it. |
+| <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>1</kbd> … <kbd>9</kbd> / <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>0</kbd> | Links the list to Group 1 to Group 9, or unlinks it ([Choosing a group](#choosing-a-group)). |
+| <kbd>Ctrl</kbd> + <kbd>L</kbd> / <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>L</kbd> | The list's next or previous link group. |
 | <kbd>Esc</kbd> | Back to the chart. On the page of watchlists, back to the list's symbols. |
 
 From anywhere:
 
 | Key | Does |
 |---|---|
-| <kbd>↑</kbd> <kbd>↓</kbd> / <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>↑</kbd> <kbd>↓</kbd> | Over a chart, the previous or next symbol in the list, without going to the sidebar. It puts the symbol on the focused chart, as typing it would ([Link modes](#link-modes)). On a pinned chart it steps the sidebar instead, as a click there would. A selected drawing takes <kbd>↑</kbd> <kbd>↓</kbd> first, to nudge it. |
+| <kbd>↑</kbd> <kbd>↓</kbd> / <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>↑</kbd> <kbd>↓</kbd> | Over a chart, the previous or next symbol in the list, without going to the sidebar. It puts the symbol on the focused chart, as typing it would, and so on every chart in its [link group](#link-groups). A selected drawing takes <kbd>↑</kbd> <kbd>↓</kbd> first, to nudge it. |
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>1</kbd> … <kbd>9</kbd> | Shows watchlist N, counting down the page of watchlists, on the number row whatever your layout prints there. |
 
-## Linking charts to the watchlist
+## Link groups
 
-A link mode is a chart's setting for what a click in the watchlist does to
-it. Each chart has its own. Every chart starts as **Focus**.
+A link group is a set of charts that show the same symbol, and the
+watchlists that move them. There are ten, **Group 1** to **Group 10**, each
+with its own colour. A chart or a watchlist on no group is **Unlinked**.
 
 <!-- regenerate:
 theme: tokyo-night
@@ -190,35 +193,48 @@ crop: none
 -->
 {% include figure.html src="/assets/manual/linking/follow-and-pinned.jpg" alt="The Semis chartbook after a click on AMD: the daily and 15-minute charts show AMD, the pinned hourly chart still shows SPY, and the pointer on the 15-minute chart draws a matching line on the daily chart" caption="After a click on AMD in the sidebar. The two Follow charts show AMD; the pinned chart still shows SPY." %}
 
-### Link modes
+Changing the symbol of any chart in a group changes every chart in that
+group, in every chartbook, the ones not on screen too. A click in a
+watchlist linked to the group does it, and so do the
+[symbol search](/manual/symbols/), a symbol typed on the chart,
+<kbd>↑</kbd> <kbd>↓</kbd> over the chart, and a command. The resolution,
+indicators and everything else stay each chart's own. An unlinked chart
+changes only when you change that chart.
 
-| Mode | A click in the watchlist | A symbol typed on the chart |
-|---|---|---|
-| **Focus** | Moves it while it is the focused chart. | Moves it alone. |
-| **Follow** | Always moves it. The Follow charts all show one symbol. | Moves it and every other Follow chart. |
-| **Pinned** | Never moves it, focused or not. | Moves it alone. |
+A watchlist is linked to one group, or to none. A click on a symbol in a
+linked list moves every chart in its group. A click in an unlinked list
+moves no chart; the row is highlighted and nothing else changes. The link
+belongs to the watchlist, in whichever chartbook shows it.
 
-**Follow** from the chain or the chart menu puts this chart's symbol on every
-other Follow chart and highlights it in the watchlist. Switching to Follow with <kbd>Ctrl</kbd> +
-<kbd>L</kbd> works the other way round. The chart takes the symbol the other
-Follow charts show. Nothing moves when:
+- Joining a group takes the symbol the group shows. A group with no charts
+  yet takes the symbol of the chart that joins.
+- Leaving a group moves nothing.
+- Linking a watchlist to a group moves nothing. The next click in it does.
 
-- Leaving Follow. The charts still following keep what they had.
-- Setting the mode a chart is already in.
-- Following from a chart with no symbol. The Follow charts keep what they
-  were showing.
+### The groups
 
-When the focused chart is pinned and no chart follows, a click in the sidebar,
-or an arrow key over the chart, moves nothing. The pin on that chart lights for
-a moment and the sidebar's highlight goes back to the symbol the chart shows.
+The colours come from the theme's palette, so they change with the theme.
 
-A click in a watchlist moves charts in its own chartbook only.
+| Group | Colour |
+|---|---|
+| **Unlinked** | None. |
+| **Group 1** | Blue |
+| **Group 2** | Amber |
+| **Group 3** | Violet |
+| **Group 4** | Teal |
+| **Group 5** | Orange |
+| **Group 6** | Cyan |
+| **Group 7** | Green |
+| **Group 8** | Rose |
+| **Group 9** | The theme's neutral: white on a dark theme, black on a light one. |
+| **Group 10** | Grey |
 
-### Choosing a link mode
+### Choosing a group
 
-The chain in a chart's top-right corner shows the mode. One link is Focus,
-two links are Follow and a pin is Pinned. Focus is drawn dim, Follow and
-Pinned in the theme's accent colour.
+The dot in a chart's top-right corner is in its group's colour, with the
+group's number on it. An unlinked chart shows no dot until the pointer is
+over the chart, and then a faint ring. The watchlist wears the same dot in
+the sidebar's header, after the list's name.
 
 <!-- regenerate:
 theme: tokyo-night
@@ -239,16 +255,42 @@ crop: 0,0,1120,370
 
 | Where | How |
 |---|---|
-| The chain | Click it for **Focus**, **Follow** and **Pinned**, the current one ticked. Clicking another chart's chain focuses that chart first. |
-| The chart menu | Right-click the chart › **Watchlist** › **Focus**, **Follow**, **Pinned** ([Charts](/manual/charts/)). |
-| <kbd>Ctrl</kbd> + <kbd>L</kbd> | Moves the focused chart to its next mode: Focus, Follow, Pinned and round to Focus. |
+| The dot | Click it for **Unlinked**, then **Group 1** to **Group 10**, each with its coloured dot. |
+| The chart menu | Right-click the chart › **Link group** ([Charts](/manual/charts/)). |
+| The sidebar's header | The dot after the list's name links the watchlist. It is not shown on the page of watchlists. |
+| The chartbook's tab | Right-click › **Link all charts to group…** puts every chart in the chartbook on one group ([Chartbooks](/manual/chartbooks/#linking-every-chart-in-a-chartbook)). |
+| <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>1</kbd> … <kbd>9</kbd> | Links the focused chart to Group 1 to Group 9, or the watchlist when the sidebar has the keyboard. On the number row, whatever your layout prints there. |
+| <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>0</kbd> | Unlinks the focused chart, or the watchlist when the sidebar has the keyboard. |
+| <kbd>Ctrl</kbd> + <kbd>L</kbd> | The next group: Unlinked, Group 1 to Group 10 and round to Unlinked. |
 | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>L</kbd> | The same, the other way round. |
 
-The chain appears once there is a second chart. With one chart, Focus and
-Follow do the same thing. A lone chart shows the chain only while it is
-pinned.
+Group 10 has no number key.
+
+### New charts and new watchlists
+
+A new chart goes on the group of the watchlist its chartbook's sidebar
+shows, and shows what that group shows: a split, a new chartbook's chart, or
+a chart a [chartbook template](/manual/chartbook-templates/) adds. When that
+watchlist is unlinked, a split keeps the group of the chart it was split
+from, and any other new chart is unlinked.
+
+A new watchlist goes on the group of the list it was made beside: the one
+the sidebar showed, for **+** on the page of watchlists and **New
+watchlist** in the New chartbook dialog, and for **Turn into a watchlist**
+the list the section was in.
+
+On a fresh install the default watchlist is on Group 1, and the first chart
+joins it.
+
+### Charts from earlier versions
+
+Earlier versions gave each chart a link mode, Focus, Follow or Pinned. The
+first launch of this version puts every Follow chart on Group 1, and every
+watchlist on Group 1, so what followed a list still follows it. Groups reach
+every chartbook, so the Follow charts of every chartbook now move together.
+Focus and Pinned charts become unlinked.
 
 ## See also
 
 - [Managing watchlists with the CLI](/manual/cli/watchlists-and-sections/), including export and import
-- [Linking charts from the CLI](/manual/cli/linking/)
+- [Link groups from the CLI](/manual/cli/linking/)

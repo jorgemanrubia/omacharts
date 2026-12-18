@@ -15,7 +15,7 @@ theme: tokyo-night
 window: 2560x1440 @2, bin/headless-window
 state:
   omacharts chartbook create Desk --symbol NVDA --switch
-  omacharts chart set --link follow
+  omacharts chart set --link 1
   omacharts chart split vertical
   omacharts chartbook create Macro --symbol SPY --switch
   omacharts chart indicator add sma --period 50 --color Blue
@@ -96,18 +96,19 @@ through the list with <kbd>↑</kbd> and <kbd>↓</kbd>, and the charts change t
 it. On a chart, <kbd>↑</kbd> and <kbd>↓</kbd> move to the previous or next
 symbol of the watchlist without opening the sidebar.
 
-Each chart has a link mode that says whether it changes:
-
-- **Focus** changes only while the chart is focused. New charts are Focus.
-- **Follow** changes with every click in the watchlist.
-- **Pinned** never changes from the watchlist.
+Charts and watchlists are put on link groups, **Group 1** to **Group 10**,
+each with its own colour. Charts in one group show the same symbol, in every
+chartbook: change the symbol on one and the others change with it. A
+watchlist linked to a group moves that group's charts when you click in it.
+An **Unlinked** chart changes only when you change it. New charts join the
+group of the watchlist beside them.
 
 <!-- regenerate:
 theme: tokyo-night
 window: 2560x1440 @2, bin/headless-window
 state:
   omacharts chartbook create Desk --symbol NVDA --switch
-  omacharts chart set --link follow
+  omacharts chart set --link 1
   omacharts chart split vertical
   omacharts chart split horizontal --chart pos:0
   omacharts chart split horizontal --chart pos:2
@@ -118,14 +119,15 @@ state:
 capture: bin/headless-window cli chartbook screenshot --output desk.png
 crop: none
 -->
-{% include figure.html src="/assets/manual/how-omacharts-works/desk.jpg" alt="Four NVDA charts in a two-by-two grid, daily, hourly, fifteen-minute and five-minute" caption="Four Follow charts showing NVDA at four resolutions." %}
+{% include figure.html src="/assets/manual/how-omacharts-works/desk.jpg" alt="Four NVDA charts in a two-by-two grid, daily, hourly, fifteen-minute and five-minute" caption="Four charts in one link group, showing NVDA at four resolutions." %}
 
 Pick AMD in the sidebar and all four charts change to AMD. The crosshair on
-one is drawn on the others, as it is on any charts showing the same symbol. The link button in a chart's corner picks its mode, and
-<kbd>Ctrl</kbd> + <kbd>L</kbd> moves the focused chart to the next mode.
+one is drawn on the others, as it is on any charts showing the same symbol. The dot in a chart's corner shows its group and picks another,
+and <kbd>Alt</kbd> + <kbd>Shift</kbd> and a number puts the focused chart on
+that group, <kbd>0</kbd> for Unlinked.
 
 See [Watchlists](/manual/watchlists/) and
-[Linking charts to the watchlist](/manual/watchlists/#linking-charts-to-the-watchlist).
+[Link groups](/manual/watchlists/#link-groups).
 
 ## Chart templates
 

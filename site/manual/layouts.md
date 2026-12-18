@@ -15,7 +15,7 @@ state:
   omacharts chart split horizontal
   omacharts chart split vertical --chart pos:0
   omacharts chart split vertical --chart pos:2
-  omacharts chart set --chart pos:N --link pinned        # N = 0..3
+  omacharts chart set --chart pos:N --link unlinked      # N = 0..3
   omacharts chart set --chart pos:1 --symbol QQQ
   omacharts chart set --chart pos:2 --symbol GLD
   omacharts chart set --chart pos:3 --symbol TLT
@@ -32,7 +32,7 @@ crop: none (resized to 2000 wide)
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>H</kbd> | **Split horizontally**. A copy of the focused chart appears to its right |
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>V</kbd> | **Split vertically**. A copy of the focused chart appears below it |
 
-Both are in the [chart menu](/manual/charts/#the-chart-menu) too. The copy has the same settings and takes the focus. Splitting a maximised chart restores it first.
+Both are in the [chart menu](/manual/charts/#the-chart-menu) too. The copy has the same settings and takes the focus. It goes on the link group of the watchlist in the sidebar and shows what that group shows; with that watchlist unlinked, it keeps the group of the chart it was split from ([New charts and new watchlists](/manual/watchlists/#new-charts-and-new-watchlists)). Splitting a maximised chart restores it first.
 
 ## Closing a chart
 

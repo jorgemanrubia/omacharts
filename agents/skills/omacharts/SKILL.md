@@ -13,7 +13,7 @@ description: >-
   orders, RSI, MACD, ATR), for session times — "shade the overnight", "shade
   the London session", "show RTH", "a lunch hour background" — and for
   which time zone and 12 or 24 hours the charts show, resolutions and sessions, bar styles and colours, watchlists and their
-  sections, chartbooks, link modes, the instrument search, and the cached
+  sections, chartbooks, link groups, the instrument search, and the cached
   price data. Also for marking a chart up — "draw the trendline", "box the
   range", "circle that gap", "mark the breakout", "label this high" — which
   is lines, horizontal levels, arrows, zig-zags, boxes, circles, words and
@@ -171,16 +171,17 @@ file exactly.
 
 **A 2×2 of the majors at 15m, RSI on each.** Three splits make four charts out
 of one; splitting copies what the chart showed, so each position is set
-afterwards:
+afterwards. Four charts of four symbols cannot share a link group, which
+shows one symbol, so each is unlinked as it is set:
 
 ```
 omacharts chart split vertical
 omacharts chart split horizontal --chart pos:0
 omacharts chart split horizontal --chart pos:2
-omacharts chart set --chart pos:0 --symbol SPY --resolution 15m --link focus
-omacharts chart set --chart pos:1 --symbol QQQ --resolution 15m --link focus
-omacharts chart set --chart pos:2 --symbol DIA --resolution 15m --link focus
-omacharts chart set --chart pos:3 --symbol IWM --resolution 15m --link focus
+omacharts chart set --chart pos:0 --symbol SPY --resolution 15m --link unlinked
+omacharts chart set --chart pos:1 --symbol QQQ --resolution 15m --link unlinked
+omacharts chart set --chart pos:2 --symbol DIA --resolution 15m --link unlinked
+omacharts chart set --chart pos:3 --symbol IWM --resolution 15m --link unlinked
 omacharts chart indicator add rsi --chart pos:0 --period 14
 omacharts chart indicator add rsi --chart pos:1 --period 14
 omacharts chart indicator add rsi --chart pos:2 --period 14
@@ -261,29 +262,48 @@ omacharts watchlist create Spreads
 omacharts watchlist add Spreads 'GC/SI' '(SPY+QQQ)/2' '3*CL - HO*42'
 ```
 
-**Each chart has a link mode**, which is what a click in the watchlist does
-to it. `focus` (the default) takes the click only while it is the focused
-chart, for charts showing different symbols. `follow` takes every click, so
-charts showing one symbol at two resolutions walk the watchlist together.
-`pinned` takes none — for context charts like SPY beside a stock. Following is
-within the open chartbook only.
+**Charts in one link group show one symbol.** There are ten groups, `1` to
+`10`, and `unlinked`. Changing the symbol of any chart in a group changes
+every chart in that group, in every chartbook, including ones not on screen:
+from the window, from `chart set --symbol`, or from a click in a watchlist
+linked to the group. Resolution and indicators stay each chart's own. A
+chart joining a group takes the symbol the group shows; leaving one moves
+nothing. So before `chart set --symbol` on a chart in a group, know that the
+rest of the group goes with it; `chart list` shows each chart's group and
+`omacharts links` shows every group in use, where its charts are and which
+watchlists drive it.
 
-**Do not make four charts showing four different symbols `follow`.** Follow
-charts show the *same* instrument, so the four above are made `focus`. Follow
-is for one symbol across several resolutions — a daily and an hourly that move
-together as you walk a watchlist. Splitting copies the symbol and the mode, so
-make the chart Follow first and only the new one's resolution needs setting:
+**A group is one symbol across several resolutions** — a daily and an hourly
+that walk the watchlist together. Never put charts meant to show different
+symbols in one group; that is why the four above are unlinked. Put the chart
+on a group first and split it, and only the new one's resolution needs
+setting:
 
 ```
-omacharts chart set --chart pos:0 --symbol SPY --resolution 1D --link follow
-omacharts chart split vertical
+omacharts chart set --chart pos:0 --symbol SPY --resolution 1D --link 1
+omacharts chart split vertical --chart pos:0
 omacharts chart set --chart pos:1 --resolution 1h
 ```
 
-**A chart made `follow` leads.** What it shows becomes what every other Follow
-chart in the chartbook shows, so `--link follow` goes on the chart that is
-already showing what you want. Leaving follow (`--link focus` or `--link
-pinned`) changes nobody else.
+**A new chart goes on the group of the watchlist beside it** and shows what
+that group shows: a split, a new chartbook's chart, a chart a chartbook
+template adds. When that watchlist is unlinked, a split keeps the group of
+the chart it came from and anything else starts unlinked. `chartbook create
+--symbol` with a symbol the group is not showing starts unlinked rather than
+moving the group, and says so.
+
+**A watchlist drives one group, or none.** A click in it moves every chart
+in its group; a click in an unlinked list moves nothing, and `omacharts
+SYMBOL` (the bar widget's click) then exits 5 and says to link the list.
+Linking moves nothing until the next click. To make the open chartbook
+follow the list beside it, put every chart in it on one group and link the
+list to that group:
+
+```
+omacharts chartbook link 2
+omacharts watchlist link Default 2
+omacharts links
+```
 
 **A chartbook is the whole screen, saved** — an arrangement with its own
 watchlist beside it. Build a setup once and switch back to it later:
@@ -298,7 +318,7 @@ is a book's layout and each chart's resolution and indicators or chart
 template, without the symbols. Save one book as a template, apply it to
 others, and from then on a split, a close, a resolution or an indicator in any
 of them reaches all of them, at the same position; each keeps its own symbols
-and link modes. `chartbook create --template` makes a
+and link groups. `chartbook create --template` makes a
 book on one from the start, and `chartbook template apply none` takes a book
 off it, keeping what it has. `chartbook duplicate` is the quick
 way to a second book like this one, on the same template:
