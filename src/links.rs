@@ -16,14 +16,13 @@
 //!   chart in the group, wherever it is ([`move_group`]).
 //! - **Joining a group takes its symbol** ([`shown_by`]); a group nobody is
 //!   in yet takes the symbol of the chart that joins.
-//! - **A new chart goes on the group of the watchlist beside it**, and only
-//!   when that list is on none, on the group of the chart it was split from
+//! - **A new chart goes on the group of its chartbook's rail**, and only
+//!   when that rail is on none, on the group of the chart it was split from
 //!   ([`for_new_chart`]).
 
 use omacharts_engine::LinkGroup;
 use serde_json::{json, Value};
 
-use crate::store::{Store, DEFAULT_WATCHLIST};
 
 /// What a chart or a group shows: a symbol and its venue suffix.
 pub type Shown = (String, Option<String>);
@@ -38,14 +37,13 @@ pub trait Chart {
     fn take(&mut self, symbol: &str, suffix: Option<&str>) -> bool;
 }
 
-/// The group a new chart goes on: the group of the watchlist its
-/// chartbook's rail shows, so that in a chartbook whose list drives a group
-/// every chart follows the list from the start. With the list on none, a
-/// chart split from another stays in that one's group, and anything else
-/// starts on none.
-pub fn for_new_chart(list: LinkGroup, split_from: Option<LinkGroup>) -> LinkGroup {
-    match list.is_linked() {
-        true => list,
+/// The group a new chart goes on: the group of its chartbook's rail, so
+/// that in a chartbook whose rail drives a group every chart follows the
+/// rail from the start. With the rail on none, a chart split from another
+/// stays in that one's group, and anything else starts on none.
+pub fn for_new_chart(rail: LinkGroup, split_from: Option<LinkGroup>) -> LinkGroup {
+    match rail.is_linked() {
+        true => rail,
         false => split_from.unwrap_or_default(),
     }
 }
@@ -85,9 +83,9 @@ pub fn move_group<'a, C: Chart + 'a>(
     moved
 }
 
-/// The groups in use among `charts` and `lists`, in order.
-pub fn in_use(charts: impl IntoIterator<Item = LinkGroup>, lists: impl IntoIterator<Item = LinkGroup>) -> Vec<LinkGroup> {
-    let mut groups: Vec<LinkGroup> = charts.into_iter().chain(lists).filter(|group| group.is_linked()).collect();
+/// The groups in use among `charts` and `rails`, in order.
+pub fn in_use(charts: impl IntoIterator<Item = LinkGroup>, rails: impl IntoIterator<Item = LinkGroup>) -> Vec<LinkGroup> {
+    let mut groups: Vec<LinkGroup> = charts.into_iter().chain(rails).filter(|group| group.is_linked()).collect();
     groups.sort_unstable();
     groups.dedup();
     groups
@@ -152,30 +150,41 @@ pub fn charts_mut(books: &mut [Value]) -> impl Iterator<Item = &mut Value> {
     })
 }
 
-/// Which watchlist a stored chartbook's rail shows: its own, or for a book
-/// written before it kept one, the rail's.
-pub fn list_of(store: &Store, book: &Value) -> i64 {
-    book["watchlist"].as_i64().unwrap_or_else(|| {
-        store
-            .setting(crate::ui::watchlist::SETTING_ACTIVE)
-            .and_then(|id| id.parse().ok())
-            .unwrap_or(DEFAULT_WATCHLIST)
-    })
-}
-
-/// Which watchlist the chartbook on screen shows, as last written down: the
-/// list a watchlist made from a command is made beside.
-pub fn rail_list(store: &Store) -> i64 {
-    let workspace = crate::cli::charts::Workspace::load(store);
-    match workspace.books().get(workspace.active()) {
-        Some(book) => list_of(store, book),
-        None => list_of(store, &Value::Null),
+/// The group a stored chartbook's rail is linked to: the group a click in
+/// it moves, and the group a new chart in the chartbook goes on.
+///
+/// Kept with the chartbook, beside the list it shows, rather than with the
+/// list, so one list can drive Group 1 in one window and Group 2 in another.
+/// A book written before rails had groups of their own reads as
+/// [`FIRST_RAIL`], where every rail was brought forward to.
+pub fn rail_of(book: &Value) -> LinkGroup {
+    match book.get(RAIL) {
+        Some(group) if !group.is_null() => serde_json::from_value(group.clone()).unwrap_or_default(),
+        _ => FIRST_RAIL,
     }
 }
 
-/// The group the watchlist a stored chartbook shows is linked to.
-pub fn list_group(store: &Store, book: &Value) -> LinkGroup {
-    store.watchlist_group(list_of(store, book))
+/// Link a stored chartbook's rail to `group`, or to none.
+pub fn set_rail(book: &mut Value, group: LinkGroup) {
+    book[RAIL] = json!(group.number());
+}
+
+/// Where a chartbook keeps its rail's group.
+pub const RAIL: &str = "rail_link";
+
+/// The group a rail with nothing written down is on: a book from before
+/// rails had groups, and the first chartbook there is. Group 1, where the
+/// charts that followed the list came forward to, so what followed it still
+/// does.
+pub const FIRST_RAIL: LinkGroup = LinkGroup::Group(1);
+
+/// The group the rail of the chartbook showing in `workspace` is on, as
+/// last written down: what a new chartbook made beside it starts on.
+pub fn active_rail(workspace: &crate::cli::charts::Workspace) -> LinkGroup {
+    match workspace.books().get(workspace.active()) {
+        Some(book) => rail_of(book),
+        None => FIRST_RAIL,
+    }
 }
 
 /// Carry the single link a chart was stored with in the oldest layouts,
@@ -220,9 +229,9 @@ mod tests {
     }
 
     #[test]
-    fn a_new_chart_goes_on_the_lists_group_and_else_on_its_sources() {
+    fn a_new_chart_goes_on_the_rails_group_and_else_on_its_sources() {
         let (none, one, two) = (LinkGroup::Unlinked, LinkGroup::Group(1), LinkGroup::Group(2));
-        assert_eq!(for_new_chart(one, Some(two)), one, "the list's group wins");
+        assert_eq!(for_new_chart(one, Some(two)), one, "the rail's group wins");
         assert_eq!(for_new_chart(one, None), one);
         assert_eq!(for_new_chart(none, Some(two)), two, "a split keeps its source's group");
         assert_eq!(for_new_chart(none, None), none, "anything else starts on none");
@@ -271,6 +280,18 @@ mod tests {
         let mut older = json!({"panes": [{"id": 1, "linked": 2}]});
         assert!(upgrade(&mut older));
         assert_eq!(older["panes"][0]["link"], 2);
+    }
+
+    #[test]
+    fn a_rail_is_on_its_own_group_and_one_written_before_on_group_one() {
+        let mut book = json!({"watchlist": 3, "panes": []});
+        assert_eq!(rail_of(&book), FIRST_RAIL, "written before rails had groups");
+        set_rail(&mut book, LinkGroup::Unlinked);
+        assert_eq!(rail_of(&book), LinkGroup::Unlinked, "none is a choice, not a gap");
+        set_rail(&mut book, LinkGroup::Group(7));
+        assert_eq!(rail_of(&book), LinkGroup::Group(7));
+        book["rail_link"] = Value::Null;
+        assert_eq!(rail_of(&book), FIRST_RAIL);
     }
 
     #[test]

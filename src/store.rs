@@ -868,16 +868,6 @@ impl Store {
         Some(id)
     }
 
-    /// [`add_watchlist`](Self::add_watchlist), linked to the group of the
-    /// list it is made beside: the one the rail showed, or the one a section
-    /// was taken out of. A list made where clicks moved a group goes on
-    /// moving it, as every list did before lists had groups of their own.
-    pub fn add_watchlist_beside(&self, name: &str, beside: i64) -> Option<i64> {
-        let id = self.add_watchlist(name)?;
-        self.set_watchlist_group(id, self.watchlist_group(beside));
-        Some(id)
-    }
-
     pub fn rename_watchlist(&self, id: i64, name: &str) {
         let _ = self
             .conn
@@ -900,25 +890,6 @@ impl Store {
             .conn
             .execute("DELETE FROM watchlist_sections WHERE watchlist_id = ?1", params![id]);
         let _ = self.conn.execute("DELETE FROM watchlists WHERE id = ?1", params![id]);
-    }
-
-    /// The link group a watchlist's clicks move, `Unlinked` for one that
-    /// moves nothing, and for a list that is not there.
-    pub fn watchlist_group(&self, id: i64) -> omacharts_engine::LinkGroup {
-        self.conn
-            .query_row("SELECT link_group FROM watchlists WHERE id = ?1", params![id], |r| r.get::<_, i64>(0))
-            .ok()
-            .and_then(|n| u8::try_from(n).ok())
-            .map(omacharts_engine::LinkGroup::numbered)
-            .unwrap_or_default()
-    }
-
-    /// Link a watchlist to a group, or to none.
-    pub fn set_watchlist_group(&self, id: i64, group: omacharts_engine::LinkGroup) {
-        let _ = self.conn.execute(
-            "UPDATE watchlists SET link_group = ?2 WHERE id = ?1",
-            params![id, i64::from(group.number())],
-        );
     }
 
     pub fn set_section_collapsed(&self, id: i64, collapsed: bool) {

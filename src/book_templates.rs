@@ -367,7 +367,7 @@ pub fn origins(before: &[u32], layout: &Node) -> Vec<Origin> {
 /// and otherwise by position. A chart the book had nothing for
 /// is a copy of the chart it was split off, or of the focused one, with no
 /// drawings of its own, and goes on its link group the way any new chart
-/// does: `list`'s, the group of the watchlist the book shows, when that is
+/// does: `rail`'s, the group of the book's rail, when that is
 /// on one, and otherwise the group of the chart it was copied from. On
 /// another group than that chart's, it takes the symbol that group shows:
 /// `shows`, what the group shows wherever its charts are, or failing that
@@ -385,7 +385,7 @@ pub fn apply(
     charts: &[Template],
     next_id: &mut u32,
     origins: Option<&[Origin]>,
-    list: LinkGroup,
+    rail: LinkGroup,
     shows: Option<&(String, Option<String>)>,
 ) -> bool {
     if !sound(shape) {
@@ -426,7 +426,7 @@ pub fn apply(
             pane["drawing_uid"] = json!(gtk::glib::uuid_string_random().to_string());
             pane["drawings"] = json!([]);
             let copied = had[old].group();
-            let group = links::for_new_chart(list, Some(copied));
+            let group = links::for_new_chart(rail, Some(copied));
             if group != copied {
                 links::set_group(&mut pane, group);
                 let shown = shows.cloned().or_else(|| links::shown_by(&had, group));
@@ -473,8 +473,8 @@ pub fn apply(
 }
 
 /// Bring every book on template `id` but the one at `except` to `shape`. How
-/// many it changed. `list` is the link group of the watchlist a book shows,
-/// which a chart the template adds to it goes on.
+/// many it changed. `rail` is the group of a book's rail, which a chart the
+/// template adds to it goes on.
 pub fn follow(
     books: &mut [Value],
     id: u32,
@@ -482,15 +482,15 @@ pub fn follow(
     charts: &[Template],
     except: Option<usize>,
     origins: Option<&[Origin]>,
-    list: &dyn Fn(&Value) -> LinkGroup,
+    rail: &dyn Fn(&Value) -> LinkGroup,
 ) -> usize {
     let mut next_id = next_pane(books);
-    // Each book's list's group, and what it shows across every book, read
+    // Each book's rail's group, and what it shows across every book, read
     // before any book changes.
     let groups: Vec<(LinkGroup, Option<links::Shown>)> = books
         .iter()
         .map(|book| {
-            let group = list(book);
+            let group = rail(book);
             (group, links::shown_by(links::charts(books), group))
         })
         .collect();
@@ -542,7 +542,7 @@ pub fn carry(store: &Store, books: &mut [Value], at: usize, before: &[u32]) -> u
     };
     replace(store, id, shape.clone());
     let charts = crate::templates::all(store);
-    follow(books, id, &shape, &charts, Some(at), origins.as_deref(), &|book| crate::links::list_group(store, book))
+    follow(books, id, &shape, &charts, Some(at), origins.as_deref(), &crate::links::rail_of)
 }
 
 /// The ids of a stored book's charts, in layout order.
@@ -649,17 +649,17 @@ mod tests {
     }
 
     /// A chart a template adds is a new chart: it goes on the group of the
-    /// list beside the book, taking what that group shows, and with the
-    /// list on none it stays on the group of the chart it was copied from.
+    /// book's rail, taking what that group shows, and with the
+    /// rail on none it stays on the group of the chart it was copied from.
     #[test]
-    fn a_chart_a_template_adds_goes_on_the_lists_group() {
+    fn a_chart_a_template_adds_goes_on_the_rails_group() {
         let saved = capture(&grid(["A", "B", "C", "D"])).unwrap();
         let groups = |book: &Value| -> Vec<LinkGroup> {
             in_order(book).unwrap().1.iter().map(|chart| chart.group()).collect()
         };
 
-        // The list drives Group 2, which the book's NQ chart is on: every
-        // chart added follows the list, and shows NQ.
+        // The rail drives Group 2, which the book's NQ chart is on: every
+        // chart added follows the rail, and shows NQ.
         let mut book = single("SPY");
         book["panes"].as_array_mut().unwrap().push(pane(6, "NQ", json!([]), None));
         book["panes"][1]["link"] = json!(2);
@@ -669,7 +669,7 @@ mod tests {
         assert_eq!(groups(&book)[2..], [LinkGroup::Group(2), LinkGroup::Group(2)]);
         assert_eq!(symbols(&book), ["SPY", "NQ", "NQ", "NQ"]);
 
-        // The list on none: a copy of a Group 3 chart stays on Group 3.
+        // The rail on none: a copy of a Group 3 chart stays on Group 3.
         let mut book = single("ES");
         book["panes"][0]["link"] = json!(3);
         assert!(apply(&mut book, &saved, &[], &mut 100, None, LinkGroup::Unlinked, None));

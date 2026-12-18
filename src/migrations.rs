@@ -38,7 +38,7 @@ use rusqlite::{params, Connection};
 
 /// How far the migrations go. A database claiming more than this was written
 /// by a newer Omacharts than the one opening it.
-pub const LATEST: i32 = 14;
+pub const LATEST: i32 = 15;
 
 /// How far the market data file's own migrations go.
 pub const MARKET_LATEST: i32 = 6;
@@ -374,7 +374,82 @@ Migration {
          UPDATE watchlists SET link_group = 1;
          DELETE FROM settings WHERE key LIKE 'watchlist\\_link\\_%' ESCAPE '\\';",
     ),
+},
+Migration {
+    version: 15,
+    name: "a rail links to a group, not its watchlist",
+    // Version 14 linked each watchlist to a group. The group belongs to the
+    // rail instead, kept with each chartbook beside the list it shows, so
+    // one list can drive a different group in each window. Every
+    // chartbook's rail takes the group of the list it shows, which is what
+    // a click in it moved, and the column goes. Rewrites the stored
+    // arrangement, so a snapshot first.
+    risky: true,
+    step: Step::Rust(rails_link_to_a_group),
 }];
+
+/// Version 15: every stored chartbook, in every window and in the one
+/// workspace of the builds before several windows, gets `rail_link`, the
+/// group of the watchlist its rail shows: its own `watchlist`, or for a book
+/// written before it kept one, the list the rail last showed, or the
+/// default list. A book already carrying one keeps it, and an arrangement
+/// that cannot be read is left as it is. Then `watchlists.link_group` goes.
+fn rails_link_to_a_group(tx: &Connection) -> rusqlite::Result<()> {
+    use serde_json::{json, Value};
+    let groups: std::collections::HashMap<i64, i64> = tx
+        .prepare("SELECT id, link_group FROM main.watchlists")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let read = |key: &str| -> rusqlite::Result<Option<String>> {
+        match tx.query_row("SELECT value FROM main.settings WHERE key = ?1", [key], |row| row.get(0)) {
+            Ok(value) => Ok(Some(value)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(error) => Err(error),
+        }
+    };
+    let shown_last = read("active_watchlist")?.and_then(|id| id.trim().parse::<i64>().ok());
+    // The default list is 1, and a list that has gone reads as it does.
+    let group_of = |book: &Value| -> i64 {
+        let list = book["watchlist"].as_i64().or(shown_last).unwrap_or(1);
+        groups.get(&list).or_else(|| groups.get(&1)).copied().unwrap_or(1)
+    };
+    let give = |workspace: &mut Value| -> bool {
+        let books: Vec<&mut Value> = match workspace.get("books").is_some() {
+            true => match workspace["books"].as_array_mut() {
+                Some(books) => books.iter_mut().collect(),
+                None => Vec::new(),
+            },
+            false => vec![workspace],
+        };
+        let mut any = false;
+        for book in books.into_iter().filter(|book| book.is_object() && book.get("rail_link").is_none()) {
+            book["rail_link"] = json!(group_of(book));
+            any = true;
+        }
+        any
+    };
+    let write = |key: &str, value: &Value| {
+        tx.execute("UPDATE main.settings SET value = ?2 WHERE key = ?1", params![key, value.to_string()])
+    };
+    if let Some(mut windows) = read("windows")?.and_then(|json| serde_json::from_str::<Value>(&json).ok()) {
+        let mut any = false;
+        for entry in windows.as_array_mut().into_iter().flatten() {
+            if entry["workspace"].is_object() {
+                any |= give(&mut entry["workspace"]);
+            }
+        }
+        if any {
+            write("windows", &windows)?;
+        }
+    }
+    if let Some(mut workspace) = read("workspace")?.and_then(|json| serde_json::from_str::<Value>(&json).ok())
+        && workspace.is_object()
+        && give(&mut workspace)
+    {
+        write("workspace", &workspace)?;
+    }
+    tx.execute_batch("ALTER TABLE main.watchlists DROP COLUMN link_group;")
+}
 
 /// Version 12: every market data row kept under one login's feed,
 /// `<kind>@<login>:<symbol>`, moves to `<kind>:<symbol>`; where a row is
@@ -895,7 +970,7 @@ mod tests {
                 "settings:key,value",
                 "watchlist_entries:section_id,symbol,suffix,position",
                 "watchlist_sections:id,name,position,collapsed,watchlist_id",
-                "watchlists:id,name,position,link_group",
+                "watchlists:id,name,position",
             ]
         );
     }
@@ -1032,7 +1107,7 @@ mod tests {
         for (key, value) in [("watchlist_link_7", "3"), ("watchlist_link_1", "0"), ("watchlistXlinkY", "keep")] {
             conn.execute("INSERT INTO settings (key, value) VALUES (?1, ?2)", [key, value]).unwrap();
         }
-        run(&conn, None).unwrap();
+        apply(&conn, "main", &MIGRATIONS[..14], 14, None).unwrap();
         let groups: Vec<(i64, i64)> = conn
             .prepare("SELECT id, link_group FROM watchlists ORDER BY id")
             .unwrap()
@@ -1053,6 +1128,40 @@ mod tests {
         let fresh: i64 =
             conn.query_row("SELECT link_group FROM watchlists WHERE name = 'New'", [], |r| r.get(0)).unwrap();
         assert_eq!(fresh, 0);
+    }
+
+    /// Every chartbook's rail takes the group of the list it shows, in every
+    /// window and in the one workspace of before; one written with a group
+    /// of its own keeps it, and the column goes.
+    #[test]
+    fn every_rail_takes_the_group_of_the_list_it_shows() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute("ATTACH ':memory:' AS market", []).unwrap();
+        apply(&conn, MARKET, MARKET_MIGRATIONS, MARKET_LATEST, None).unwrap();
+        apply(&conn, "main", &MIGRATIONS[..14], 14, None).unwrap();
+        conn.execute("INSERT INTO watchlists (id, name, position, link_group) VALUES (7, 'FX', 1, 3)", []).unwrap();
+        conn.execute("INSERT INTO watchlists (id, name, position, link_group) VALUES (8, 'Off', 2, 0)", []).unwrap();
+        let windows = r#"[{"id": 1, "workspace": {"books": [
+            {"watchlist": 7, "panes": []}, {"watchlist": 8, "panes": []}, {"panes": []},
+            {"watchlist": 7, "rail_link": 5, "panes": []}, {"watchlist": 99, "panes": []}
+        ], "active": 0}}, {"id": 2, "workspace": null}]"#;
+        let workspace = r#"{"books": [{"watchlist": 8, "panes": []}], "active": 0}"#;
+        for (key, value) in [("windows", windows), ("workspace", workspace), ("active_watchlist", "7"), ("other", "keep")] {
+            conn.execute("INSERT INTO settings (key, value) VALUES (?1, ?2)", [key, value]).unwrap();
+        }
+        run(&conn, None).unwrap();
+        let read = |key: &str| -> serde_json::Value {
+            let json: String = conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).unwrap();
+            serde_json::from_str(&json).unwrap()
+        };
+        let rails: Vec<serde_json::Value> =
+            read("windows")[0]["workspace"]["books"].as_array().unwrap().iter().map(|book| book["rail_link"].clone()).collect();
+        // FX's 3, Off's none, the list shown last for a book with none of its
+        // own, its own kept, and the default's for a list that has gone.
+        assert_eq!(rails, [3, 0, 3, 5, 1]);
+        assert!(read("windows")[1]["workspace"].is_null(), "a window with nothing written stays so");
+        assert_eq!(read("workspace")["books"][0]["rail_link"], 0);
+        assert!(conn.prepare("SELECT link_group FROM watchlists").is_err(), "the column is gone");
     }
 
     /// A header somebody chose gets the account where the note on it sat,

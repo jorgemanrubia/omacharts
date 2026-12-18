@@ -293,36 +293,55 @@ pub fn choose_account(store: &Store, id: Id, account: &str) {
     crate::trading::set_default_account(store, account);
 }
 
-/// Every link group a chart or a watchlist uses, in any window written down.
+/// Every link group a chart or a rail uses, in any window written down.
 pub fn groups_in_use(store: &Store) -> Vec<omacharts_engine::LinkGroup> {
     use crate::links::Chart;
-    let mut used: Vec<omacharts_engine::LinkGroup> = Vec::new();
+    let mut charts = Vec::new();
+    let mut rails = Vec::new();
     for entry in entries(store) {
-        let workspace = &entry["workspace"];
-        let books: Vec<Value> = match workspace["books"].as_array() {
-            Some(books) => books.clone(),
-            None => vec![workspace.clone()],
-        };
-        used.extend(crate::links::charts(&books).map(Chart::group));
+        let books = books_of(&entry["workspace"]);
+        charts.extend(crate::links::charts(&books).map(Chart::group));
+        rails.extend(books.iter().filter(|book| book.is_object()).map(crate::links::rail_of));
     }
-    used.extend(store.watchlists().iter().map(|(id, _)| store.watchlist_group(*id)));
-    used.retain(|group| group.is_linked());
-    used.sort();
-    used.dedup();
-    used
+    crate::links::in_use(charts, rails)
 }
 
-/// Put a copy's charts on groups of their own: each group its charts are
-/// in becomes the next one nobody in `used` is on, the same one for every
-/// chart that was in it, so charts that moved together still do, and never
-/// with the charts they were copied from. Out of groups, the rest are
-/// Unlinked. How many charts were left unlinked for want of a group.
-pub fn regroup(workspace: &mut Value, used: &[omacharts_engine::LinkGroup]) -> usize {
+/// A stored workspace's chartbooks: its `books`, or for one written before
+/// chartbooks, the one book it is.
+fn books_of(workspace: &Value) -> Vec<Value> {
+    match workspace["books"].as_array() {
+        Some(books) => books.clone(),
+        None if workspace.is_object() => vec![workspace.clone()],
+        None => Vec::new(),
+    }
+}
+
+/// Put a copy's charts and rails on groups of their own: each group they
+/// are in becomes the next one nobody in `used` is on, the same one for
+/// every chart and rail that was in it, so what moved together still does,
+/// and never with what it was copied from. Out of groups, the rest are
+/// Unlinked. How many charts, and how many rails, were left unlinked for
+/// want of a group.
+pub fn regroup(workspace: &mut Value, used: &[omacharts_engine::LinkGroup]) -> (usize, usize) {
     use crate::links::Chart;
     use omacharts_engine::LinkGroup;
     let mut free = omacharts_engine::link::ALL.iter().copied().filter(|group| group.is_linked() && !used.contains(group));
     let mut given: Vec<(LinkGroup, LinkGroup)> = Vec::new();
-    let mut unlinked = 0;
+    let mut regrouped = |was: LinkGroup| -> LinkGroup {
+        if !was.is_linked() {
+            return was;
+        }
+        let now = match given.iter().find(|(from, _)| *from == was) {
+            Some((_, to)) => *to,
+            None => {
+                let to = free.next().unwrap_or(LinkGroup::Unlinked);
+                given.push((was, to));
+                to
+            }
+        };
+        now
+    };
+    let (mut charts, mut rails) = (0, 0);
     let books: Vec<&mut Value> = match workspace.get("books").is_some() {
         true => match workspace["books"].as_array_mut() {
             Some(books) => books.iter_mut().collect(),
@@ -331,27 +350,24 @@ pub fn regroup(workspace: &mut Value, used: &[omacharts_engine::LinkGroup]) -> u
         false => vec![workspace],
     };
     for book in books {
+        if !book.is_object() {
+            continue;
+        }
+        // The rail first: the group a chartbook's clicks move is the one
+        // its charts are named after, and it keeps the lowest free group.
+        let was = crate::links::rail_of(book);
+        let rail = regrouped(was);
+        rails += usize::from(was.is_linked() && !rail.is_linked());
+        crate::links::set_rail(book, rail);
         let Some(panes) = book.get_mut("panes").and_then(Value::as_array_mut) else { continue };
         for pane in panes.iter_mut() {
             let was = pane.group();
-            if !was.is_linked() {
-                continue;
-            }
-            let now = match given.iter().find(|(from, _)| *from == was) {
-                Some((_, to)) => *to,
-                None => {
-                    let to = free.next().unwrap_or(LinkGroup::Unlinked);
-                    given.push((was, to));
-                    to
-                }
-            };
-            if !now.is_linked() {
-                unlinked += 1;
-            }
+            let now = regrouped(was);
+            charts += usize::from(was.is_linked() && !now.is_linked());
             pane["link"] = json!(now.number());
         }
     }
-    unlinked
+    (charts, rails)
 }
 
 #[cfg(test)]
@@ -445,23 +461,40 @@ mod tests {
     #[test]
     fn a_copy_moves_together_on_groups_nobody_uses() {
         let mut workspace = json!({"books": [
-            {"panes": [{"id": 1, "link": 1}, {"id": 2, "link": 1}, {"id": 3, "link": 0}]},
-            {"panes": [{"id": 4, "link": 3}, {"id": 5, "link": 1}]}
+            {"rail_link": 1, "panes": [{"id": 1, "link": 1}, {"id": 2, "link": 1}, {"id": 3, "link": 0}]},
+            {"rail_link": 0, "panes": [{"id": 4, "link": 3}, {"id": 5, "link": 1}]}
         ]});
         let used = [LinkGroup::Group(1), LinkGroup::Group(2), LinkGroup::Group(3)];
-        assert_eq!(regroup(&mut workspace, &used), 0);
+        assert_eq!(regroup(&mut workspace, &used), (0, 0));
         let links: Vec<u64> = crate::links::charts(workspace["books"].as_array().unwrap())
             .map(|pane| pane["link"].as_u64().unwrap())
             .collect();
         assert_eq!(links, [4, 4, 0, 5, 4], "group 1 is 4 everywhere, group 3 is 5");
+        let rails: Vec<u64> = workspace["books"].as_array().unwrap().iter().map(|book| book["rail_link"].as_u64().unwrap()).collect();
+        assert_eq!(rails, [4, 0], "the rail moves with its charts, and one on none stays on none");
+    }
+
+    /// A rail counts as using its group, so a copy never lands on a group
+    /// only a rail drives; one written before rails had groups is on
+    /// Group 1.
+    #[test]
+    fn the_groups_in_use_count_every_rail_in_every_window() {
+        let store = store();
+        update(&store, 1, |entry| entry["workspace"] = json!({"books": [{"rail_link": 4, "panes": [{"id": 1, "link": 2}]}], "active": 0}));
+        update(&store, 2, |entry| entry["workspace"] = json!({"books": [{"panes": [{"id": 1, "link": 0}]}], "active": 0}));
+        assert_eq!(groups_in_use(&store), [LinkGroup::Group(1), LinkGroup::Group(2), LinkGroup::Group(4)]);
     }
 
     #[test]
     fn out_of_groups_the_rest_of_a_copy_is_unlinked() {
-        let mut workspace = json!({"books": [{"panes": [{"id": 1, "link": 1}, {"id": 2, "link": 2}, {"id": 3, "link": 2}]}]});
+        let mut workspace = json!({"books": [{"rail_link": 2, "panes": [{"id": 1, "link": 1}, {"id": 2, "link": 2}, {"id": 3, "link": 2}]}]});
         let used: Vec<LinkGroup> = (1..=9).map(LinkGroup::Group).collect();
-        assert_eq!(regroup(&mut workspace, &used), 2, "group 2's two charts");
+        assert_eq!(regroup(&mut workspace, &used), (1, 0), "group 1's chart");
+        assert_eq!(workspace["books"][0]["rail_link"], 10, "the rail's group goes first");
         let links: Vec<u64> = workspace["books"][0]["panes"].as_array().unwrap().iter().map(|p| p["link"].as_u64().unwrap()).collect();
-        assert_eq!(links, [10, 0, 0]);
+        assert_eq!(links, [0, 10, 10]);
+        let used: Vec<LinkGroup> = (1..=10).map(LinkGroup::Group).collect();
+        let mut workspace = json!({"books": [{"rail_link": 3, "panes": [{"id": 1, "link": 3}]}]});
+        assert_eq!(regroup(&mut workspace, &used), (1, 1), "none left at all");
     }
 }

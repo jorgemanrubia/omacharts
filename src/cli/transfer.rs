@@ -255,7 +255,7 @@ fn bring_in(
     let (id, name, action) = match target {
         None => {
             let name = list.name.trim().to_string();
-            (store.add_watchlist_beside(&name, crate::links::rail_list(store))?, name, Action::Created)
+            (store.add_watchlist(&name)?, name, Action::Created)
         }
         Some((id, name)) if replace => {
             clear(store, *id);

@@ -54,7 +54,7 @@ fn promote_section_in(store: &Store, from: i64, section: i64, name: &str) -> Opt
         .find(|candidate| candidate.id == section)
         .map(|candidate| candidate.entries)?;
 
-    let watchlist = store.add_watchlist_beside(name, from)?;
+    let watchlist = store.add_watchlist(name)?;
     let root = store.root_section(watchlist);
     for entry in &entries {
         store.move_entry_to_section(section, root, entry, None);
@@ -2786,7 +2786,7 @@ impl Watchlist {
         let this = self.clone();
         entry.connect_activate(move |entry| {
             let name = entry.text().trim().to_string();
-            let made = if name.is_empty() { None } else { this.store.add_watchlist_beside(&name, this.active.get()) };
+            let made = if name.is_empty() { None } else { this.store.add_watchlist(&name) };
             let this = this.clone();
             glib::idle_add_local_once(move || match made {
                 // A new watchlist is empty, so there is nothing to look at

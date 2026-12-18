@@ -655,13 +655,30 @@ pub const SURFACE: &[Noun] = &[
         }],
     },
     Noun {
+        name: "rail",
+        about: "A chartbook's rail: the watchlist down its right, and the link group a click in it moves",
+        local: false,
+        verbs: &[Verb {
+            name: "link",
+            about: "Link a chartbook's rail to a link group, whose charts a click in it moves, or to none, \
+                    where a click moves nothing; the group is the rail's, kept with the chartbook whichever \
+                    list it shows",
+            args: &[Arg::req("GROUP", "a link group from 1 to 10, or unlinked").of(LINKS)],
+            flags: &[Flag::valued("book", "BOOK", "which chartbook (default: the open one)")],
+            example: "omacharts rail link 1",
+            json: true,
+            writes: true,
+            workspace: true,
+        }],
+    },
+    Noun {
         name: "links",
-        about: "Link groups: the charts that share a symbol, and the watchlists that move them",
+        about: "Link groups: the charts that share a symbol, and the rails that move them",
         local: false,
         verbs: &[Verb {
             name: "list",
             about: "Every link group in use: its colour, the symbol it shows, and its charts and \
-                    watchlists, with the chartbook each chart is in; `omacharts links` alone does the same",
+                    rails, with the chartbook and window each is in; `omacharts links` alone does the same",
             args: &[],
             flags: &[],
             example: "omacharts links list --json",
@@ -949,17 +966,6 @@ pub const SURFACE: &[Noun] = &[
                     "make each imported watchlist exactly as exported, instead of adding to it",
                 )],
                 example: "omacharts watchlist import watchlists.json",
-                json: true,
-                writes: true,
-                workspace: false,
-            },
-            Verb {
-                name: "link",
-                about: "Link a watchlist to a link group, whose charts a click in it moves, or to none, \
-                        where a click moves nothing",
-                args: &[Arg::req("LIST", SELECTOR), Arg::req("GROUP", "a link group from 1 to 10, or unlinked").of(LINKS)],
-                flags: &[],
-                example: "omacharts watchlist link Default 1",
                 json: true,
                 writes: true,
                 workspace: false,
@@ -2389,6 +2395,7 @@ const STORED_FIELDS: &[(&str, &str, &str)] = &[
     ("panes", "chart list", ""),
     ("watchlist", "chartbook watchlist", ""),
     ("sidebar_shown", "chartbook sidebar", ""),
+    ("rail_link", "rail link", ""),
     ("sidebar_width", "", "presentational: a width is dragged, never scripted"),
     ("maximized", "", "presentational: remembered so a restart finds it, but filled with a key or the corner"),
     ("book_template", "chartbook template", ""),

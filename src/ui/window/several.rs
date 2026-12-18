@@ -187,8 +187,8 @@ impl Window {
     /// chartbooks on the same templates, the same symbols and the same rail,
     /// charting from the same feeds and trading in the same account; never
     /// its title, so two windows are not both called the same by name. Each
-    /// link group its charts are in becomes the next one no chart and no
-    /// watchlist uses, so what moved together still does, and never with
+    /// link group its charts and rails are in becomes the next one no chart
+    /// and no rail uses, so what moved together still does, and never with
     /// this window. Out of groups, the rest are Unlinked, and the copy says
     /// so.
     pub fn new_window(self: &Rc<Self>) -> Option<Rc<Window>> {
@@ -213,19 +213,29 @@ impl Window {
             self.feeds.borrow().iter().map(|feed| feed.provider.clone()).collect();
         let copy = Window::build_for(&app, &self.shared, providers, Some(id));
         copy.window.present();
-        if unlinked > 0 {
+        if unlinked != (0, 0) {
             copy.say_out_of_groups(unlinked);
         }
         Some(copy)
     }
 
-    /// Say, in the window, that `unlinked` of its charts are on no group for
-    /// want of a free one.
-    fn say_out_of_groups(&self, unlinked: usize) {
-        let text = match unlinked {
-            1 => "No link group was free, so a chart in this window is Unlinked".to_string(),
-            n => format!("No link groups were free, so {n} charts in this window are Unlinked"),
+    /// Say, in the window, how many of its charts and rails are on no group
+    /// for want of a free one.
+    fn say_out_of_groups(&self, (charts, rails): (usize, usize)) {
+        let counted = |n: usize, one: &str, many: &str| match n {
+            1 => format!("a {one}"),
+            n => format!("{n} {many}"),
         };
+        let what = match (charts, rails) {
+            (0, rails) => counted(rails, "rail", "rails"),
+            (charts, 0) => counted(charts, "chart", "charts"),
+            (charts, rails) => format!("{} and {}", counted(charts, "chart", "charts"), counted(rails, "rail", "rails")),
+        };
+        let (groups, are) = match charts + rails {
+            1 => ("No link group was free", "is"),
+            _ => ("No link groups were free", "are"),
+        };
+        let text = format!("{groups}, so {what} in this window {are} Unlinked");
         self.say(crate::log_words::note("Windows", text.clone()));
         #[cfg(test)]
         self.toasted.borrow_mut().push(text.clone());
@@ -494,6 +504,8 @@ mod tests {
             assert_eq!(groups[0], groups[1], "what moved together still does");
             assert!(groups[0].is_linked() && !used.contains(&groups[0]), "on a group nobody was on: {groups:?} {used:?}");
             assert_eq!(groups[2], LinkGroup::Unlinked);
+            assert_eq!(copy.rail_group(), groups[0], "the rail moves with the charts it moved");
+            assert_eq!(window.rail_group(), LinkGroup::Group(1), "and the original's stays");
             let feeds = |window: &Window| window.feeds().iter().map(|feed| feed.provider.id().to_string()).collect::<Vec<_>>();
             assert_eq!(feeds(&copy), feeds(&window), "the same feeds");
             let uid = |window: &Window, at: usize| window.pane(window.layout.borrow().leaves()[at]).unwrap().uid.borrow().clone();
@@ -524,15 +536,17 @@ mod tests {
             for (at, id) in ids.iter().enumerate() {
                 window.set_pane_group(*id, LinkGroup::Group(at as u8 + 1));
             }
-            // Every other group taken by a watchlist.
-            for n in 3..=omacharts_engine::link::GROUP_COUNT {
-                let list = store.add_watchlist(&format!("List {n}")).expect("a list");
-                store.set_watchlist_group(list, LinkGroup::Group(n));
-            }
+            // Every other group taken by a rail, in a window kept from
+            // before.
+            let books: Vec<Value> = (3..=omacharts_engine::link::GROUP_COUNT)
+                .map(|n| json!({"rail_link": n, "panes": []}))
+                .collect();
+            windows::update(&store, 99, |entry| entry["workspace"] = json!({"books": books, "active": 0}));
             let copy = window.new_window().expect("a copy");
             let groups: Vec<LinkGroup> = copy.layout.borrow().leaves().iter().map(|id| copy.pane(*id).unwrap().group()).collect();
             assert_eq!(groups, [LinkGroup::Unlinked, LinkGroup::Unlinked]);
-            assert_eq!(copy.toasts_said(), ["No link groups were free, so 2 charts in this window are Unlinked"]);
+            assert_eq!(copy.rail_group(), LinkGroup::Unlinked);
+            assert_eq!(copy.toasts_said(), ["No link groups were free, so 2 charts and a rail in this window are Unlinked"]);
         });
     }
 

@@ -425,6 +425,13 @@ pub trait Live {
     /// Put in or take out what the feature flags now switch, in place.
     /// Nothing to do without a window.
     fn adopt_features(&self) {}
+    /// Link the rail of chartbook `book`, by position, to `group`, as the
+    /// dot in the rail's header does: the window does it, so the open
+    /// chartbook's rail wears it at once and nothing is rebuilt. `false`
+    /// without a window, which leaves it to the command to write down.
+    fn link_rail(&self, _book: usize, _group: omacharts_engine::LinkGroup) -> bool {
+        false
+    }
     /// Show or hide the open chartbook's sidebar as its corner button does,
     /// which is also what remembers it with the chartbook. Nothing to do
     /// without a window.
@@ -1712,6 +1719,10 @@ impl Live for Rc<crate::ui::Window> {
 
     fn adopt_features(&self) {
         self.shared().each(crate::ui::Window::adopt_features);
+    }
+
+    fn link_rail(&self, book: usize, group: omacharts_engine::LinkGroup) -> bool {
+        crate::ui::Window::link_rail_of(self, book, group)
     }
 
     fn show_sidebar(&self, shown: bool) {

@@ -169,7 +169,13 @@ pub fn dispatch(
         ("watchlist", "feed") => Ok(super::watchlist_json(store, flag(m, "refresh"), live)),
         ("watchlist", "export") => watchlist_export(store, m),
         ("watchlist", "import") => watchlist_import(store, m, json, caller),
-        ("watchlist", "link") => watchlist_link(store, m, json),
+        ("rail", "link") => {
+            // The rail of the chartbook showing needs one to be showing.
+            if live.is_none() && arg(m, "book").is_none() {
+                return Outcome::failed(Fault::no_window("open chartbook"));
+            }
+            rail_link(store, m, json, live)
+        }
         ("links", "list") => links_list(store, json),
         // They tell the windows themselves, which open, close and retitle
         // as the menu would have them.
@@ -354,7 +360,7 @@ pub fn dispatch(
 /// The verbs that tell the window what they changed themselves, as a click
 /// would, so nothing is rebuilt after them. Putting the sidebar away is one
 /// button; rebuilding every chart for it would flicker the whole window.
-const TELL_THE_WINDOW: &[(&str, &str)] = &[("chartbook", "sidebar"), ("chart", "drawing-tools")];
+const TELL_THE_WINDOW: &[(&str, &str)] = &[("chartbook", "sidebar"), ("chart", "drawing-tools"), ("rail", "link")];
 
 /// The verbs that change nothing in the arrangement but indicators, which
 /// the window draws again on the charts it already has. Rebuilding every
@@ -1110,45 +1116,44 @@ fn watchlist_import(
 
 fn watchlist_create(store: &Store, m: &clap::ArgMatches, as_json: bool) -> Result<String, Fault> {
     let name = required(m, "NAME")?;
-    // Beside the list the chartbook on screen shows, so on its link group,
-    // as one made in the rail is.
     let id = store
-        .add_watchlist_beside(name, links::rail_list(store))
+        .add_watchlist(name)
         .ok_or_else(|| Fault::new(super::EXIT_ERROR, "could not create the watchlist".into()))?;
-    let group = store.watchlist_group(id);
-    let on = match group.is_linked() {
-        true => format!(", linked to {group}"),
-        false => String::new(),
-    };
-    said(
-        as_json,
-        json!({"id": id, "name": name, "link": group.key()}),
-        format!("created watchlist {name:?} (id {id}){on}"),
-    )
+    said(as_json, json!({"id": id, "name": name}), format!("created watchlist {name:?} (id {id})"))
 }
 
-/// Link a watchlist to a group, or to none. Nothing moves: the next click
-/// in it is what moves the group.
-fn watchlist_link(store: &Store, m: &clap::ArgMatches, as_json: bool) -> Result<String, Fault> {
-    let (id, name) = find_list(store, required(m, "LIST")?)?;
+/// Link a chartbook's rail to a group, or to none: the rail of the
+/// chartbook showing, or of the one `--book` names. Nothing moves: a rail
+/// sends its clicks to a group, and the next click is what moves it.
+///
+/// The group is the rail's, kept with the chartbook beside the list it
+/// shows, so the same list can drive one group in one window and another
+/// in the next. An open window links it as the dot in the rail's header
+/// would; otherwise it is written down for when the chartbook is opened.
+fn rail_link(store: &Store, m: &clap::ArgMatches, as_json: bool, live: Option<&dyn Live>) -> Result<String, Fault> {
     let group = link_group(required(m, "GROUP")?)?;
-    store.set_watchlist_group(id, group);
+    let mut workspace = Workspace::load(store);
+    let at = workspace.resolve(arg(m, "book").map(String::as_str))?;
+    let name = workspace.name_of(at);
+    if !live.is_some_and(|live| live.link_rail(at, group)) {
+        links::set_rail(workspace.book_mut(at)?, group);
+        workspace.save(store);
+    }
     let text = match group.is_linked() {
-        true => format!("watchlist {name:?} is linked to {group}; a click in it moves that group's charts"),
-        false => format!("watchlist {name:?} is linked to no group; a click in it moves no chart"),
+        true => format!("the rail of chartbook {name:?} is linked to {group}; a click in it moves that group's charts"),
+        false => format!("the rail of chartbook {name:?} is linked to no group; a click in it moves no chart"),
     };
-    said(as_json, json!({"id": id, "name": name, "link": group.key()}), text)
+    said(as_json, json!({"chartbook": name, "link": group.key()}), text)
 }
 
-/// Every link group in use, from the stored arrangement and the watchlists:
-/// its colour in the theme in force, what it shows, and its charts, by
-/// chartbook and position, and its watchlists.
 /// A window, by its id and its title.
 type Named = (crate::windows::Id, String);
 
+/// Every link group in use, in every window: its colour in the theme in
+/// force, what it shows, its charts by chartbook and position, and the rails
+/// linked to it, by chartbook. Each named with its window too once there is
+/// more than one to tell apart.
 fn links_list(store: &Store, as_json: bool) -> Result<String, Fault> {
-    // Every window's: a group spans them all. Each named by its title once
-    // there is more than one to tell apart.
     let mut every: Vec<(crate::windows::Id, String, Workspace)> = crate::windows::entries(store)
         .iter()
         .filter_map(|entry| {
@@ -1161,35 +1166,46 @@ fn links_list(store: &Store, as_json: bool) -> Result<String, Fault> {
         every.push((workspace.window, String::new(), workspace));
     }
     let several = every.len() > 1;
-    let lists: Vec<(i64, String, LinkGroup)> =
-        store.watchlists().into_iter().map(|(id, name)| (id, name.clone(), store.watchlist_group(id))).collect();
     let groups = links::in_use(
         every.iter().flat_map(|(_, _, workspace)| links::charts(workspace.books()).map(|chart| chart.group())),
-        lists.iter().map(|(_, _, group)| *group),
+        every.iter().flat_map(|(_, _, workspace)| workspace.books().iter().map(links::rail_of)),
     );
     let theme = crate::theming::Theming::load(store).theme();
+    // Where a chart or a rail is: its chartbook, and its window when there
+    // are several.
+    let place = |book: &str, window: &Option<Named>| match window {
+        Some((_, title)) => format!("{book}, window {title}"),
+        None => book.to_string(),
+    };
+    let place_json = |book: &str, window: &Option<Named>, chart: Option<&str>| {
+        let mut row = json!({"chartbook": book});
+        if let Some(chart) = chart {
+            row["chart"] = json!(chart);
+        }
+        if let Some((id, title)) = window {
+            row["window"] = json!({"id": id, "title": title});
+        }
+        row
+    };
     let mut rows = Vec::new();
     let mut text = String::new();
     for group in &groups {
-        let charts: Vec<(String, String, Option<Named>)> = every
-            .iter()
-            .flat_map(|(window, title, workspace)| {
-                workspace.books().iter().enumerate().flat_map(move |(at, book)| {
-                    let name = workspace.name_of(at);
-                    charts::panes(book)
-                        .iter()
-                        .filter(|pane| pane.group() == *group)
-                        .map(|pane| {
-                            let id = pane["id"].as_u64().unwrap_or(0) as u32;
-                            let at = charts::position_of(book, id).map(|at| format!("pos:{at}")).unwrap_or_default();
-                            (name.clone(), at, several.then(|| (*window, title.clone())))
-                        })
-                        .collect::<Vec<_>>()
-                })
-            })
-            .collect();
-        let watchlists: Vec<&str> =
-            lists.iter().filter(|(_, _, on)| on == group).map(|(_, name, _)| name.as_str()).collect();
+        let mut charts: Vec<(String, String, Option<Named>)> = Vec::new();
+        let mut rails: Vec<(String, Option<Named>)> = Vec::new();
+        for (window, title, workspace) in &every {
+            let named = several.then(|| (*window, title.clone()));
+            for (at, book) in workspace.books().iter().enumerate() {
+                let name = workspace.name_of(at);
+                for pane in charts::panes(book).iter().filter(|pane| pane.group() == *group) {
+                    let id = pane["id"].as_u64().unwrap_or(0) as u32;
+                    let at = charts::position_of(book, id).map(|at| format!("pos:{at}")).unwrap_or_default();
+                    charts.push((name.clone(), at, named.clone()));
+                }
+                if links::rail_of(book) == *group {
+                    rails.push((name, named.clone()));
+                }
+            }
+        }
         let shows = every
             .iter()
             .find_map(|(_, _, workspace)| workspace.group_shows(*group, None))
@@ -1201,31 +1217,19 @@ fn links_list(store: &Store, as_json: bool) -> Result<String, Fault> {
                 "colour": group.swatch(),
                 "hex": colour,
                 "symbol": shows,
-                "charts": charts
-                    .iter()
-                    .map(|(book, at, window)| match window {
-                        Some((id, title)) => json!({"chartbook": book, "chart": at, "window": {"id": id, "title": title}}),
-                        None => json!({"chartbook": book, "chart": at}),
-                    })
-                    .collect::<Vec<_>>(),
-                "watchlists": watchlists,
+                "charts": charts.iter().map(|(book, at, window)| place_json(book, window, Some(at))).collect::<Vec<_>>(),
+                "rails": rails.iter().map(|(book, window)| place_json(book, window, None)).collect::<Vec<_>>(),
             })
             .to_string(),
         );
-        let charts: Vec<(String, String)> = charts
-            .into_iter()
-            .map(|(book, at, window)| match window {
-                Some((_, title)) => (format!("{book}, window {title}"), at),
-                None => (book, at),
-            })
-            .collect();
         text.push_str(&format!(
             "{group}  {} {colour}  {}\n",
             group.swatch().unwrap_or(""),
             shows.as_deref().unwrap_or("no symbol yet")
         ));
         let mut by_book: Vec<(String, Vec<String>)> = Vec::new();
-        for (book, at) in charts {
+        for (book, at, window) in charts {
+            let book = place(&book, &window);
             match by_book.iter_mut().find(|(named, _)| *named == book) {
                 Some((_, ats)) => ats.push(at),
                 None => by_book.push((book, vec![at])),
@@ -1234,11 +1238,11 @@ fn links_list(store: &Store, as_json: bool) -> Result<String, Fault> {
         for (book, ats) in by_book {
             text.push_str(&format!("  {book}: {}\n", ats.join(" ")));
         }
-        if !watchlists.is_empty() {
+        if !rails.is_empty() {
             text.push_str(&format!(
                 "  {}: {}\n",
-                if watchlists.len() == 1 { "watchlist" } else { "watchlists" },
-                watchlists.iter().map(|name| format!("{name:?}")).collect::<Vec<_>>().join(", ")
+                if rails.len() == 1 { "rail" } else { "rails" },
+                rails.iter().map(|(book, window)| format!("{:?}", place(book, window))).collect::<Vec<_>>().join(", ")
             ));
         }
     }
@@ -1246,7 +1250,7 @@ fn links_list(store: &Store, as_json: bool) -> Result<String, Fault> {
         return Ok(wrap_list("groups", rows));
     }
     Ok(match groups.is_empty() {
-        true => "no link groups in use; every chart and watchlist is unlinked\n".to_string(),
+        true => "no link groups in use; every chart and rail is unlinked\n".to_string(),
         false => text,
     })
 }
@@ -1579,7 +1583,7 @@ fn section_promote(store: &Store, m: &clap::ArgMatches, as_json: bool) -> Result
             "symbols outside a section have no name to give a watchlist".into(),
         ));
     }
-    let id = store.add_watchlist_beside(&section.name, list).ok_or_else(|| {
+    let id = store.add_watchlist(&section.name).ok_or_else(|| {
         Fault::new(super::EXIT_ERROR, "could not create the watchlist".into())
     })?;
     let root = store.root_section(id);
@@ -1863,12 +1867,16 @@ fn charts_verb(
                 "panes": [fresh_pane(store, id, &symbol)],
                 "watchlist": watchlist,
             });
-            // Its chart is a new chart, on the group of the list beside it,
-            // showing what that group shows. Given a symbol the group is not
+            // Its rail on the group of the rail of the chartbook showing, as
+            // one made in the window is, so a new chartbook in the ES
+            // window follows ES.
+            links::set_rail(&mut book, links::active_rail(&workspace));
+            // Its chart is a new chart, on the group of its rail, showing
+            // what that group shows. Given a symbol the group is not
             // showing, it starts on none instead: a new chartbook asked for
             // with its own symbol is not a request to move every chart in
             // the group, wherever they are.
-            let mut group = links::list_group(store, &book);
+            let mut group = links::rail_of(&book);
             let shows = workspace.group_shows(group, None);
             let mut symbol = symbol;
             let mut on = String::new();
@@ -1951,6 +1959,8 @@ fn charts_verb(
                 charts::panes(&book).iter().find(|pane| pane["id"].as_u64() == focused).and_then(|pane| pane.showing())
             });
             let target = workspace.book_mut(at)?;
+            // Its rail with them, so a click in it moves them all.
+            links::set_rail(target, group);
             for pane in charts::panes_mut(target)? {
                 links::set_group(pane, group);
                 if let Some((symbol, suffix)) = shows.as_ref().filter(|_| group.is_linked()) {
@@ -1958,11 +1968,12 @@ fn charts_verb(
                 }
             }
             match (group.is_linked(), &shows) {
-                (false, _) => format!("unlinked every chart in {name:?}"),
-                (true, Some((symbol, suffix))) => {
-                    format!("linked every chart in {name:?} to {group}, showing {}", spell(symbol, suffix.as_deref()))
-                }
-                (true, None) => format!("linked every chart in {name:?} to {group}"),
+                (false, _) => format!("unlinked every chart in {name:?} and its rail"),
+                (true, Some((symbol, suffix))) => format!(
+                    "linked every chart in {name:?} and its rail to {group}, showing {}",
+                    spell(symbol, suffix.as_deref())
+                ),
+                (true, None) => format!("linked every chart in {name:?} and its rail to {group}"),
             }
         }
         ("chartbook", "watchlist") => {
@@ -2510,12 +2521,11 @@ fn chart_verb(
                 .find(|p| p["id"].as_u64() == Some(pane as u64))
                 .cloned()
                 .unwrap_or_else(|| fresh_pane(store, added, "SPY"));
-            // A new chart, on the group of the list beside the book, or with
-            // that list on none, on the group of the chart it was split
-            // from; on another group than that one's, it takes what the
+            // A new chart, on the group of the book's rail, or with that
+            // rail on none, on the group of the chart it was split from; on another group than that one's, it takes what the
             // group shows.
             let mut copy = charts::copy_pane(&from, added);
-            let group = links::for_new_chart(links::list_group(store, &book), Some(from.group()));
+            let group = links::for_new_chart(links::rail_of(&book), Some(from.group()));
             let mut joined = String::new();
             if group != from.group() {
                 links::set_group(&mut copy, group);
@@ -7540,7 +7550,7 @@ fn book_template_verb(
                 let chosen = found(wanted)?;
                 let charts = crate::templates::all(store);
                 let mut next = workspace.next_pane();
-                let group = links::list_group(store, workspace.book(at)?);
+                let group = links::rail_of(workspace.book(at)?);
                 let shows = workspace.group_shows(group, None);
                 let target = workspace.book_mut(at)?;
                 if !bt::apply(target, &chosen.shape, &charts, &mut next, None, group, shows.as_ref()) {
@@ -9458,7 +9468,6 @@ mod tests {
             crate::chart_defaults::SETTING_TEMPLATE,
             crate::chart_defaults::NO_TEMPLATE,
         );
-        store.set_watchlist_group(crate::store::DEFAULT_WATCHLIST, LinkGroup::Unlinked);
         store
     }
 
@@ -9979,7 +9988,6 @@ mod tests {
         assert_eq!(out.code, 0, "{}", out.err);
         assert!(!out.out.contains("link"), "{}", out.out);
         let (fx, _) = super::find_list(&store, "FX").unwrap();
-        assert_eq!(store.watchlist_group(fx), LinkGroup::Unlinked, "beside the default, on none");
         assert!(!run("watchlist export FX", &store).out.contains("link"));
     }
 
@@ -10377,6 +10385,7 @@ mod tests {
         let store = bare();
         grid_book(&store, "Grid", "SPY");
         ok("chartbook create Other --symbol QQQ", &store);
+        ok("chartbook link unlinked Other", &store);
         assert!(ok("chartbook template save Corners --book Grid", &store).contains("4 charts"));
 
         let listed = json_of(&run("chartbook template list --json", &store));
@@ -10548,18 +10557,22 @@ mod tests {
     }
 
     /// A chartbook made from a terminal starts the way one made in the window
-    /// does: its chart on the group of the list beside it, showing what that
-    /// group shows; with the list on none, on none.
+    /// does: its rail on the group of the rail of the chartbook showing, the
+    /// first of all on Group 1, and its chart on its rail's group, showing
+    /// what that group shows; with the rail on none, on none.
     #[test]
-    fn a_new_chartbooks_chart_goes_on_the_group_of_its_list() {
+    fn a_new_chartbooks_chart_goes_on_the_group_of_its_rail() {
         let store = bare();
         let link = |book: &str| json_of(&run(&format!("chart list --book {book} --json"), &store))["charts"][0]["link"].clone();
         let symbol = |book: &str| json_of(&run(&format!("chart list --book {book} --json"), &store))["charts"][0]["symbol"].clone();
+        let rail = |book: &str| links::rail_of(&Workspace::load(&store).books()[Workspace::load(&store).find(book).unwrap()]);
         ok("chartbook create Macro --symbol SPY --switch", &store);
-        assert_eq!(link("Macro"), "unlinked");
+        assert_eq!(rail("Macro"), LinkGroup::Group(1), "the first rail there is");
+        assert_eq!(link("Macro"), "1");
 
-        ok("watchlist link Default 2", &store);
+        ok("rail link 2 --book Macro", &store);
         ok("chartbook create Trading --symbol ES", &store);
+        assert_eq!(rail("Trading"), LinkGroup::Group(2), "beside the rail showing");
         assert_eq!(link("Trading"), "2");
         // Given no symbol, what the group shows.
         let made = ok("chartbook create Structure", &store);
@@ -10570,2067 +10583,12 @@ mod tests {
         assert!(made.contains("unlinked: Group 2 shows ES"), "{made}");
         assert_eq!(link("Metals"), "unlinked");
         assert_eq!(symbol("Trading"), "ES");
+        // Beside a rail on none, on none.
+        ok("rail link unlinked --book Macro", &store);
+        ok("chartbook create Free --symbol AAPL", &store);
+        assert_eq!((rail("Free"), link("Free")), (LinkGroup::Unlinked, json!("unlinked")));
     }
 
-    #[test]
-    fn the_last_chart_in_a_chartbook_cannot_be_closed() {
-        let store = bare();
-        run("chartbook create Macro --switch", &store);
-        assert_eq!(run("chart close --book Macro", &store).code, super::super::EXIT_REFUSED);
-    }
-
-    #[test]
-    fn a_charts_symbol_and_resolution_can_be_set_together() {
-        let store = bare();
-        run("chartbook create Macro --switch", &store);
-        let set = run("chart set --book Macro --symbol NVDA --resolution 1h --style ohlc", &store);
-        assert_eq!(set.code, 0, "{}", set.err);
-
-        let listed = run("chart list --book Macro --json", &store);
-        let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-        assert_eq!(parsed["charts"][0]["symbol"], "NVDA");
-        assert_eq!(parsed["charts"][0]["resolution"], "1h");
-    }
-
-    #[test]
-    fn a_chart_can_be_drawn_as_a_line_and_new_charts_can_start_as_one() {
-        let store = bare();
-        run("chartbook create Macro --symbol SPY --switch", &store);
-        let set = run("chart set --book Macro --style line", &store);
-        assert_eq!(set.code, 0, "{}", set.err);
-        let listed = run("chart list --book Macro --json", &store);
-        let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-        assert_eq!(parsed["charts"][0]["style"], "line");
-        assert_eq!(parsed["charts"][0]["bar_style"], "line");
-
-        assert_eq!(run("config set bar_style line", &store).code, 0);
-        assert_eq!(crate::chart_defaults::ChartDefaults::load(&store).bar_style, BarStyle::Line);
-    }
-
-    /// Heikin Ashi is a style like the others to a command: set on a
-    /// chart, kept through its bars being hidden, a default for new
-    /// charts, and hollow as candles are.
-    #[test]
-    fn a_chart_can_be_drawn_as_heikin_ashi_candles() {
-        let store = bare();
-        run("chartbook create Macro --symbol SPY --switch", &store);
-        let chart = |store: &Store| -> serde_json::Value {
-            let listed = run("chart list --book Macro --json", store);
-            serde_json::from_str::<serde_json::Value>(&listed.out).unwrap()["charts"][0].clone()
-        };
-        let set = run("chart set --book Macro --style heikin-ashi --hollow-up on", &store);
-        assert_eq!(set.code, 0, "{}", set.err);
-        assert!(set.out.contains("style heikin-ashi"), "{}", set.out);
-        assert_eq!(chart(&store)["style"], "heikin-ashi");
-        assert_eq!(chart(&store)["hollow_up"], true);
-
-        assert_eq!(run("chart set --book Macro --bars off", &store).code, 0);
-        assert_eq!((chart(&store)["style"].clone(), chart(&store)["bar_style"].clone()), (json!("none"), json!("heikin-ashi")));
-        assert_eq!(run("chart set --book Macro --bars on", &store).code, 0);
-        assert_eq!(chart(&store)["style"], "heikin-ashi");
-
-        assert_eq!(run("chart set --book Macro --style heikinashi", &store).code, EXIT_USAGE);
-        assert_eq!(run("config set bar_style heikin-ashi", &store).code, 0);
-        assert_eq!(crate::chart_defaults::ChartDefaults::load(&store).bar_style, BarStyle::HeikinAshi);
-    }
-
-    /// Hiding the bars is a look at what is under them, so it must not cost
-    /// the style they come back in.
-    #[test]
-    fn hidden_bars_come_back_in_the_style_they_had() {
-        let store = bare();
-        run("chartbook create Macro --symbol SPY --switch", &store);
-        let chart = |store: &Store| -> serde_json::Value {
-            let listed = run("chart list --book Macro --json", store);
-            serde_json::from_str::<serde_json::Value>(&listed.out).unwrap()["charts"][0].clone()
-        };
-        assert_eq!(run("chart set --book Macro --style ohlc", &store).code, 0);
-
-        assert_eq!(run("chart set --book Macro --style none", &store).code, 0);
-        assert_eq!(chart(&store)["style"], "none");
-        assert_eq!(chart(&store)["bar_style"], "ohlc");
-        assert_eq!(chart(&store)["bars"], false);
-
-        let shown = run("chart set --book Macro --bars on", &store);
-        assert_eq!(shown.code, 0, "{}", shown.err);
-        assert_eq!(chart(&store)["style"], "ohlc");
-        assert_eq!(chart(&store)["bars"], true);
-
-        assert_eq!(run("chart set --book Macro --bars off", &store).code, 0);
-        assert_eq!(chart(&store)["style"], "none");
-        assert_eq!(run("chart set --book Macro --style candles", &store).code, 0);
-        assert_eq!(chart(&store)["style"], "candles", "choosing a style shows the bars");
-
-        // Two flags that agree are one change, and said once.
-        let both = run("chart set --book Macro --style none --bars off", &store);
-        assert_eq!(both.code, 0, "{}", both.err);
-        assert_eq!(both.out.matches("bars hidden").count(), 1, "{}", both.out);
-    }
-
-    #[test]
-    fn a_style_and_the_bars_saying_opposite_things_are_refused() {
-        let store = bare();
-        run("chartbook create Macro --symbol SPY --switch", &store);
-        for both in ["--style candles --bars off", "--style none --bars on"] {
-            let out = run(&format!("chart set --book Macro {both}"), &store);
-            assert_eq!(out.code, super::super::EXIT_USAGE, "{both}");
-        }
-    }
-
-    /// A command that half-worked is worse than one that refused: the caller
-    /// has no way to tell which half.
-    #[test]
-    fn one_bad_value_leaves_the_chart_exactly_as_it_was() {
-        let store = bare();
-        run("chartbook create Macro --symbol SPY --switch", &store);
-        let out = run("chart set --book Macro --symbol NVDA --resolution nonsense", &store);
-        assert_eq!(out.code, super::super::EXIT_USAGE);
-
-        let listed = run("chart list --book Macro --json", &store);
-        let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-        assert_eq!(parsed["charts"][0]["symbol"], "SPY", "the symbol must not have moved");
-    }
-
-    /// Whether the price axis fits itself is stored with the chart, like the
-    /// gridlines, and a command can hold it still or let it go.
-    #[test]
-    fn a_charts_price_scale_can_be_held_and_released_from_a_command() {
-        let store = bare();
-        run("chartbook create Macro --symbol SPY --switch", &store);
-        let charts = |store: &Store| -> serde_json::Value {
-            serde_json::from_str(&run("chart list --book Macro --json", store).out).unwrap()
-        };
-        assert_eq!(charts(&store)["charts"][0]["auto_scale"], true, "fits itself to begin with");
-
-        let held = run("chart set --book Macro --auto-scale off", &store);
-        assert_eq!(held.code, 0, "{}", held.err);
-        assert!(held.out.contains("auto-scale off"), "{}", held.out);
-        assert_eq!(charts(&store)["charts"][0]["auto_scale"], false);
-
-        run("chart set --book Macro --auto-scale on", &store);
-        assert_eq!(charts(&store)["charts"][0]["auto_scale"], true);
-    }
-
-    /// The prices a held scale was left at go with letting go of it, so a
-    /// later hold starts from a fit rather than from a window long gone.
-    #[test]
-    fn letting_go_of_a_price_scale_from_a_command_forgets_its_prices() {
-        let store = bare();
-        run("chartbook create Macro --symbol SPY --switch", &store);
-        let stored = |store: &Store| -> serde_json::Value {
-            serde_json::from_str(&crate::windows::first_workspace(store).unwrap()).unwrap()
-        };
-        let mut workspace = stored(&store);
-        workspace["books"][0]["panes"][0]["auto_scale"] = serde_json::json!(false);
-        workspace["books"][0]["panes"][0]["price_window"] = serde_json::json!([410.0, 450.0]);
-        crate::windows::set_first_workspace(&store, &workspace.to_string());
-
-        run("chart set --book Macro --log-scale on", &store);
-        assert_eq!(stored(&store)["books"][0]["panes"][0]["price_window"][1], 450.0, "kept while held");
-
-        run("chart set --book Macro --auto-scale on", &store);
-        assert!(stored(&store)["books"][0]["panes"][0].get("price_window").is_none());
-    }
-
-    /// A log axis is stored with the chart and reported back, and a chart
-    /// stored before there was one is linear.
-    #[test]
-    fn a_charts_price_axis_can_be_made_logarithmic_from_a_command() {
-        let store = bare();
-        run("chartbook create Macro --symbol SPY --switch", &store);
-        let charts = |store: &Store| -> serde_json::Value {
-            serde_json::from_str(&run("chart list --book Macro --json", store).out).unwrap()
-        };
-        assert_eq!(charts(&store)["charts"][0]["log_scale"], false, "linear to begin with");
-
-        let log = run("chart set --book Macro --log-scale on", &store);
-        assert_eq!(log.code, 0, "{}", log.err);
-        assert!(log.out.contains("log scale on"), "{}", log.out);
-        assert_eq!(charts(&store)["charts"][0]["log_scale"], true);
-        assert_eq!(charts(&store)["charts"][0]["auto_scale"], true, "and still fits itself");
-
-        run("chart set --book Macro --log-scale off", &store);
-        assert_eq!(charts(&store)["charts"][0]["log_scale"], false);
-    }
-
-    /// Hiding every indicator is stored with the chart and reported back,
-    /// leaves the indicators themselves alone, and a chart stored before it
-    /// could be shows them.
-    #[test]
-    fn a_charts_indicators_can_all_be_hidden_from_a_command() {
-        let store = bare();
-        run("chartbook create Macro --symbol SPY --switch", &store);
-        run("chart indicator add --book Macro rsi", &store);
-        let charts = |store: &Store| -> serde_json::Value {
-            serde_json::from_str(&run("chart list --book Macro --json", store).out).unwrap()
-        };
-        assert_eq!(charts(&store)["charts"][0]["indicators_shown"], true, "shown to begin with");
-
-        let off = run("chart set --book Macro --indicators off", &store);
-        assert_eq!(off.code, 0, "{}", off.err);
-        assert!(off.out.contains("indicators hidden"), "{}", off.out);
-        assert_eq!(charts(&store)["charts"][0]["indicators_shown"], false);
-        assert_eq!(charts(&store)["charts"][0]["indicators"], serde_json::json!(["rsi"]), "kept");
-
-        run("chart set --book Macro --indicators on", &store);
-        assert_eq!(charts(&store)["charts"][0]["indicators_shown"], true);
-    }
-
-    /// Markets are compared, listed, coloured, pinned, drawn as lines and
-    /// taken off from the command line, and each change is written down
-    /// with the chart and said back about the chart it reached.
-    #[test]
-    fn markets_are_compared_from_the_command_line() {
-        let store = bare();
-        run("chartbook create Macro --symbol SPY --switch", &store);
-        let compare = |store: &Store| -> serde_json::Value {
-            serde_json::from_str(&run("chart compare list --book Macro --json", store).out).unwrap()
-        };
-        assert_eq!(compare(&store)["compare"], serde_json::json!([]), "nothing compared to begin with");
-
-        let added = run("chart compare add --book Macro GC nq BTC-USD", &store);
-        assert_eq!(added.code, 0, "{}", added.err);
-        assert!(added.out.contains("compared GC, NQ, BTC on pos:0 SPY 1D"), "{}", added.out);
-        let listed = compare(&store);
-        let symbols: Vec<&str> = listed["compare"].as_array().unwrap().iter().map(|c| c["symbol"].as_str().unwrap()).collect();
-        assert_eq!(symbols, ["GC", "NQ", "BTC"], "BTC-USD is the coin the listings call BTC");
-        assert_eq!(listed["from"], serde_json::Value::Null);
-        assert_eq!(listed["lines_only"], false);
-
-        let again = run("chart compare add --book Macro GC", &store);
-        assert_eq!(again.code, 0, "{}", again.err);
-        assert!(again.out.contains("GC was compared already"), "{}", again.out);
-        assert_eq!(compare(&store)["compare"].as_array().unwrap().len(), 3, "not twice");
-
-        let set = run("chart compare set --book Macro --from 2026-01-02 --lines-only on", &store);
-        assert_eq!(set.code, 0, "{}", set.err);
-        assert!(set.out.contains("from 2026-01-02, lines only"), "{}", set.out);
-        let listed = compare(&store);
-        assert!(listed["from"].as_i64().is_some());
-        assert_eq!(listed["lines_only"], true);
-
-        let coloured = run("chart compare set --book Macro GC --color Rose", &store);
-        assert_eq!(coloured.code, 0, "{}", coloured.err);
-        assert_eq!(compare(&store)["compare"][0]["color"], "Rose");
-
-        run("chart compare set --book Macro --from left", &store);
-        assert_eq!(compare(&store)["from"], serde_json::Value::Null, "back to the left edge");
-
-        let removed = run("chart compare remove --book Macro NQ", &store);
-        assert_eq!(removed.code, 0, "{}", removed.err);
-        let charts: serde_json::Value =
-            serde_json::from_str(&run("chart list --book Macro --json", &store).out).unwrap();
-        assert_eq!(charts["charts"][0]["compare"], serde_json::json!(["GC", "BTC"]));
-
-        let cleared = run("chart compare clear --book Macro", &store);
-        assert_eq!(cleared.code, 0, "{}", cleared.err);
-        let listed = compare(&store);
-        assert_eq!(listed["compare"], serde_json::json!([]));
-        assert_eq!(listed["lines_only"], false, "lines only goes with the last market");
-    }
-
-    /// What cannot be compared is refused before anything is written: a
-    /// market nobody lists, the chart's own symbol, settings with nothing
-    /// to set them on, and a market that is not there to take off.
-    #[test]
-    fn a_comparison_that_cannot_be_made_changes_nothing() {
-        let store = bare();
-        run("chartbook create Macro --symbol SPY --switch", &store);
-        let refused = |line: &str, code: u8, words: &str| {
-            let outcome = run(line, &store);
-            assert_eq!(outcome.code, code, "{line}: {}", outcome.err);
-            assert!(outcome.err.contains(words), "{line}: {}", outcome.err);
-        };
-        refused("chart compare add --book Macro GC ZZZZQ", 3, "no instrument called ZZZZQ");
-        refused("chart compare add --book Macro SPY", 5, "compare it with another market");
-        refused("chart compare set --book Macro --lines-only on", 5, "compares nothing");
-        refused("chart compare add --book Macro", 2, "say which markets");
-        run("chart compare add --book Macro GC", &store);
-        refused("chart compare remove --book Macro NQ", 3, "does not compare NQ");
-        refused("chart compare set --book Macro NQ --color Rose", 3, "does not compare NQ");
-        refused("chart compare set --book Macro --from yesterday", 2, "--from takes a moment");
-        let listed: serde_json::Value =
-            serde_json::from_str(&run("chart compare list --book Macro --json", &store).out).unwrap();
-        let symbols: Vec<&str> = listed["compare"].as_array().unwrap().iter().map(|c| c["symbol"].as_str().unwrap()).collect();
-        assert_eq!(symbols, ["GC"], "the refused GC ZZZZQ added neither");
-    }
-
-    /// The legend is on for a new chart unless the default says otherwise,
-    /// `config set` is that default, and `chart set --legend` is one chart's
-    /// own answer, which wins over it. Each indicator's own switch is left
-    /// alone either way.
-    #[test]
-    fn a_charts_legend_follows_the_default_until_a_command_sets_its_own() {
-        let store = bare();
-        run("chartbook create Macro --symbol SPY --switch", &store);
-        run("chart indicator add --book Macro rsi", &store);
-        let charts = |store: &Store, book: &str| -> serde_json::Value {
-            serde_json::from_str(&run(&format!("chart list --book {book} --json"), store).out).unwrap()
-        };
-        assert_eq!(charts(&store, "Macro")["charts"][0]["legend"], true, "on to begin with");
-
-        let off = run("chart set --book Macro --legend off", &store);
-        assert_eq!(off.code, 0, "{}", off.err);
-        assert!(off.out.contains("legend hidden"), "{}", off.out);
-        assert_eq!(charts(&store, "Macro")["charts"][0]["legend"], false);
-        let listed: serde_json::Value =
-            serde_json::from_str(&run("chart indicator list --book Macro --json", &store).out).unwrap();
-        assert_eq!(listed["indicators"][0]["in_legend"], true, "the indicator's own switch kept");
-
-        let set = run("config set chart_shows_legend off", &store);
-        assert_eq!(set.code, 0, "{}", set.err);
-        assert!(!crate::chart_defaults::ChartDefaults::load(&store).shows_legend);
-        run("chartbook create Energy --symbol CL", &store);
-        assert_eq!(charts(&store, "Energy")["charts"][0]["legend"], false, "a new chart opens on the default");
-        let on = run("chart set --book Energy --legend on", &store);
-        assert_eq!(on.code, 0, "{}", on.err);
-        assert_eq!(charts(&store, "Energy")["charts"][0]["legend"], true, "its own answer wins");
-        assert!(!crate::chart_defaults::ChartDefaults::load(&store).shows_legend, "the default left alone");
-
-        let bad = run("chart set --book Macro --legend maybe", &store);
-        assert_ne!(bad.code, 0);
-    }
-
-    /// Hiding a chart's drawings is stored with it and reported back, keeps
-    /// every drawing, and a chart stored before it could be shows them.
-    #[test]
-    fn a_charts_drawings_can_all_be_hidden_from_a_command() {
-        let store = Store::memory().unwrap();
-        run("chartbook create Macro --symbol SPY --switch", &store);
-        let charts = |store: &Store| -> serde_json::Value {
-            serde_json::from_str(&run("chart list --book Macro --json", store).out).unwrap()
-        };
-        assert_eq!(charts(&store)["charts"][0]["drawings_shown"], true, "shown to begin with");
-
-        let off = run("chart set --book Macro --drawings off", &store);
-        assert_eq!(off.code, 0, "{}", off.err);
-        assert!(off.out.contains("drawings hidden"), "{}", off.out);
-        assert_eq!(charts(&store)["charts"][0]["drawings_shown"], false);
-
-        run("chart set --book Macro --drawings on", &store);
-        assert_eq!(charts(&store)["charts"][0]["drawings_shown"], true);
-    }
-
-    /// A chart stored before the price scale was remembered says nothing
-    /// about it, and is reported as fitting itself rather than as `null`.
-    #[test]
-    fn a_chart_stored_before_the_price_scale_was_remembered_is_reported_as_fitting_itself() {
-        let store = bare();
-        store.set_setting(
-            "workspace",
-            r#"{"books":[{"name":"Old","layout":{"leaf":1},"focused":1,
-                "panes":[{"id":1,"symbol":"SPY","timeframe":"1D","indicators":[],
-                          "bar_style":"candles","session":"extended","show_grid":true,"linked":0}]}],
-               "active":0}"#,
-        );
-        let listed = run("chart list --book Old --json", &store);
-        let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-        assert_eq!(parsed["charts"][0]["auto_scale"], true);
-    }
-
-    /// The window writes down which chart fills it. Closing that chart from
-    /// a terminal takes the note with it; closing any other leaves it alone.
-    #[test]
-    fn closing_the_chart_that_filled_the_window_forgets_the_fill() {
-        let store = bare();
-        run("chartbook create Macro --symbol SPY --switch", &store);
-        run("chart split horizontal --book Macro", &store);
-        run("chart split horizontal --book Macro", &store);
-        let stored = |store: &Store| -> serde_json::Value {
-            serde_json::from_str(&crate::windows::first_workspace(store).unwrap()).unwrap()
-        };
-        let mut workspace = stored(&store);
-        workspace["books"][0]["maximized"] = serde_json::json!(2);
-        crate::windows::set_first_workspace(&store, &workspace.to_string());
-
-        run("chart close --book Macro --chart 3", &store);
-        assert_eq!(stored(&store)["books"][0]["maximized"], 2, "another chart went, not this one");
-
-        run("chart close --book Macro --chart 2", &store);
-        assert!(stored(&store)["books"][0]["maximized"].is_null());
-    }
-
-    /// The widget on somebody's bar is running the old spelling right now,
-    /// and it updates on a timer. Growing subcommands under `watchlist` must
-    /// not answer it with a usage error.
-    #[test]
-    fn the_bar_widgets_own_command_still_means_what_it_did() {
-        let store = bare();
-        // Without `--refresh`, which would go to the network: this is about
-        // the shape of the answer, not about fetching one.
-        let out = run("watchlist", &store);
-        assert_eq!(out.code, 0, "{}", out.err);
-        let parsed: serde_json::Value = serde_json::from_str(&out.out).unwrap();
-        assert!(parsed["sections"].is_array(), "the bare form must answer with the feed");
-    }
-
-    /// The whole point of the implicit default is "the chart in front of me".
-    /// With nothing in front of anybody, answering from what was stored when
-    /// the window last closed would be indistinguishable from answering
-    /// correctly — and an agent would act on it.
-    #[test]
-    fn asking_for_the_focused_chart_with_nothing_open_says_so() {
-        let store = bare();
-        run("chartbook create Macro --switch", &store);
-        let out = run("chart indicator add rsi", &store);
-        assert_eq!(out.code, super::super::EXIT_NO_WINDOW);
-        assert!(out.err.contains("name one, or start Omacharts"), "{}", out.err);
-    }
-
-    /// --line-style names a line's pattern on a study as on a drawing, an
-    /// anchored VWAP's line too, and --style, its older name on both, still
-    /// works.
-    #[test]
-    fn line_style_is_one_name_on_studies_and_drawings_and_style_still_works() {
-        let store = bare();
-        run("chartbook create Macro --symbol SPY --switch", &store);
-        for words in [
-            "chart indicator add sma --book Macro --line-style dotted",
-            "chart indicator add ema --book Macro --style dashed",
-            "chart drawing add avwap --book Macro --from 2026-10-14,0 --line-style dotted",
-            "chart drawing add avwap --book Macro --from 2026-10-15,0 --style dashed",
-        ] {
-            let out = run(words, &store);
-            assert_eq!(out.code, 0, "{words}: {}", out.err);
-        }
-        let studies = json_of(&run("chart indicator list --book Macro --json", &store));
-        assert_eq!(studies["indicators"][0]["stroke"]["style"], "dotted");
-        assert_eq!(studies["indicators"][1]["stroke"]["style"], "dashed");
-        let drawings = json_of(&run("chart drawing list --book Macro --json", &store));
-        assert_eq!(drawings["drawings"][0]["style"]["vwap"]["style"], "dotted");
-        assert_eq!(drawings["drawings"][1]["style"]["vwap"]["style"], "dashed");
-
-        let set = run("chart indicator set sma --book Macro --line-style solid", &store);
-        assert_eq!(set.code, 0, "{}", set.err);
-        let studies = json_of(&run("chart indicator list --book Macro --json", &store));
-        assert_eq!(studies["indicators"][0]["stroke"]["style"], "solid");
-        let fib = run("chart drawing add fib --book Macro --from 2026-10-01,100 --to 2026-10-14,200 --line-style dashed", &store);
-        assert_ne!(fib.code, 0, "a retracement's levels have --level-style");
-        assert!(fib.err.contains("--level-style"), "{}", fib.err);
-    }
-
-    #[test]
-    fn an_indicator_carries_the_parameters_it_was_given() {
-        let store = bare();
-        run("chartbook create Macro --switch", &store);
-        let out = run(
-            "chart indicator add sma --book Macro --period 200 --color Amber --style dashed --width 2",
-            &store,
-        );
-        assert_eq!(out.code, 0, "{}", out.err);
-
-        let listed = run("chart indicator list --book Macro --json", &store);
-        let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-        let sma = &parsed["indicators"][0];
-        assert_eq!(sma["params"]["period"], 200);
-        assert_eq!(sma["color"]["name"], "Amber", "a swatch, so it follows the theme");
-        assert_eq!(sma["stroke"]["style"], "dashed");
-        assert_eq!(sma["stroke"]["width"], 2.0);
-    }
-
-    /// A hex is the colour somebody picked and is never re-resolved; a name is
-    /// the theme's and is. Both have to arrive as what they are.
-    #[test]
-    fn a_colour_is_either_the_themes_or_the_users_and_the_two_stay_apart() {
-        let store = bare();
-        run("chartbook create Macro --switch", &store);
-        run("chart indicator add ema --book Macro --color #ff8800", &store);
-
-        let listed = run("chart indicator list --book Macro --json", &store);
-        let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-        assert_eq!(parsed["indicators"][0]["color"]["hex"], "#ff8800");
-
-        let bad = run("chart indicator add rsi --book Macro --color Chartreuse", &store);
-        assert_eq!(bad.code, super::super::EXIT_USAGE);
-        assert!(bad.err.contains("Blue"), "the error has to name the palette: {}", bad.err);
-        assert!(bad.err.contains("Neutral"), "the error has to name the neutral too: {}", bad.err);
-    }
-
-    /// The neutral is a palette name like the rest: stored as the name, so
-    /// it is worked out again from whichever theme is showing.
-    #[test]
-    fn the_neutral_is_set_by_name_and_stored_as_one() {
-        let store = bare();
-        run("chartbook create Macro --switch", &store);
-        let added = run("chart indicator add ema --book Macro --color neutral", &store);
-        assert_eq!(added.code, 0, "{}", added.err);
-
-        let listed = run("chart indicator list --book Macro --json", &store);
-        let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-        assert_eq!(parsed["indicators"][0]["color"]["kind"], "swatch");
-        assert_eq!(parsed["indicators"][0]["color"]["name"], "Neutral");
-    }
-
-    #[test]
-    fn the_volume_profile_takes_auto_rows_and_its_own_two_colours() {
-        let store = bare();
-        run("chartbook create Macro --switch", &store);
-        let out = run(
-            "chart indicator add volume_profile --book Macro --rows auto --anchor week \
-             --color Violet --poc-color Amber",
-            &store,
-        );
-        assert_eq!(out.code, 0, "{}", out.err);
-
-        let listed = run("chart indicator list --book Macro --json", &store);
-        let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-        let vp = &parsed["indicators"][0];
-        assert!(vp["params"]["rows"].is_null(), "auto is stored as no number at all");
-        assert_eq!(vp["params"]["reset"], "week");
-        assert_eq!(vp["params"]["poc_color"]["name"], "Amber");
-    }
-
-    #[test]
-    fn volume_takes_an_opacity_within_its_range_and_nothing_else_does() {
-        let store = bare();
-        run("chartbook create Macro --switch", &store);
-        run("chart indicator add volume --book Macro", &store);
-        run("chart indicator add rsi --book Macro", &store);
-        let opacity = |store: &Store| {
-            let listed = run("chart indicator list --book Macro --json", store);
-            let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-            parsed["indicators"][0]["params"]["opacity"].as_f64()
-        };
-        assert_eq!(opacity(&store), Some(0.85), "a new volume pane is drawn at 85%");
-
-        let out = run("chart indicator set volume --book Macro --opacity 1", &store);
-        assert_eq!(out.code, 0, "{}", out.err);
-        assert_eq!(opacity(&store), Some(1.0));
-
-        for refused in ["chart indicator set volume --book Macro --opacity -0.1", "chart indicator set volume --book Macro --opacity 1.5"] {
-            let out = run(refused, &store);
-            assert_eq!(out.code, super::super::EXIT_USAGE, "{refused}");
-        }
-        assert_eq!(opacity(&store), Some(1.0), "a refused opacity leaves the one there");
-        let out = run("chart indicator set rsi --book Macro --opacity 0.5", &store);
-        assert_ne!(out.code, 0, "an RSI has no bars to make solid");
-    }
-
-
-    #[test]
-    fn a_market_profile_takes_its_period_rows_and_style_and_shares_the_volume_profiles_flags() {
-        let store = bare();
-        run("chartbook create Macro --switch", &store);
-        let out = run(
-            "chart indicator add market_profile --book Macro --tpo-minutes 15 --row-ticks 4 --tpo-style blocks \
-             --align right --profile-width 0.3 --value-area 0.6 --poc off --highlight-value-area off \
-             --value-area-color Teal --poc-color Amber --anchor week",
-            &store,
-        );
-        assert_eq!(out.code, 0, "{}", out.err);
-        let params = |store: &Store| {
-            let listed = run("chart indicator list --book Macro --json", store);
-            let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-            parsed["indicators"][0]["params"].clone()
-        };
-        let stored = params(&store);
-        assert_eq!(stored["minutes"], 15);
-        assert_eq!(stored["row_ticks"], 4);
-        assert_eq!(stored["style"], "blocks");
-        assert_eq!(stored["align"], "right");
-        assert_eq!(stored["width"], 0.3);
-        assert_eq!(stored["value_area"], 0.6);
-        assert_eq!(stored["poc"], false);
-        assert_eq!(stored["highlight"], false);
-        assert_eq!(stored["reset"], "week");
-        assert!(stored["value_area_color"].is_object() || stored["value_area_color"].is_string());
-
-        let out = run("chart indicator set market_profile --book Macro --row-ticks auto --tpo-style letters", &store);
-        assert_eq!(out.code, 0, "{}", out.err);
-        assert!(params(&store)["row_ticks"].is_null());
-        assert_eq!(params(&store)["style"], "letters");
-
-        for refused in [
-            "chart indicator set market_profile --book Macro --tpo-minutes 0",
-            "chart indicator set market_profile --book Macro --tpo-minutes 2000",
-            "chart indicator set market_profile --book Macro --row-ticks 0",
-            "chart indicator set market_profile --book Macro --tpo-style dots",
-            "chart indicator set market_profile --book Macro --rows 40",
-            "chart indicator set market_profile --book Macro --profile-method delta",
-        ] {
-            let out = run(refused, &store);
-            assert_ne!(out.code, 0, "{refused}");
-        }
-        run("chart indicator add volume_profile --book Macro", &store);
-        let out = run("chart indicator set volume_profile --book Macro --tpo-minutes 30", &store);
-        assert_ne!(out.code, 0, "a volume profile has no TPO period");
-    }
-
-    /// The open and close marks are on until turned off, their colours the
-    /// theme's until chosen, and `none` hands a colour back to it; their
-    /// transparency is solid until set, and `default` hands it back.
-    #[test]
-    fn a_market_profile_marks_its_open_and_close_in_colours_of_their_own() {
-        let store = bare();
-        run("chartbook create Macro --switch", &store);
-        run("chart indicator add market_profile --book Macro", &store);
-        let params = |store: &Store| {
-            let listed = run("chart indicator list --book Macro --json", store);
-            let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-            parsed["indicators"][0]["params"].clone()
-        };
-        let stored = params(&store);
-        assert_eq!(stored["open_close"], true, "on for a new market profile");
-        assert!(stored["open_color"].is_null() && stored["close_color"].is_null(), "{stored}");
-
-        let out = run(
-            "chart indicator set market_profile --book Macro --open-close on --open-color Teal --close-color #aa5e57 --open-transparency 0.25 --close-transparency 0.5",
-            &store,
-        );
-        assert_eq!(out.code, 0, "{}", out.err);
-        let stored = params(&store);
-        assert_eq!(stored["open_close"], true);
-        assert_eq!(stored["open_alpha"], 0.75, "{stored}");
-        assert_eq!(stored["close_alpha"], 0.5, "{stored}");
-        let out = run("chart indicator set market_profile --book Macro --open-transparency default", &store);
-        assert_eq!(out.code, 0, "{}", out.err);
-        assert!(params(&store)["open_alpha"].is_null());
-        assert_eq!(stored["open_color"]["name"], "Teal", "{stored}");
-        assert_eq!(stored["close_color"]["hex"], "#aa5e57", "{stored}");
-
-        let out = run("chart indicator set market_profile --book Macro --open-color none --open-close off", &store);
-        assert_eq!(out.code, 0, "{}", out.err);
-        let stored = params(&store);
-        assert_eq!(stored["open_close"], false);
-        assert!(stored["open_color"].is_null(), "{stored}");
-        assert_eq!(stored["close_color"]["hex"], "#aa5e57", "kept while off");
-
-        // The newest profile expanded, its TPOs over time: off until set.
-        assert!(stored["expand_last"].is_null(), "{stored}");
-        let out = run(
-            "chart indicator set market_profile --book Macro --expand-last on",
-            &store,
-        );
-        assert_eq!(out.code, 0, "{}", out.err);
-        assert_eq!(params(&store)["expand_last"], true);
-        let out = run(
-            "chart indicator set market_profile --book Macro --expand-last off",
-            &store,
-        );
-        assert_eq!(out.code, 0, "{}", out.err);
-        assert!(
-            params(&store)["expand_last"].is_null(),
-            "off is the default, not written"
-        );
-        run("chart indicator add volume_profile --book Macro", &store);
-        let out = run(
-            "chart indicator set volume_profile --book Macro --expand-last on",
-            &store,
-        );
-        assert_ne!(out.code, 0, "a volume profile has no TPOs to expand");
-
-        for refused in [
-            "chart indicator set market_profile --book Macro --open-close maybe",
-            "chart indicator set market_profile --book Macro --open-color nonsense",
-        ] {
-            assert_ne!(run(refused, &store).code, 0, "{refused}");
-        }
-        run("chart indicator add volume_profile --book Macro", &store);
-        for refused in [
-            "chart indicator set volume_profile --book Macro --open-close on",
-            "chart indicator set volume_profile --book Macro --close-color Rose",
-            "chart indicator set volume_profile --book Macro --open-transparency 0.5",
-        ] {
-            assert_ne!(run(refused, &store).code, 0, "a volume profile has no TPO periods: {refused}");
-        }
-    }
-
-    #[test]
-    fn a_volume_profile_takes_a_width_within_its_range_and_nothing_else_does() {
-        let store = bare();
-        run("chartbook create Macro --switch", &store);
-        run("chart indicator add volume_profile --book Macro", &store);
-        run("chart indicator add rsi --book Macro", &store);
-        let width = |store: &Store| {
-            let listed = run("chart indicator list --book Macro --json", store);
-            let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-            parsed["indicators"][0]["params"]["width"].as_f64()
-        };
-        assert_eq!(width(&store), Some(omacharts_engine::indicators::profile::DEFAULT_WIDTH));
-
-        let out = run("chart indicator set volume_profile --book Macro --align right --profile-width 0.6", &store);
-        assert_eq!(out.code, 0, "{}", out.err);
-        assert_eq!(width(&store), Some(0.6));
-
-        for refused in [
-            "chart indicator set volume_profile --book Macro --profile-width 0.05",
-            "chart indicator set volume_profile --book Macro --profile-width 1.5",
-        ] {
-            let out = run(refused, &store);
-            assert_eq!(out.code, super::super::EXIT_USAGE, "{refused}");
-        }
-        assert_eq!(width(&store), Some(0.6), "a refused width leaves the one there");
-        let out = run("chart indicator set rsi --book Macro --profile-width 0.5", &store);
-        assert_ne!(out.code, 0, "an RSI has no profile to widen");
-    }
-
-    #[test]
-    fn a_volume_profile_measures_the_total_until_told_to_measure_the_delta() {
-        let store = bare();
-        run("chartbook create Macro --switch", &store);
-        run("chart indicator add volume_profile --book Macro", &store);
-        run("chart indicator add rsi --book Macro", &store);
-        let method = |store: &Store| {
-            let listed = run("chart indicator list --book Macro --json", store);
-            let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-            parsed["indicators"][0]["params"]["method"].as_str().map(str::to_string)
-        };
-        assert_eq!(method(&store).as_deref(), Some("total"));
-
-        let out = run("chart indicator set volume_profile --book Macro --profile-method delta", &store);
-        assert_eq!(out.code, 0, "{}", out.err);
-        assert_eq!(method(&store).as_deref(), Some("delta"));
-
-        let out = run("chart indicator set volume_profile --book Macro --profile-method net", &store);
-        assert_eq!(out.code, super::super::EXIT_USAGE);
-        assert_eq!(method(&store).as_deref(), Some("delta"), "a refused method leaves the one there");
-        let out = run("chart indicator set rsi --book Macro --profile-method delta", &store);
-        assert_ne!(out.code, 0, "an RSI has no rows to measure");
-    }
-
-    /// A volume profile draws its point of control until a command turns it
-    /// off, on either method, and something else has none to turn off.
-    #[test]
-    fn a_volume_profile_s_point_of_control_can_be_turned_off_and_on() {
-        let store = bare();
-        run("chartbook create Macro --switch", &store);
-        run("chart indicator add volume_profile --book Macro", &store);
-        run("chart indicator add rsi --book Macro", &store);
-        let poc = |store: &Store| {
-            let listed = run("chart indicator list --book Macro --json", store);
-            let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-            parsed["indicators"][0]["params"]["poc"].as_bool()
-        };
-        assert_eq!(poc(&store), Some(true), "drawn to begin with");
-        for (word, method) in [("off", "total"), ("on", "delta"), ("off", "delta")] {
-            let out = run(&format!("chart indicator set volume_profile --book Macro --profile-method {method} --poc {word}"), &store);
-            assert_eq!(out.code, 0, "{}", out.err);
-            assert_eq!(poc(&store), Some(word == "on"), "{word} on {method}");
-        }
-        let out = run("chart indicator set volume_profile --book Macro --poc on", &store);
-        assert_eq!(out.code, 0, "alone, too: {}", out.err);
-        assert_eq!(poc(&store), Some(true));
-        run("chart indicator set volume_profile --book Macro --poc off", &store);
-        let out = run("chart indicator set volume_profile --book Macro --poc maybe", &store);
-        assert_eq!(out.code, super::super::EXIT_USAGE);
-        assert_eq!(poc(&store), Some(false), "a refusal leaves it as it was");
-        let out = run("chart indicator set rsi --book Macro --poc off", &store);
-        assert_ne!(out.code, 0, "an RSI has no point of control");
-    }
-
-    /// A volume profile draws every period until a command shows it in the
-    /// last only, and something else has no periods to leave out.
-    #[test]
-    fn a_volume_profile_can_be_shown_in_its_last_period_only() {
-        let store = bare();
-        run("chartbook create Macro --switch", &store);
-        run("chart indicator add volume_profile --book Macro", &store);
-        run("chart indicator add rsi --book Macro", &store);
-        let last_only = |store: &Store| {
-            let listed = run("chart indicator list --book Macro --json", store);
-            let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-            parsed["indicators"][0]["params"]["last_only"].as_bool()
-        };
-        assert_eq!(last_only(&store), Some(false), "every period to begin with");
-        for word in ["on", "off", "on"] {
-            let out = run(&format!("chart indicator set volume_profile --book Macro --last-only {word}"), &store);
-            assert_eq!(out.code, 0, "{}", out.err);
-            assert_eq!(last_only(&store), Some(word == "on"), "{word}");
-        }
-        let out = run("chart indicator set volume_profile --book Macro --last-only maybe", &store);
-        assert_eq!(out.code, super::super::EXIT_USAGE);
-        assert_eq!(last_only(&store), Some(true), "a refusal leaves it as it was");
-        let out = run("chart indicator set rsi --book Macro --last-only on", &store);
-        assert_ne!(out.code, 0, "an RSI has no periods");
-    }
-
-    /// A volume profile's delta follows the chart's bars until a command
-    /// picks a preset, and `default` or `chart` puts it back; a word that
-    /// is no colouring is refused and leaves it as it was.
-    /// Every study painted in a colouring takes `--colouring custom`, each
-    /// colour starting at the one it was drawn in; a colour given over a
-    /// preset makes it Custom, the other colour kept as drawn; and a preset
-    /// lets the colours go. The JSON says `custom` and gives the colours.
-    #[test]
-    fn every_study_with_a_colouring_takes_custom_from_a_command() {
-        let store = bare();
-        run("chartbook create Macro --switch", &store);
-        let studies = [
-            ("volume", "", ["up_color", "down_color"], "--up-color"),
-            ("cvd", "", ["up_color", "down_color"], "--up-color"),
-            ("volume_profile", " --profile-method delta", ["buy_color", "sell_color"], "--buy-color"),
-            ("volume_delta", "", ["buy", "sell"], "--buy-color"),
-            ("footprint", "", ["buy", "sell"], "--buy-color"),
-            ("large_orders", "", ["buy", "sell"], "--buy-color"),
-        ];
-        for (key, extra, roles, flag) in studies {
-            let out = run(&format!("chart indicator add {key} --book Macro{extra}"), &store);
-            assert_eq!(out.code, 0, "{key}: {}", out.err);
-            // What a study keeps its colouring and colours in.
-            let held = |store: &Store| {
-                let out = run("chart indicator list --book Macro --json", store);
-                let parsed: serde_json::Value = serde_json::from_str(&out.out).unwrap();
-                let study = parsed["indicators"].as_array().and_then(|all| all.iter().find(|i| i["kind"] == key).cloned()).unwrap();
-                let params = study["params"].clone();
-                match params.get("inks") {
-                    Some(inks) if !inks.is_null() => inks.clone(),
-                    _ if roles[0] == "buy" => serde_json::Value::Null,
-                    _ => params,
-                }
-            };
-            let set = |words: &str| {
-                let out = run(&format!("chart indicator set {key} --book Macro {words}"), &store);
-                assert_eq!(out.code, 0, "{key} {words}: {}", out.err);
-                held(&store)
-            };
-            let hex = |held: &serde_json::Value, role: &str| held[role]["hex"].as_str().map(str::to_string);
-
-            let quiet = set("--colouring theme-quiet");
-            assert_eq!(quiet["colouring"], "theme-quiet", "{key}");
-            assert!(quiet[roles[0]].is_null() && quiet[roles[1]].is_null(), "{key}: a preset has no colours: {quiet}");
-
-            let custom = set("--colouring custom");
-            assert_eq!(custom["colouring"], "custom", "{key}: {custom}");
-            let seeded = (hex(&custom, roles[0]), hex(&custom, roles[1]));
-            assert!(seeded.0.is_some() && seeded.1.is_some(), "{key}: started at what was drawn: {custom}");
-
-            let preset = set("--colouring theme-quiet");
-            assert_eq!(preset["colouring"], "theme-quiet", "{key}");
-            assert!(preset[roles[0]].is_null() && preset[roles[1]].is_null(), "{key}: the preset again lets them go");
-
-            let refined = set(&format!("{flag} #112233"));
-            assert_eq!(refined["colouring"], "custom", "{key}: a colour over a preset is Custom: {refined}");
-            assert_eq!(hex(&refined, roles[0]).as_deref(), Some("#112233"), "{key}");
-            assert_eq!(hex(&refined, roles[1]), seeded.1, "{key}: the other colour as the preset drew it");
-        }
-    }
-
-    #[test]
-    fn a_volume_profile_takes_a_colouring_of_its_own_and_gives_it_back() {
-        let store = bare();
-        run("chartbook create Macro --switch", &store);
-        run("chart indicator add volume_profile --book Macro", &store);
-        let colouring = |store: &Store| {
-            let listed = run("chart indicator list --book Macro --json", store);
-            let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-            parsed["indicators"][0]["params"]["colouring"].as_str().map(str::to_string)
-        };
-        assert_eq!(colouring(&store), None, "the chart's bars' to begin with");
-
-        let out = run("chart indicator set volume_profile --book Macro --colouring theme-quiet", &store);
-        assert_eq!(out.code, 0, "{}", out.err);
-        assert_eq!(colouring(&store).as_deref(), Some("theme-quiet"));
-
-        let out = run("chart indicator set volume_profile --book Macro --colouring loud", &store);
-        assert_eq!(out.code, super::super::EXIT_USAGE);
-        assert_eq!(colouring(&store).as_deref(), Some("theme-quiet"), "a refusal leaves it as it was");
-
-        // Default, or chart: the one value set every study takes.
-        for back in ["default", "chart"] {
-            run("chart indicator set volume_profile --book Macro --colouring theme-quiet", &store);
-            let out = run(&format!("chart indicator set volume_profile --book Macro --colouring {back}"), &store);
-            assert_eq!(out.code, 0, "{}", out.err);
-            assert_eq!(colouring(&store), None, "{back}");
-        }
-
-    }
-
-    /// Volume's Colouring is the delta profile's: `default`, and `chart` as
-    /// it was spelled before, keep it painted as the chart paints its
-    /// candles, and the four colourings are its own, Monochrome among them;
-    /// a word that is no colouring is refused.
-    /// What `surface --json` and `chart indicator kinds` say a flag sets
-    /// is what the command takes: every setting flag is some kind's, and a
-    /// flag given to a kind it is not for is refused naming the kinds it is.
-    #[test]
-    fn every_indicator_flag_says_which_kinds_it_sets() {
-        for (flag, kinds) in indicator_flag_kinds() {
-            assert!(!kinds.is_empty(), "--{flag} sets no indicator: give `sample` a value it takes");
-        }
-        let kinds_of = |flag: &str| {
-            indicator_flag_kinds().iter().find(|(long, _)| *long == flag).map(|(_, kinds)| kinds.clone()).unwrap_or_default()
-        };
-        assert!(kinds_of("period").contains(&IndicatorKind::Sma) && !kinds_of("period").contains(&IndicatorKind::Volume));
-        assert_eq!(kinds_of("rth-threshold"), vec![IndicatorKind::LargeOrders]);
-
-        let store = bare();
-        run("chartbook create Macro --switch", &store);
-        let out = run("chart indicator add volume --book Macro --period 5", &store);
-        assert_eq!(out.code, super::super::EXIT_USAGE);
-        assert!(out.err.contains("--period is for sma, ema"), "{}", out.err);
-
-        let out = run("chart indicator kinds --json", &store);
-        assert_eq!(out.code, 0, "{}", out.err);
-        let listed: serde_json::Value = serde_json::from_str(&out.out).unwrap();
-        let kinds = listed["kinds"].as_array().unwrap();
-        assert_eq!(kinds.len(), IndicatorKind::ALL.len());
-        let footprint = kinds.iter().find(|kind| kind["kind"] == "footprint").unwrap();
-        assert_eq!(footprint["needs"], "volume at price");
-        assert!(footprint["flags"].as_array().unwrap().iter().any(|flag| flag == "numbers"), "{footprint}");
-        assert_eq!(footprint["defaults"]["numbers"], true, "{footprint}");
-
-        let surface: serde_json::Value = serde_json::from_str(&super::super::parser::surface_json()).unwrap();
-        assert_eq!(surface["indicators"], listed["kinds"]);
-        let verb = surface["commands"].as_array().unwrap().iter().find(|verb| verb["command"] == "chart indicator").unwrap();
-        let period = verb["flags"].as_array().unwrap().iter().find(|flag| flag["name"] == "period").unwrap();
-        assert!(period["appliesTo"].as_array().unwrap().iter().any(|kind| kind == "stochastic"), "{period}");
-    }
-
-    #[test]
-    fn volume_takes_the_delta_profiles_colourings() {
-        let store = bare();
-        run("chartbook create Macro --switch", &store);
-        run("chart indicator add volume --book Macro", &store);
-        let colouring = |store: &Store| {
-            let listed = run("chart indicator list --book Macro --json", store);
-            let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-            parsed["indicators"][0]["params"]["colouring"].as_str().map(str::to_string)
-        };
-        assert_eq!(colouring(&store), None, "the chart's own to begin with");
-
-        let out = run("chart indicator set volume --book Macro --colouring theme-soft", &store);
-        assert_eq!(out.code, 0, "{}", out.err);
-        assert_eq!(colouring(&store).as_deref(), Some("theme-soft"));
-
-        let out = run("chart indicator set volume --book Macro --colouring loud", &store);
-        assert_eq!(out.code, super::super::EXIT_USAGE);
-        assert_eq!(colouring(&store).as_deref(), Some("theme-soft"), "a refusal leaves it as it was");
-
-        for back in ["default", "chart"] {
-            run("chart indicator set volume --book Macro --colouring theme-quiet", &store);
-            let out = run(&format!("chart indicator set volume --book Macro --colouring {back}"), &store);
-            assert_eq!(out.code, 0, "{back}: {}", out.err);
-            assert_eq!(colouring(&store), None, "{back}");
-        }
-    }
-
-    /// Monochrome is offered wherever a colouring is: every indicator with a
-    /// colouring and a volume profile drawing take it, by either spelling,
-    /// write it down by its scheme id, and give it back to `default`.
-    #[test]
-    fn every_colouring_flag_takes_monochrome() {
-        let store = bare();
-        run("chartbook create Macro --switch", &store);
-        let read = |store: &Store, at: usize| -> serde_json::Value {
-            let out = run("chart indicator list --book Macro --json", store);
-            let parsed: serde_json::Value = serde_json::from_str(&out.out).unwrap();
-            let params = &parsed["indicators"][at]["params"];
-            match params.get("inks") {
-                Some(inks) => inks["colouring"].clone(),
-                None => params["colouring"].clone(),
-            }
-        };
-        let kinds = ["volume", "volume_profile", "cvd", "volume_delta", "footprint", "large_orders"];
-        for (at, kind) in kinds.iter().enumerate() {
-            assert_eq!(run(&format!("chart indicator add {kind} --book Macro"), &store).code, 0, "{kind}");
-            for word in ["monochrome", "theme-mono"] {
-                let out = run(&format!("chart indicator set {kind} --book Macro --colouring {word}"), &store);
-                assert_eq!(out.code, 0, "{kind} {word}: {}", out.err);
-                assert_eq!(read(&store, at), "theme-mono", "{kind} {word}");
-            }
-            let out = run(&format!("chart indicator set {kind} --book Macro --colouring default"), &store);
-            assert_eq!(out.code, 0, "{kind}: {}", out.err);
-            assert!(read(&store, at).is_null(), "{kind}");
-        }
-    }
-
-    /// Every setting of the order flow indicators is a flag, read back as it
-    /// was given, and refused on any indicator that has no such setting.
-    #[test]
-    fn the_order_flow_indicators_are_set_up_from_commands() {
-        let store = bare();
-        run("chartbook create Macro --switch", &store);
-        let listed = |store: &Store, key: &str| {
-            let out = run("chart indicator list --book Macro --json", store);
-            let parsed: serde_json::Value = serde_json::from_str(&out.out).unwrap();
-            parsed["indicators"]
-                .as_array()
-                .and_then(|all| all.iter().find(|i| i["kind"] == key).cloned())
-                .unwrap_or(serde_json::Value::Null)
-        };
-        for key in ["volume_delta", "footprint", "large_orders"] {
-            let out = run(&format!("chart indicator add {key} --book Macro"), &store);
-            assert_eq!(out.code, 0, "{key}: {}", out.err);
-            assert_eq!(listed(&store, key)["kind"], key);
-        }
-        let fp = listed(&store, "footprint");
-        assert!(fp["params"].get("zoom").is_none(), "shown once its rows fit, never from a set width");
-        assert_eq!(fp["params"]["intensity"], true);
-        assert_eq!(fp["params"]["numbers"], true);
-        assert!(fp["params"]["row_ticks"].is_null(), "automatic rows unless set");
-        let large = listed(&store, "large_orders");
-        assert_eq!((large["params"]["regular"].as_u64(), large["params"]["extended"].as_u64()), (Some(50), Some(20)));
-        assert_eq!(large["params"]["compare"], "session");
-        assert_eq!(large["params"]["combine"], true);
-
-        // The colours every one of the three takes.
-        for key in ["volume_delta", "footprint", "large_orders"] {
-            let out = run(
-                &format!(
-                    "chart indicator set {key} --book Macro --colouring theme-soft --buy-color Teal --sell-color #aa2233 \
-                     --buy-transparency 0.25 --sell-transparency 0.5"
-                ),
-                &store,
-            );
-            assert_eq!(out.code, 0, "{key}: {}", out.err);
-            let inks = &listed(&store, key)["params"]["inks"];
-            assert_eq!(inks["colouring"], "custom", "{key}: a colour over a preset makes it Custom: {inks}");
-            assert_eq!(inks["buy"]["name"], "Teal", "{key}: {inks}");
-            assert_eq!(inks["sell"]["hex"], "#aa2233", "{key}: {inks}");
-            assert_eq!((inks["buy_alpha"].as_f64(), inks["sell_alpha"].as_f64()), (Some(0.75), Some(0.5)));
-            let out = run(
-                &format!(
-                    "chart indicator set {key} --book Macro --colouring default --buy-color none --sell-color none \
-                     --buy-transparency default --sell-transparency default"
-                ),
-                &store,
-            );
-            assert_eq!(out.code, 0, "{key}: {}", out.err);
-            assert!(listed(&store, key)["params"]["inks"].is_null(), "{key}: back to nothing written");
-            for refused in [
-                                "--colouring vivid",
-                "--color Teal",
-                "--transparency 0.3",
-                "--width 2",
-                "--buy-transparency 2",
-            ] {
-                let out = run(&format!("chart indicator set {key} --book Macro {refused}"), &store);
-                assert_ne!(out.code, 0, "{key} {refused}");
-            }
-        }
-
-        let out = run("chart indicator set volume_delta --book Macro --height 0.3", &store);
-        assert_eq!(out.code, 0, "{}", out.err);
-        assert_eq!(listed(&store, "volume_delta")["params"]["height"], 0.3);
-
-        let out = run("chart indicator set footprint --book Macro --intensity off", &store);
-        assert_eq!(out.code, 0, "{}", out.err);
-        let fp = listed(&store, "footprint");
-        assert_eq!(fp["params"]["intensity"].as_bool(), Some(false));
-        assert!(fp["params"].get("zoom").is_none(), "no width to show from: it is worked out");
-        for (ticks, read) in [("4", Some(4)), ("auto", None)] {
-            let out = run(&format!("chart indicator set footprint --book Macro --row-ticks {ticks}"), &store);
-            assert_eq!(out.code, 0, "{}", out.err);
-            assert_eq!(listed(&store, "footprint")["params"]["row_ticks"].as_u64(), read);
-        }
-        for (numbers, read) in [("off", false), ("on", true)] {
-            let out = run(&format!("chart indicator set footprint --book Macro --numbers {numbers}"), &store);
-            assert_eq!(out.code, 0, "{}", out.err);
-            assert_eq!(listed(&store, "footprint")["params"]["numbers"].as_bool(), Some(read));
-        }
-
-        // Its volume profile: off and not written until a flag sets it, each
-        // flag read back, `default` putting colour and strength back.
-        assert!(listed(&store, "footprint")["params"].get("profile").is_none(), "off, nothing written");
-        let out = run(
-            "chart indicator set footprint --book Macro --profile on --profile-color violet --profile-transparency 0.4 --profile-numbers off",
-            &store,
-        );
-        assert_eq!(out.code, 0, "{}", out.err);
-        let profile = listed(&store, "footprint")["params"]["profile"].clone();
-        assert_eq!(profile["on"], true, "{profile}");
-        assert_eq!(profile["numbers"], false, "{profile}");
-        assert_eq!(profile["colour"]["name"], "Violet", "{profile}");
-        assert!((profile["alpha"].as_f64().unwrap() - 0.6).abs() < 1e-9, "{profile}");
-        let out = run("chart indicator set footprint --book Macro --profile-color default --profile-transparency default --profile-numbers on", &store);
-        assert_eq!(out.code, 0, "{}", out.err);
-        let profile = listed(&store, "footprint")["params"]["profile"].clone();
-        assert!(profile.get("colour").is_none() && profile.get("alpha").is_none(), "{profile}");
-        assert_eq!((profile["on"].as_bool(), profile["numbers"].as_bool()), (Some(true), Some(true)));
-        let out = run("chart indicator set footprint --book Macro --profile off", &store);
-        assert_eq!(out.code, 0, "{}", out.err);
-        assert_eq!(listed(&store, "footprint")["params"]["profile"]["on"], false, "off again");
-        for refused in ["footprint --profile maybe", "footprint --profile-transparency 2", "footprint --profile-color loud", "volume_delta --profile on"] {
-            let out = run(&format!("chart indicator set {refused} --book Macro"), &store);
-            assert_eq!(out.code, super::super::EXIT_USAGE, "{refused}");
-        }
-
-        // A footprint's rows are sized against what a bubble can be, the
-        // biggest on screen unless told, which is not written down.
-        assert!(listed(&store, "footprint")["params"].get("compare").is_none());
-        for against in ["session", "hours"] {
-            let out = run(&format!("chart indicator set footprint --book Macro --size-against {against}"), &store);
-            assert_eq!(out.code, 0, "{}", out.err);
-            assert_eq!(listed(&store, "footprint")["params"]["compare"], against);
-        }
-        let out = run("chart indicator set footprint --book Macro --size-against visible", &store);
-        assert_eq!(out.code, 0, "{}", out.err);
-        assert!(listed(&store, "footprint")["params"].get("compare").is_none(), "back to its own");
-        let out = run("chart indicator set volume_delta --book Macro --size-against session", &store);
-        assert_eq!(out.code, super::super::EXIT_USAGE, "a volume delta sizes nothing against anything");
-
-        let out = run(
-            "chart indicator set large_orders --book Macro --rth-threshold 75 --eth-threshold 0 --size-against hours --combine off",
-            &store,
-        );
-        assert_eq!(out.code, 0, "{}", out.err);
-        let large = listed(&store, "large_orders");
-        assert_eq!((large["params"]["regular"].as_u64(), large["params"]["extended"].as_u64()), (Some(75), Some(0)));
-        assert_eq!((large["params"]["compare"].as_str(), large["params"]["combine"].as_bool()), (Some("hours"), Some(false)));
-        for against in ["visible", "session"] {
-            let out = run(&format!("chart indicator set large_orders --book Macro --size-against {against}"), &store);
-            assert_eq!(out.code, 0, "{}", out.err);
-            assert_eq!(listed(&store, "large_orders")["params"]["compare"], against);
-        }
-
-        for refused in [
-            "chart indicator set footprint --book Macro --show-from 10",
-            "chart indicator set footprint --book Macro --intensity maybe",
-            "chart indicator set footprint --book Macro --rth-threshold 5",
-            "chart indicator set footprint --book Macro --height 0.3",
-            "chart indicator set volume_delta --book Macro --intensity on",
-            "chart indicator set footprint --book Macro --numbers maybe",
-            "chart indicator set footprint --book Macro --row-ticks 0",
-            "chart indicator set large_orders --book Macro --row-ticks 4",
-            "chart indicator set large_orders --book Macro --numbers off",
-            "chart indicator set large_orders --book Macro --rth-threshold -1",
-            "chart indicator set large_orders --book Macro --eth-threshold 2.5",
-            "chart indicator set large_orders --book Macro --size-against week",
-            "chart indicator set footprint --book Macro --size-against week",
-            "chart indicator set large_orders --book Macro --show-from 100",
-            "chart indicator set cvd --book Macro --buy-color Teal",
-        ] {
-            let out = run(refused, &store);
-            assert_ne!(out.code, 0, "{refused}");
-        }
-        assert_eq!(listed(&store, "large_orders")["params"]["regular"], 75, "a refusal leaves the chart as it was");
-
-        // Hidden, shown and taken away, as any indicator is.
-        for key in ["volume_delta", "footprint", "large_orders"] {
-            let out = run(&format!("chart indicator set {key} --book Macro --visible off --legend off"), &store);
-            assert_eq!(out.code, 0, "{key}: {}", out.err);
-            assert_eq!(listed(&store, key)["visible"], false);
-            let out = run(&format!("chart indicator set {key} --book Macro --visible on"), &store);
-            assert_eq!(out.code, 0, "{key}: {}", out.err);
-            assert_eq!(listed(&store, key)["visible"], true);
-            let out = run(&format!("chart indicator remove {key} --book Macro"), &store);
-            assert_eq!(out.code, 0, "{key}: {}", out.err);
-            assert!(listed(&store, key).is_null(), "{key} removed");
-        }
-    }
-
-    /// A cumulative delta starts on the session, as candles, in the
-    /// chart's bars' colouring, and every one of those is a flag:
-    /// `never` makes it one running sum, which nothing else takes.
-    #[test]
-    fn a_cumulative_delta_is_set_up_from_a_command() {
-        let store = bare();
-        run("chartbook create Macro --switch", &store);
-        let out = run("chart indicator add cvd --book Macro", &store);
-        assert_eq!(out.code, 0, "{}", out.err);
-        let params = |store: &Store| {
-            let listed = run("chart indicator list --book Macro --json", store);
-            let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-            parsed["indicators"][0]["params"].clone()
-        };
-        let made = params(&store);
-        assert_eq!(made["kind"], "cvd");
-        assert_eq!(made["reset"], "session");
-        assert_eq!(made["style"], "candles");
-        assert!(made.get("colouring").is_none(), "Preferences' colouring");
-
-        let out = run(
-            "chart indicator set cvd --book Macro --anchor never --cvd-style line --colouring theme-quiet --height 0.3",
-            &store,
-        );
-        assert_eq!(out.code, 0, "{}", out.err);
-        let set = params(&store);
-        assert!(set["reset"].is_null(), "never: {set}");
-        assert_eq!(set["style"], "line");
-        assert_eq!(set["colouring"], "theme-quiet");
-        assert_eq!(set["height"], 0.3);
-
-        let out = run("chart indicator set cvd --book Macro --anchor week", &store);
-        assert_eq!(out.code, 0, "{}", out.err);
-        assert_eq!(params(&store)["reset"], "week");
-
-        for refused in ["--colouring loud", "--rows 20", "--period 9"] {
-            let out = run(&format!("chart indicator set cvd --book Macro {refused}"), &store);
-            assert_eq!(out.code, super::super::EXIT_USAGE, "{refused}");
-        }
-        assert_eq!(params(&store)["colouring"], "theme-quiet", "a refusal leaves it as it was");
-
-        run("chart indicator add vwap --book Macro", &store);
-        let out = run("chart indicator set vwap --book Macro --anchor never", &store);
-        assert_eq!(out.code, super::super::EXIT_USAGE, "a VWAP always resets");
-        let out = run("chart indicator set vwap --book Macro --cvd-style line", &store);
-        assert_eq!(out.code, super::super::EXIT_USAGE);
-    }
-
-    #[test]
-    fn a_bollinger_takes_a_period_and_a_multiple() {
-        let store = bare();
-        run("chartbook create Macro --switch", &store);
-        let out = run("chart indicator add bollinger --book Macro", &store);
-        assert_eq!(out.code, 0, "{}", out.err);
-        assert!(out.out.contains("BB(20,2)"), "{}", out.out);
-
-        let out = run(
-            "chart indicator set bollinger --book Macro --period 10 --deviations 2.5 \
-             --band-alpha 0.3",
-            &store,
-        );
-        assert_eq!(out.code, 0, "{}", out.err);
-        let listed = run("chart indicator list --book Macro --json", &store);
-        let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-        let bollinger = &parsed["indicators"][0]["params"];
-        assert_eq!(bollinger["period"], 10);
-        assert_eq!(bollinger["bands"][0]["deviations"], 2.5);
-        assert_eq!(bollinger["bands"][0]["fill_alpha"], 0.3);
-        assert_eq!(bollinger["bands"][0]["enabled"], true, "a band is what it is for");
-    }
-
-    /// A VWAP's three bands and a Bollinger's one are the same thing, so the
-    /// same flags reach both — and naming a band an indicator has not got is
-    /// refused rather than quietly switching off the one it has.
-    #[test]
-    fn the_band_flags_reach_both_indicators_that_have_bands_and_nothing_else() {
-        let store = bare();
-        run("chartbook create Macro --switch", &store);
-        run("chart indicator add bollinger --book Macro", &store);
-        run("chart indicator add vwap --book Macro", &store);
-        run("chart indicator add rsi --book Macro", &store);
-
-        assert_eq!(run("chart indicator set vwap --book Macro --bands 1,3", &store).code, 0);
-        assert_eq!(run("chart indicator set bollinger --book Macro --bands none", &store).code, 0);
-
-        let refused = run("chart indicator set bollinger --book Macro --bands 2", &store);
-        assert_eq!(refused.code, super::super::EXIT_USAGE);
-        assert!(refused.err.contains("has 1 band"), "{}", refused.err);
-
-        // One figure cannot say which of three bands it means.
-        let refused = run("chart indicator set vwap --book Macro --deviations 2", &store);
-        assert_eq!(refused.code, super::super::EXIT_USAGE);
-        assert!(refused.err.contains("has 3 of them"), "{}", refused.err);
-
-        let refused = run("chart indicator set rsi --book Macro --bands 1", &store);
-        assert_eq!(refused.code, super::super::EXIT_USAGE);
-        assert!(refused.err.contains("no bands"), "{}", refused.err);
-
-        let listed = run("chart indicator list --book Macro --json", &store);
-        let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-        let vwap = &parsed["indicators"][1]["params"]["bands"];
-        assert_eq!(vwap[0]["enabled"], true);
-        assert_eq!(vwap[1]["enabled"], false);
-        assert_eq!(vwap[2]["enabled"], true);
-        assert_eq!(parsed["indicators"][0]["params"]["bands"][0]["enabled"], false);
-    }
-
-    #[test]
-    fn a_macd_takes_three_lengths_and_a_colour_for_its_signal() {
-        let store = bare();
-        run("chartbook create Macro --switch", &store);
-        let out = run("chart indicator add macd --book Macro", &store);
-        assert_eq!(out.code, 0, "{}", out.err);
-        assert!(out.out.contains("MACD(12,26,9)"), "{}", out.out);
-
-        let out = run(
-            "chart indicator set macd --book Macro --fast 5 --slow 35 --signal 5 \
-             --signal-color Amber --height 0.3",
-            &store,
-        );
-        assert_eq!(out.code, 0, "{}", out.err);
-        let listed = run("chart indicator list --book Macro --json", &store);
-        let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-        let macd = &parsed["indicators"][0]["params"];
-        assert_eq!(macd["fast"], 5);
-        assert_eq!(macd["slow"], 35);
-        assert_eq!(macd["signal"], 5);
-        assert_eq!(macd["height"], 0.3);
-        assert_eq!(macd["signal_color"]["name"], "Amber");
-
-        run("chart indicator add rsi --book Macro", &store);
-        assert_ne!(run("chart indicator set rsi --book Macro --fast 5", &store).code, 0);
-        assert_ne!(run("chart indicator set rsi --book Macro --signal-color Amber", &store).code, 0);
-    }
-
-    /// A quick average no quicker than the slow one measures nothing, or
-    /// measures it upside down. Either way the chart is left as it was.
-    #[test]
-    fn a_macd_whose_averages_are_the_wrong_way_round_is_refused() {
-        let store = bare();
-        run("chartbook create Macro --switch", &store);
-        run("chart indicator add macd --book Macro", &store);
-
-        for args in ["--fast 26", "--slow 12", "--fast 30 --slow 10", "--fast 9 --slow 9"] {
-            let out = run(&format!("chart indicator set macd --book Macro {args}"), &store);
-            assert_eq!(out.code, super::super::EXIT_USAGE, "{args}: {}", out.err);
-            assert!(out.err.contains("not below"), "{args}: {}", out.err);
-        }
-
-        let listed = run("chart indicator list --book Macro --json", &store);
-        let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-        assert_eq!(parsed["indicators"][0]["params"]["fast"], 12, "nothing was written");
-        assert_eq!(parsed["indicators"][0]["params"]["slow"], 26);
-
-        // Moving both at once past where either was is fine, as it is for the
-        // overbought and oversold pair: only the pair it ends up with is
-        // judged.
-        let out = run("chart indicator set macd --book Macro --fast 30 --slow 60", &store);
-        assert_eq!(out.code, 0, "{}", out.err);
-    }
-
-    /// A length is a whole number of bars and at least one of them. A float
-    /// cast to an unsigned integer saturates at nought, so `--period -5` used
-    /// to be floored into a period of one and reported as having worked.
-    #[test]
-    fn a_length_that_is_not_a_number_of_bars_is_refused_rather_than_floored() {
-        let store = bare();
-        run("chartbook create Macro --switch", &store);
-        run("chart indicator add bollinger --book Macro", &store);
-        run("chart indicator add macd --book Macro", &store);
-        run("chart indicator add sma --book Macro", &store);
-
-        for (kind, flag) in [
-            ("bollinger", "--period"),
-            ("sma", "--period"),
-            ("macd", "--fast"),
-            ("macd", "--slow"),
-            ("macd", "--signal"),
-        ] {
-            for value in ["0", "-5", "1.5", "lots"] {
-                let out =
-                    run(&format!("chart indicator set {kind} --book Macro {flag} {value}"), &store);
-                assert_eq!(out.code, super::super::EXIT_USAGE, "{flag} {value}: {}", out.err);
-                assert!(out.err.contains("whole number of bars"), "{flag} {value}: {}", out.err);
-            }
-        }
-
-        let listed = run("chart indicator list --book Macro --json", &store);
-        let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-        assert_eq!(parsed["indicators"][0]["params"]["period"], 20, "nothing was written");
-        assert_eq!(parsed["indicators"][2]["params"]["period"], 50);
-    }
-
-    /// Nought deviations is a band on the line, which is useless and defined;
-    /// a negative one and one past the engine's own end are neither.
-    #[test]
-    fn a_band_width_outside_what_a_band_can_be_is_refused() {
-        let store = bare();
-        run("chartbook create Macro --switch", &store);
-        run("chart indicator add bollinger --book Macro", &store);
-
-        assert_eq!(run("chart indicator set bollinger --book Macro --deviations 0", &store).code, 0);
-
-        // A negative nought is the same band as a nought and is inside the
-        // range, so it is not refused — but it is written down as it was
-        // given, and the indicator's own name is built from what is written
-        // down. "BB(20,-0)" is a chart labelled with a figure nobody typed.
-        let out = run("chart indicator set bollinger --book Macro --deviations -0.0", &store);
-        assert_eq!(out.code, 0, "{}", out.err);
-        assert!(out.out.contains("BB(20,0)"), "{}", out.out);
-        let listed = run("chart indicator list --book Macro --json", &store);
-        let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-        let stored = &parsed["indicators"][0]["params"]["bands"][0]["deviations"];
-        assert_eq!(stored.as_f64().map(f64::is_sign_positive), Some(true), "{stored}");
-
-        for value in ["-2", "51", "wide"] {
-            let out =
-                run(&format!("chart indicator set bollinger --book Macro --deviations {value}"), &store);
-            assert_eq!(out.code, super::super::EXIT_USAGE, "{value}: {}", out.err);
-        }
-    }
-
-    /// Session Times is a list of ranges: added by name, changed by number,
-    /// taken away by number, and a colour goes to the range it is said of.
-    #[test]
-    fn session_times_holds_ranges_added_changed_and_removed_by_number() {
-        let store = bare();
-        run("chartbook create Macro --switch", &store);
-        let out = run("chart indicator add session_times --book Macro", &store);
-        assert_eq!(out.code, 0, "{}", out.err);
-        assert!(out.out.contains("Sessions · ETH"), "{}", out.out);
-
-        let out = run(
-            "chart indicator set session_times --book Macro --add-range london --color Blue --shade-alpha 0.1",
-            &store,
-        );
-        assert_eq!(out.code, 0, "{}", out.err);
-        let out = run(
-            "chart indicator set session_times --book Macro --add-range custom --name Lunch --from 12pm --to 1:30pm",
-            &store,
-        );
-        assert_eq!(out.code, 0, "{}", out.err);
-        let listed = run("chart indicator list --book Macro --json", &store);
-        let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-        let ranges = &parsed["indicators"][0]["params"]["ranges"];
-        assert_eq!(ranges[0]["hours"]["type"], "eth");
-        assert!(ranges[0]["color"].is_null(), "ETH kept its muted default");
-        assert_eq!(ranges[1]["name"], "London");
-        assert_eq!(ranges[1]["hours"]["zone"], "Europe/London");
-        assert_eq!(ranges[1]["color"]["name"], "Blue");
-        assert_eq!(ranges[1]["alpha"], 0.1);
-        assert_eq!(ranges[2]["name"], "Lunch");
-        assert_eq!(ranges[2]["hours"], serde_json::json!({"type": "clock", "from": 720, "to": 810}));
-
-        let out = run("chart indicator set session_times --book Macro --range 3 --zone Europe/Madrid", &store);
-        assert_eq!(out.code, 0, "{}", out.err);
-        let out = run("chart indicator set session_times --book Macro --remove-range 2", &store);
-        assert_eq!(out.code, 0, "{}", out.err);
-        let listed = run("chart indicator list --book Macro --json", &store);
-        let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-        let ranges = &parsed["indicators"][0]["params"]["ranges"];
-        assert_eq!(ranges.as_array().map(Vec::len), Some(2));
-        assert_eq!(ranges[1]["hours"]["zone"], "Europe/Madrid");
-
-        for (line, says) in [
-            ("--from 25:00", "time of day"),
-            ("--from 9am", "say which with --range"),
-            ("--range 1 --from 9am", "no hours of its own"),
-            ("--range 9 --shade-alpha 0.1", "no range 9"),
-            ("--add-range tokyo", "invalid value"),
-            ("--add-range eth", "already shaded"),
-            ("--range 2 --zone Mars/Olympus", "not a time zone"),
-        ] {
-            let out = run(&format!("chart indicator set session_times --book Macro {line}"), &store);
-            assert_eq!(out.code, super::super::EXIT_USAGE, "{line}");
-            assert!(out.err.contains(says), "{line}: {}", out.err);
-        }
-        let refused = run("chart indicator add sma --book Macro --add-range eth", &store);
-        assert_eq!(refused.code, super::super::EXIT_USAGE);
-    }
-
-    /// Session shading starts out of the legend and everything else in it,
-    /// and either can be switched.
-    #[test]
-    fn an_indicator_can_be_left_out_of_the_legend() {
-        let store = bare();
-        run("chartbook create Macro --switch", &store);
-        run("chart indicator add sma --book Macro", &store);
-        run("chart indicator add session_times --book Macro", &store);
-        let listed = json_of(&run("chart indicator list --book Macro --json", &store));
-        assert_eq!(listed["indicators"][0]["in_legend"], true);
-        assert_eq!(listed["indicators"][1]["in_legend"], false);
-        let out = run("chart indicator set sma --book Macro --legend off", &store);
-        assert_eq!(out.code, 0, "{}", out.err);
-        run("chart indicator set session_times --book Macro --legend on", &store);
-        let listed = json_of(&run("chart indicator list --book Macro --json", &store));
-        assert_eq!(listed["indicators"][0]["in_legend"], false);
-        assert_eq!(listed["indicators"][1]["in_legend"], true);
-    }
-
-    /// The clock every chart reads is a setting, checked as it is written.
-    #[test]
-    fn the_charts_time_zone_and_format_are_checked_settings() {
-        let store = bare();
-        let out = run("config set chart_time_zone Europe/London", &store);
-        assert_eq!(out.code, 0, "{}", out.err);
-        assert!(out.out.contains("London"), "{}", out.out);
-        assert_eq!(run("config set chart_time_zone exchange", &store).code, 0);
-        let bad = run("config set chart_time_zone London", &store);
-        assert_eq!(bad.code, super::super::EXIT_USAGE);
-        assert!(bad.err.contains("IANA"), "{}", bad.err);
-        assert_eq!(run("config set time_format 12h", &store).code, 0);
-        assert_eq!(run("config set time_format 13h", &store).code, super::super::EXIT_USAGE);
-        assert_eq!(run("config get time_format", &store).out.trim(), "12h");
-    }
-
-    /// How the charts write P&L, and what 1R is worth, are settings checked
-    /// as they are written: money or r, and a positive number, never blank.
-    #[test]
-    fn showing_pnl_in_r_is_a_checked_setting() {
-        let store = bare();
-        let out = run("config set pnl_display r", &store);
-        assert_eq!(out.code, 0, "{}", out.err);
-        assert!(out.out.contains("in R, 1R being 500"), "{}", out.out);
-        assert_eq!(run("config get pnl_display", &store).out.trim(), "r");
-        assert_eq!(run("config set pnl_display R", &store).code, 0);
-        assert_eq!(run("config set pnl_display risk", &store).code, super::super::EXIT_USAGE);
-        let out = run("config set pnl_r_amount 262.5", &store);
-        assert_eq!(out.code, 0, "{}", out.err);
-        assert_eq!(out.out.trim(), "1R is 262.5");
-        assert_eq!(crate::trading::chart_pnl::load(&store), crate::trading::chart_pnl::ChartPnl::R(262.5));
-        for refused in ["0", "-500", "abc", "nan"] {
-            let bad = run(&format!("config set pnl_r_amount -- {refused}"), &store);
-            assert_eq!(bad.code, super::super::EXIT_USAGE, "{refused}");
-            assert!(bad.err.contains("positive number"), "{}", bad.err);
-        }
-        let blank: Vec<String> = ["omacharts", "config", "set", "pnl_r_amount", ""].map(String::from).to_vec();
-        assert_eq!(dispatch(&blank, &store, None, &super::super::Here).code, super::super::EXIT_USAGE);
-        assert_eq!(run("config get pnl_r_amount", &store).out.trim(), "262.5", "kept through the refusals");
-        assert_eq!(run("config set pnl_display money", &store).code, 0);
-        assert_eq!(crate::trading::chart_pnl::load(&store), crate::trading::chart_pnl::ChartPnl::Money);
-    }
-
-    /// What dictation tells the agent besides the words: empty until it is
-    /// written, written whole, read back whole, and cleared by an empty one.
-    #[test]
-    fn the_agent_context_is_set_and_read_like_any_setting() {
-        let store = bare();
-        assert_eq!(run("config get agent_context", &store).out, "\n");
-        assert_eq!(run("config get agent_context --json", &store).out.trim(), r#"{"key":"agent_context","value":""}"#);
-        let set: Vec<String> = ["omacharts", "config", "set", "agent_context", "Use Sonnet.\nKeep it brief."]
-            .map(String::from)
-            .to_vec();
-        let out = dispatch(&set, &store, None, &super::super::Here);
-        assert_eq!(out.code, 0, "{}", out.err);
-        assert_eq!(out.out.trim(), "dictation sends the agent 26 characters of extra context");
-        assert_eq!(run("config get agent_context", &store).out, "Use Sonnet.\nKeep it brief.\n");
-        let json: serde_json::Value = serde_json::from_str(&run("config get agent_context --json", &store).out).unwrap();
-        assert_eq!(json["value"], "Use Sonnet.\nKeep it brief.");
-        let clear: Vec<String> = ["omacharts", "config", "set", "agent_context", ""].map(String::from).to_vec();
-        let out = dispatch(&clear, &store, None, &super::super::Here);
-        assert_eq!(out.code, 0, "{}", out.err);
-        assert_eq!(out.out.trim(), "dictation sends the agent no extra context");
-        assert_eq!(run("config get agent_context", &store).out, "\n");
-    }
-
-    /// The model dictation asks each agent for: the agent's own until one
-    /// is set, kept per agent, and refused for an agent it does not run.
-    #[test]
-    fn the_agent_model_is_set_and_read_per_agent() {
-        let store = bare();
-        assert_eq!(run("config get agent_model.claude", &store).out, "\n");
-        assert_eq!(
-            run("config get agent_model.claude --json", &store).out.trim(),
-            r#"{"key":"agent_model.claude","value":""}"#
-        );
-        let out = run("config set agent_model.claude opus", &store);
-        assert_eq!(out.code, 0, "{}", out.err);
-        assert_eq!(out.out.trim(), "dictation asks Claude Code for opus");
-        assert_eq!(run("config get agent_model.claude", &store).out, "opus\n");
-        assert_eq!(run("config get agent_model.codex", &store).out, "\n");
-        let json: serde_json::Value =
-            serde_json::from_str(&run("config set agent_model.codex gpt-5.5 --json", &store).out).unwrap();
-        assert_eq!(json, serde_json::json!({"key": "agent_model.codex", "value": "gpt-5.5"}));
-        let clear: Vec<String> = ["omacharts", "config", "set", "agent_model.claude", ""].map(String::from).to_vec();
-        let out = dispatch(&clear, &store, None, &super::super::Here);
-        assert_eq!(out.out.trim(), "dictation lets Claude Code use its default model");
-        assert_eq!(run("config get agent_model.claude", &store).out, "\n");
-        let refused = run("config set agent_model.pi big", &store);
-        assert_eq!(refused.code, crate::cli::EXIT_USAGE, "{}", refused.out);
-        assert!(refused.err.contains("cursor-agent"), "{}", refused.err);
-    }
-
-    /// `config themes` lists every theme `config set theme` takes, the
-    /// user's own included, with the one in use marked; and a theme set
-    /// from a terminal reaches the open window at once.
-    #[test]
-    fn the_themes_are_listed_and_one_set_reaches_the_window() {
-        let store = bare();
-        let mine = omacharts_engine::theme::builtin_themes()[0].duplicate("custom-mine", "Mine");
-        store.save_theme(&mine);
-        let listed: Value = serde_json::from_str(&run("config themes --json", &store).out).unwrap();
-        let themes = listed["themes"].as_array().unwrap();
-        let ids: Vec<&str> = themes.iter().map(|theme| theme["id"].as_str().unwrap()).collect();
-        for id in ["midnight", "carbon", "paper", "daylight", "custom-mine"] {
-            assert!(ids.contains(&id), "{id} in {ids:?}");
-        }
-        let active: Vec<&str> = themes.iter().filter(|t| t["active"] == true).map(|t| t["id"].as_str().unwrap()).collect();
-        assert_eq!(active, ["midnight"], "the default without Omarchy");
-        let paper = themes.iter().find(|theme| theme["id"] == "paper").unwrap();
-        assert_eq!((&paper["mode"], &paper["kind"], &paper["follows_desktop"]), (&json!("light"), &json!("shipped"), &json!(false)));
-        assert_eq!(themes.iter().find(|theme| theme["id"] == "custom-mine").unwrap()["kind"], "custom");
-
-        let window = Watching::default();
-        let args: Vec<String> = ["omacharts", "config", "set", "theme", "custom-mine"].map(String::from).to_vec();
-        let outcome = dispatch(&args, &store, Some(&window), &super::super::Here);
-        assert_eq!(outcome.code, 0, "{}", outcome.err);
-        assert!(window.0.borrow().contains(&"theming"), "{:?}", window.0.borrow());
-        let text = run("config themes", &store).out;
-        let marked: Vec<&str> = text.lines().filter(|line| line.starts_with("* ")).collect();
-        assert_eq!(marked.len(), 1, "{text}");
-        assert!(marked[0].starts_with("* custom-mine") && marked[0].contains("Mine (custom, dark)"), "{text}");
-    }
-
-    /// Quietly ignoring a parameter the indicator has no use for would read
-    /// as the command having worked.
-    #[test]
-    fn a_parameter_an_indicator_has_no_use_for_is_refused() {
-        let store = bare();
-        run("chartbook create Macro --switch", &store);
-        let out = run("chart indicator add volume --book Macro --period 50", &store);
-        assert_eq!(out.code, super::super::EXIT_USAGE);
-        assert!(out.err.contains("no period"), "{}", out.err);
-    }
-
-    #[test]
-    fn an_indicator_already_on_a_chart_can_be_reconfigured() {
-        let store = bare();
-        run("chartbook create Macro --switch", &store);
-        run("chart indicator add rsi --book Macro", &store);
-        let out = run("chart indicator set rsi --book Macro --period 21 --overbought 80", &store);
-        assert_eq!(out.code, 0, "{}", out.err);
-
-        let listed = run("chart indicator list --book Macro --json", &store);
-        let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-        assert_eq!(parsed["indicators"][0]["params"]["period"], 21);
-        assert_eq!(parsed["indicators"][0]["params"]["overbought"], 80.0);
-    }
-
-    #[test]
-    fn a_stochastic_takes_its_smoothings_and_a_d_colour_and_nothing_else_does() {
-        let store = bare();
-        run("chartbook create Macro --switch", &store);
-        let out = run("chart indicator add stochastic --book Macro", &store);
-        assert_eq!(out.code, 0, "{}", out.err);
-        assert!(out.out.contains("Stoch(14,3,3)"), "{}", out.out);
-
-        let out = run(
-            "chart indicator set stochastic --book Macro --period 5 --k-smooth 1 \
-             --d-period 5 --overbought 85 --d-color Amber",
-            &store,
-        );
-        assert_eq!(out.code, 0, "{}", out.err);
-        let listed = run("chart indicator list --book Macro --json", &store);
-        let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-        let stoch = &parsed["indicators"][0]["params"];
-        assert_eq!(stoch["period"], 5);
-        assert_eq!(stoch["k_smooth"], 1);
-        assert_eq!(stoch["d_period"], 5);
-        assert_eq!(stoch["overbought"], 85.0);
-        assert_eq!(stoch["d_color"]["name"], "Amber");
-
-        run("chart indicator add rsi --book Macro", &store);
-        let refused = run("chart indicator set rsi --book Macro --d-period 5", &store);
-        assert_ne!(refused.code, 0);
-    }
-
-    /// A level off the strip, or a floor at or above its ceiling, is a band
-    /// the chart cannot draw. The command says so and stores nothing, on an
-    /// indicator being added as much as on one being changed.
-    #[test]
-    fn a_level_off_the_strip_or_a_crossed_pair_is_refused() {
-        let store = bare();
-        run("chartbook create Macro --switch", &store);
-        run("chart indicator add rsi --book Macro", &store);
-        for args in [
-            "--overbought 120",
-            "--oversold -5",
-            "--oversold 75",
-            "--overbought 25",
-            "--overbought 60 --oversold 60",
-        ] {
-            let out = run(&format!("chart indicator set rsi --book Macro {args}"), &store);
-            assert_eq!(out.code, super::super::EXIT_USAGE, "{args}: {}", out.err);
-        }
-        let out = run("chart indicator add stochastic --book Macro --overbought 20 --oversold 80", &store);
-        assert_eq!(out.code, super::super::EXIT_USAGE, "{}", out.err);
-        assert!(out.err.contains("not below"), "{}", out.err);
-
-        let listed = run("chart indicator list --book Macro --json", &store);
-        let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-        let indicators = parsed["indicators"].as_array().unwrap();
-        assert_eq!(indicators.len(), 1, "the refused stochastic was not added");
-        assert_eq!(indicators[0]["params"]["overbought"], 70.0);
-        assert_eq!(indicators[0]["params"]["oversold"], 30.0);
-
-        // Moving both at once past where either was is fine: only the pair
-        // the chart ends up with is judged.
-        let out = run("chart indicator set rsi --book Macro --overbought 25 --oversold 10", &store);
-        assert_eq!(out.code, 0, "{}", out.err);
-    }
-
-    #[test]
-    fn vwap_bands_can_be_turned_on_and_shaded() {
-        let store = bare();
-        run("chartbook create Macro --switch", &store);
-        run("chart indicator add vwap --book Macro --anchor month --bands 1,2 --band-alpha 0.3", &store);
-
-        let listed = run("chart indicator list --book Macro --json", &store);
-        let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-        let bands = parsed["indicators"][0]["params"]["bands"].as_array().unwrap();
-        assert_eq!(bands[0]["enabled"], true);
-        assert_eq!(bands[1]["enabled"], true);
-        assert_eq!(bands[2]["enabled"], false);
-        assert_eq!(bands[0]["fill_alpha"], 0.3);
-    }
-
-    /// The flag takes the whole of what an alpha is, and the figure it is
-    /// given is the figure stored — the help says 0-1 and means it.
-    #[test]
-    fn shading_can_be_asked_for_clear_or_solid() {
-        let store = bare();
-        run("chartbook create Macro --switch", &store);
-        run("chart indicator add vwap --book Macro --bands 1", &store);
-
-        for wanted in ["0", "1"] {
-            let out = run(
-                &format!("chart indicator set vwap --book Macro --band-alpha {wanted}"),
-                &store,
-            );
-            assert_eq!(out.code, 0, "{}", out.err);
-
-            let listed = run("chart indicator list --book Macro --json", &store);
-            let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-            let bands = parsed["indicators"][0]["params"]["bands"].as_array().unwrap();
-            assert_eq!(bands[0]["fill_alpha"], wanted.parse::<f64>().unwrap());
-        }
-
-        // Wider is not anything-goes: past either end, and anything that is
-        // not a figure at all, is still refused rather than quietly brought
-        // back to the nearest end.
-        for refused in ["1.2", "-0.1", "nan", "inf"] {
-            let out = run(
-                &format!("chart indicator set vwap --book Macro --band-alpha {refused}"),
-                &store,
-            );
-            assert_ne!(out.code, 0, "--band-alpha {refused} was accepted");
-        }
-    }
-
-    /// A command that resolved its own target has to say which one it found,
-    /// or nobody can catch it reaching the wrong chart.
-    #[test]
-    fn a_command_names_the_chart_it_acted_on() {
-        let store = bare();
-        run("chartbook create Macro --symbol AAPL --switch", &store);
-        let out = run("chart indicator add rsi --book Macro", &store);
-        assert!(out.out.contains("AAPL"), "{}", out.out);
-        assert!(out.out.contains("Macro"), "{}", out.out);
-    }
-
-    #[test]
-    fn status_says_whether_anything_is_actually_open() {
-        let store = bare();
-        run("chartbook create Macro --symbol AAPL --switch", &store);
-        let out = run("status show --json", &store);
-        let parsed: serde_json::Value = serde_json::from_str(&out.out).unwrap();
-        assert_eq!(parsed["windowOpen"], false, "nothing is running in a test");
-        assert_eq!(parsed["chartbook"], "Macro");
-        assert_eq!(parsed["charts"][0]["target"], "pos:0", "spelled as the other verbs take it");
-    }
-
-    #[test]
-    fn crosshair_syncing_can_be_read_and_set() {
-        let store = bare();
-        assert_eq!(run("chart crosshair off", &store).code, 0);
-        assert_eq!(run("chart crosshair", &store).out.trim(), "off");
-        assert_eq!(run("chart crosshair on", &store).code, 0);
-        assert_eq!(run("chart crosshair", &store).out.trim(), "on");
-    }
-
-    /// The drawing tools are one setting for the window, the one its key
-    /// writes, read back the way the crosshair's is.
-    #[test]
-    fn the_drawing_tools_can_be_read_and_set() {
-        let store = bare();
-        run("chartbook create Macro --switch", &store);
-        assert_eq!(run("chart drawing-tools", &store).out.trim(), "off", "put away out of the box");
-        assert_eq!(run("chart drawing-tools on", &store).code, 0);
-        assert_eq!(run("chart drawing-tools", &store).out.trim(), "on");
-        assert!(store.setting_bool(SHOW_DRAWING_TOOLS, false));
-        let status: Value = serde_json::from_str(&run("status show --json", &store).out).unwrap();
-        assert_eq!(status["drawingTools"], json!(true));
-        assert_eq!(run("chart drawing-tools off", &store).code, 0);
-        assert_eq!(run("chart drawing-tools --json", &store).out.trim(), r#"{"drawingTools":false}"#);
-    }
-
-    /// Whether the sidebar is out is kept with each chartbook, and read
-    /// back wherever a chartbook is described.
-    #[test]
-    fn a_chartbooks_sidebar_can_be_read_and_set() {
-        let store = bare();
-        run("chartbook create Macro --switch", &store);
-        run("chartbook create Rates", &store);
-        assert_eq!(run("chartbook sidebar --book Macro", &store).out.trim(), "on", "out out of the box");
-        assert_eq!(run("chartbook sidebar off --book Rates", &store).code, 0);
-        assert_eq!(run("chartbook sidebar --book Rates", &store).out.trim(), "off");
-        assert_eq!(run("chartbook sidebar --book Macro", &store).out.trim(), "on", "one chartbook's alone");
-
-        let shown: Value = serde_json::from_str(&run("chartbook show Rates --json", &store).out).unwrap();
-        assert_eq!(shown["sidebar"], json!(false));
-        let listed: Value = serde_json::from_str(&run("chartbook list --json", &store).out).unwrap();
-        let sidebars: Vec<&Value> = listed["chartbooks"].as_array().unwrap().iter().map(|b| &b["sidebar"]).collect();
-        assert_eq!(sidebars, vec![&json!(true), &json!(false)]);
-        let status: Value = serde_json::from_str(&run("status show --json", &store).out).unwrap();
-        assert_eq!(status["sidebar"], json!(true), "the open chartbook's");
-
-        // "The open one" needs a window to be open in.
-        assert_eq!(run("chartbook sidebar off", &store).code, crate::cli::EXIT_NO_WINDOW);
-    }
-
-    /// With a window open, the open chartbook's sidebar and the drawing
-    /// tools are put out or away by the window, as a click would, and
-    /// nothing is rebuilt after it. Another chartbook's is written down, and
-    /// the window reads it back so its next save keeps it.
-    #[test]
-    fn the_window_shows_and_hides_its_sidebars_itself() {
-        let store = bare();
-        run("chartbook create Macro --switch", &store);
-        run("chartbook create Rates", &store);
-        let line = |text: &str| -> Vec<String> {
-            std::iter::once("omacharts".to_string()).chain(text.split_whitespace().map(String::from)).collect()
-        };
-
-        let window = Watching::default();
-        assert_eq!(dispatch(&line("chartbook sidebar off"), &store, Some(&window), &super::super::Here).code, 0);
-        assert_eq!(*window.0.borrow(), vec!["flush", "sidebar off"]);
-
-        let window = Watching::default();
-        assert_eq!(dispatch(&line("chartbook sidebar off --book Rates"), &store, Some(&window), &super::super::Here).code, 0);
-        assert_eq!(*window.0.borrow(), vec!["flush", "workspace"]);
-        assert_eq!(run("chartbook sidebar --book Rates", &store).out.trim(), "off");
-
-        let window = Watching::default();
-        assert_eq!(dispatch(&line("chart drawing-tools on"), &store, Some(&window), &super::super::Here).code, 0);
-        assert_eq!(*window.0.borrow(), vec!["tools on"]);
-    }
-
-    #[test]
-    fn sizes_are_read_the_way_people_write_them() {
-        assert_eq!(parse_bytes("1GB"), Some(1024 * 1024 * 1024));
-        assert_eq!(parse_bytes("512 MB"), Some(512 * 1024 * 1024));
-        assert_eq!(parse_bytes("nonsense"), None);
-        assert_eq!(parse_bytes("0"), None, "a cache of nothing is not a limit");
-    }
-
-    /// A chart's title is its own: set, listed, cleared with a blank one,
-    /// and not handed on to the half a split makes.
-    #[test]
-    fn a_chart_is_titled_by_a_command_and_untitled_by_a_blank_one() {
-        let store = bare();
-        run("chartbook create Macro --symbol AAPL --switch", &store);
-        let listed = |store: &Store| -> serde_json::Value {
-            serde_json::from_str(&run("chart list --book Macro --json", store).out).unwrap()
-        };
-        assert_eq!(listed(&store)["charts"][0]["title"], Value::Null);
-        let args: Vec<String> = ["omacharts", "chart", "set", "--book", "Macro", "--title", "  Rates   desk "]
-            .into_iter()
-            .map(String::from)
-            .collect();
-        let out = dispatch(&args, &store, None, &super::super::Here);
-        assert_eq!(out.code, 0, "{}", out.err);
-        assert!(out.out.contains("title \"Rates desk\""), "{}", out.out);
-        assert_eq!(listed(&store)["charts"][0]["title"], "Rates desk");
-        let text = run("chart list --book Macro", &store).out;
-        assert!(text.contains("\"Rates desk\""), "{text}");
-
-        assert_eq!(run("chart split horizontal --book Macro", &store).code, 0);
-        let charts = listed(&store)["charts"].clone();
-        assert_eq!(charts.as_array().map(Vec::len), Some(2));
-        assert_eq!(charts.as_array().unwrap().iter().filter(|c| c["title"] == "Rates desk").count(), 1);
-
-        let args: Vec<String> =
-            ["omacharts", "chart", "set", "--book", "Macro", "--chart", "pos:0", "--title", ""].into_iter().map(String::from).collect();
-        let out = dispatch(&args, &store, None, &super::super::Here);
-        assert_eq!(out.code, 0, "{}", out.err);
-        assert!(out.out.contains("untitled"), "{}", out.out);
-        assert!(listed(&store)["charts"].as_array().unwrap().iter().all(|c| c["title"].is_null()));
-    }
-
-    /// How thick OHLC bars are drawn is a chart's own, from one pixel to
-    /// four, and a default for new charts; a chart written before it could
-    /// be reads as two. A figure out of range is refused, not clamped.
-    #[test]
-    fn ohlc_thickness_is_set_on_a_chart_and_as_a_default_within_its_range() {
-        let store = bare();
-        run("chartbook create Macro --symbol AAPL --switch", &store);
-        let listed = |store: &Store| -> serde_json::Value {
-            serde_json::from_str(&run("chart list --book Macro --json", store).out).unwrap()
-        };
-        assert_eq!(listed(&store)["charts"][0]["ohlc_thickness"], json!(2));
-        let out = run("chart set --book Macro --style ohlc --thickness 3", &store);
-        assert_eq!(out.code, 0, "{}", out.err);
-        assert!(out.out.contains("OHLC bars 3px"), "{}", out.out);
-        assert_eq!(listed(&store)["charts"][0]["ohlc_thickness"], json!(3));
-        for wrong in ["0", "5", "1.5", "thick"] {
-            let out = run(&format!("chart set --book Macro --thickness {wrong}"), &store);
-            assert_eq!(out.code, crate::cli::EXIT_USAGE, "{wrong}");
-            assert_eq!(run(&format!("config set ohlc_thickness {wrong}"), &store).code, crate::cli::EXIT_USAGE, "{wrong}");
-        }
-        assert_eq!(listed(&store)["charts"][0]["ohlc_thickness"], json!(3));
-        assert_eq!(run("config set ohlc_thickness 4", &store).code, 0);
-        assert_eq!(crate::chart_defaults::ChartDefaults::load(&store).ohlc_thickness, 4);
-    }
-
-    /// `red-up` and `hollow` are what a script wrote when those looks were
-    /// schemes of their own: each still reaches every chart, as vivid bars
-    /// with that switch on, and the answer says so.
-    #[test]
-    fn red_up_and_hollow_are_still_answered_as_vivid_bars_with_the_switch_on_everywhere() {
-        let store = bare();
-        run("chartbook create Macro --symbol AAPL --switch", &store);
-        run("chart split horizontal --book Macro", &store);
-        let out = run("config bars red-up", &store);
-        assert_eq!(out.code, 0, "{}", out.err);
-        assert_eq!(run("config bars", &store).out.trim(), "vivid, swapped");
-        assert_eq!(run("config get bar_scheme", &store).out.trim(), "theme");
-        assert_eq!(run("config get swap_colours", &store).out.trim(), "1");
-        assert_eq!(run("config bars hollow", &store).code, 0);
-        assert_eq!(run("config bars", &store).out.trim(), "vivid, hollow, swapped");
-        assert_eq!(run("config get hollow_up", &store).out.trim(), "1");
-        let read: serde_json::Value = serde_json::from_str(&run("config bars --json", &store).out).unwrap();
-        assert_eq!((&read["bars"], &read["hollow_up"], &read["swapped"]), (&json!("vivid"), &json!(true), &json!(true)));
-        let listed: serde_json::Value = serde_json::from_str(&run("chart list --book Macro --json", &store).out).unwrap();
-        for chart in listed["charts"].as_array().unwrap() {
-            assert_eq!((&chart["colouring"], &chart["hollow_up"], &chart["swapped"]), (&json!("theme"), &json!(true), &json!(true)));
-        }
-        assert_eq!(run("config bars red-up", &store).out.trim(), "bars were already red-up");
-        assert_eq!(run("config bars hollow", &store).out.trim(), "bars were already hollow");
-
-        // The switches stay on through the other answers: they are switches
-        // over the palette, not palettes; and the palette remembered is
-        // still the one somebody picked.
-        assert_eq!(run("config bars monochrome", &store).code, 0);
-        assert_eq!(run("config bars", &store).out.trim(), "monochrome, hollow, swapped");
-        assert_eq!(run("config bars coloured", &store).code, 0);
-        assert_eq!(run("config get bar_scheme", &store).out.trim(), "theme");
-        assert_eq!(run("config set swap_colours off", &store).code, 0);
-        assert_eq!(run("config set hollow_up off", &store).code, 0);
-        assert_eq!(run("config bars", &store).out.trim(), "vivid");
-        // An older version's setting reads the same way.
-        store.set_setting(crate::theming::SETTING_BARS, omacharts_engine::theme::THEME_RED_UP_ID);
-        assert_eq!(run("config bars", &store).out.trim(), "vivid, swapped");
-        store.set_setting(crate::theming::SETTING_BARS, omacharts_engine::theme::THEME_HOLLOW_ID);
-        assert_eq!(run("config bars", &store).out.trim(), "vivid, hollow");
-    }
-
-    #[test]
-    fn a_chart_wears_the_two_switches_on_its_own() {
-        let store = bare();
-        run("chartbook create Macro --symbol AAPL --switch", &store);
-        run("chart split horizontal --book Macro", &store);
-        let out = run("chart set --book Macro --chart pos:1 --swap-colours on --hollow-up on", &store);
-        assert_eq!(out.code, 0, "{}", out.err);
-        assert!(out.out.contains("swapped") && out.out.contains("hollow"), "{}", out.out);
-        let listed = |store: &Store| -> serde_json::Value {
-            serde_json::from_str(&run("chart list --book Macro --json", store).out).unwrap()
-        };
-        let charts = listed(&store);
-        assert_eq!((&charts["charts"][0]["swapped"], &charts["charts"][0]["hollow_up"]), (&json!(false), &json!(false)));
-        assert_eq!((&charts["charts"][1]["swapped"], &charts["charts"][1]["hollow_up"]), (&json!(true), &json!(true)));
-        assert_eq!(run("chart set --book Macro --chart pos:1 --swap-colours off --hollow-up off", &store).code, 0);
-        let charts = listed(&store);
-        assert_eq!((&charts["charts"][1]["swapped"], &charts["charts"][1]["hollow_up"]), (&json!(false), &json!(false)));
-        assert_ne!(run("chart set --book Macro --chart pos:1 --swap-colours sideways", &store).code, 0);
-        assert_ne!(run("chart set --book Macro --chart pos:1 --hollow-up maybe", &store).code, 0);
-
-        // The schemes a released version offered for the looks are the
-        // palette with that switch on, for this chart.
-        assert_eq!(run("chart set --book Macro --chart pos:0 --colouring theme-hollow", &store).code, 0);
-        assert_eq!(run("chart set --book Macro --chart pos:1 --colouring theme-red-up", &store).code, 0);
-        let charts = listed(&store);
-        assert_eq!((&charts["charts"][0]["colouring"], &charts["charts"][0]["hollow_up"]), (&json!("theme"), &json!(true)));
-        assert_eq!((&charts["charts"][1]["colouring"], &charts["charts"][1]["swapped"]), (&json!("theme"), &json!(true)));
-        // And a chart stored by that version, which named the look as its
-        // colouring, is read the same way.
-        let mut workspace = charts::Workspace::load(&store);
-        workspace.set_on_every_pane("colouring", json!("theme-hollow"));
-        workspace.each_pane_mut(|pane| {
-            if let Some(pane) = pane.as_object_mut() {
-                pane.remove("hollow_up");
-            }
-        });
-        workspace.save(&store);
-        assert_eq!(listed(&store)["charts"][0]["hollow_up"], true);
-    }
-
-    #[test]
-    fn bars_can_be_soft_or_quiet_on_every_chart_and_get_the_colour_back() {
-        let store = bare();
-        assert_eq!(run("config bars soft", &store).code, 0);
-        assert_eq!(run("config bars", &store).out.trim(), "soft");
-        assert_eq!(run("config get bar_scheme", &store).out.trim(), "theme-soft");
-        assert_eq!(run("config bars quiet", &store).code, 0);
-        assert_eq!(run("config bars", &store).out.trim(), "quiet");
-        assert_eq!(run("config get bar_scheme", &store).out.trim(), "theme-quiet");
-        assert_eq!(run("config bars vivid", &store).code, 0);
-        assert_eq!(run("config bars", &store).out.trim(), "vivid");
-        assert_eq!(run("config get bar_scheme", &store).out.trim(), "theme");
-    }
-
-    #[test]
-    fn bars_can_lose_their_colour_and_get_the_same_scheme_back() {
-        let store = bare();
-        run("config set bar_scheme theme-soft", &store);
-        assert_eq!(run("config bars", &store).out.trim(), "soft");
-
-        assert_eq!(run("config bars monochrome", &store).code, 0);
-        assert_eq!(run("config bars", &store).out.trim(), "monochrome");
-        assert_eq!(run("config get bar_scheme", &store).out.trim(), "theme-mono");
-
-        // Soft carries the direction in colour, so it is what comes back.
-        assert_eq!(run("config bars coloured", &store).code, 0);
-        assert_eq!(
-            run("config get bar_scheme", &store).out.trim(),
-            "theme",
-            "coloured is vivid, whatever palette was left"
-        );
-        run("config set bar_scheme theme", &store);
-        assert_eq!(run("config bars quiet", &store).code, 0);
-        assert_eq!(run("config bars vivid", &store).code, 0);
-        assert_eq!(run("config get bar_scheme", &store).out.trim(), "theme");
-    }
-
-    #[test]
-    fn a_chart_is_focused_by_its_position_as_well_as_by_its_id() {
-        let store = bare();
-        run("chartbook create Macro --symbol AAPL --switch", &store);
-        run("chart split horizontal --book Macro", &store);
-        run("chart set --book Macro --chart pos:1 --symbol NVDA", &store);
-
-        let out = run("chart focus pos:0 --book Macro", &store);
-        assert_eq!(out.code, 0, "{}", out.err);
-        assert!(out.out.contains("pos:0"), "it has to name what it focused: {}", out.out);
-        assert!(out.out.contains("AAPL"), "{}", out.out);
-
-        let listed = run("chart list --book Macro --json", &store);
-        let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-        assert_eq!(parsed["charts"][0]["id"], 1);
-    }
-
-    /// Joining a group takes the symbol the group shows, from any chartbook.
-    /// A group nobody is in yet keeps the symbol of the chart that joins.
-    #[test]
-    fn a_chart_joining_a_group_takes_what_the_group_shows() {
-        let store = bare();
-        ok("chartbook create Macro --symbol AAPL --switch", &store);
-        ok("chart split horizontal --book Macro", &store);
-        ok("chart set --book Macro --chart pos:1 --symbol NVDA", &store);
-        ok("chartbook create Chips --symbol MU", &store);
-
-        let first = ok("chart set --book Chips --chart pos:0 --link 3", &store);
-        assert!(!first.contains("now showing"), "a group of one keeps its symbol: {first}");
-        let joined = ok("chart set --book Macro --chart pos:1 --link 3", &store);
-        assert!(joined.contains("on Group 3, now showing MU"), "it has to say what it took: {joined}");
-        let macro_book = json_of(&run("chart list --book Macro --json", &store));
-        assert_eq!(macro_book["charts"][1]["symbol"], "MU");
-        assert_eq!(macro_book["charts"][1]["link"], "3");
-        assert_eq!(macro_book["charts"][0]["symbol"], "AAPL", "a chart on none is left alone");
-    }
-
-    /// A symbol given to a chart in a group moves the whole group, in every
-    /// chartbook; given alongside joining one, the group moves to it.
-    #[test]
-    fn a_group_moves_together_in_every_chartbook() {
-        let store = bare();
-        ok("chartbook create Macro --symbol AAPL --switch", &store);
-        ok("chart split horizontal --book Macro", &store);
-        ok("chartbook create Chips --symbol MU", &store);
-        ok("chart set --book Macro --chart pos:0 --link 1", &store);
-        ok("chart set --book Chips --chart pos:0 --link 1", &store);
-
-        let moved = ok("chart set --book Macro --chart pos:0 --symbol NVDA", &store);
-        assert!(moved.contains("1 other chart in Group 1 now shows NVDA"), "{moved}");
-        assert_eq!(symbols_of(&store, "Chips"), ["NVDA"]);
-        assert_eq!(symbols_of(&store, "Macro")[1], "AAPL", "the chart on none stayed");
-
-        let led = ok("chart set --book Macro --chart pos:1 --symbol AMD --link 1", &store);
-        assert!(led.contains("2 other charts in Group 1 now show AMD"), "{led}");
-        assert_eq!(symbols_of(&store, "Chips"), ["AMD"]);
-        assert_eq!(symbols_of(&store, "Macro"), ["AMD", "AMD"]);
-    }
-
-    /// Re-stating the group a chart is on moves nothing, and leaving one
-    /// leaves the charts still in it as they were.
-    #[test]
-    fn re_stating_or_leaving_a_group_moves_nobody() {
-        let store = bare();
-        ok("chartbook create Macro --symbol AAPL --switch", &store);
-        ok("chart split horizontal --book Macro", &store);
-        ok("chart set --book Macro --chart pos:0 --link 4", &store);
-        ok("chart set --book Macro --chart pos:1 --link 4", &store);
-        ok("chart set --book Macro --chart pos:1 --link unlinked --symbol TSM", &store);
-        assert_eq!(symbols_of(&store, "Macro"), ["AAPL", "TSM"]);
-        ok("chart set --book Macro --chart pos:0 --link 4", &store);
-        assert_eq!(symbols_of(&store, "Macro"), ["AAPL", "TSM"]);
-        let listed = run("chart list --book Macro", &store);
-        assert!(listed.out.contains("Group 4") && listed.out.contains("unlinked"), "{}", listed.out);
-    }
-
-    /// Every group a command sets is the one it reads back, and a group that
-    /// does not exist is refused.
     #[test]
     fn a_charts_group_can_be_set_and_read_back() {
         let store = bare();
@@ -12645,12 +10603,13 @@ mod tests {
         }
     }
 
-    /// A split goes on the group of the list beside the book, or with that
-    /// list on none, on the group of the chart it was split from.
+    /// A split goes on the group of the book's rail, or with that rail on
+    /// none, on the group of the chart it was split from.
     #[test]
-    fn a_split_goes_on_the_lists_group_or_on_its_sources() {
+    fn a_split_goes_on_the_rails_group_or_on_its_sources() {
         let store = bare();
         ok("chartbook create Macro --symbol AAPL --switch", &store);
+        ok("chartbook link unlinked Macro", &store);
         ok("chart set --book Macro --chart pos:0 --link 5", &store);
         ok("chart split horizontal --book Macro", &store);
         let listed = json_of(&run("chart list --book Macro --json", &store));
@@ -12658,7 +10617,7 @@ mod tests {
 
         ok("chartbook create Chips --symbol MU", &store);
         ok("chart set --book Chips --chart pos:0 --link 2", &store);
-        ok("watchlist link Default 2", &store);
+        ok("rail link 2 --book Macro", &store);
         let split = ok("chart split horizontal --book Macro --chart pos:0", &store);
         assert!(split.contains("on Group 2 showing MU"), "{split}");
         // Listed as written down, the newest last.
@@ -12678,7 +10637,9 @@ mod tests {
         ok("chartbook create Chips --symbol MU", &store);
 
         let linked = ok("chartbook link 2 Chips", &store);
-        assert_eq!(linked, "linked every chart in \"Chips\" to Group 2, showing MU\n");
+        assert_eq!(linked, "linked every chart in \"Chips\" and its rail to Group 2, showing MU\n");
+        let chips = Workspace::load(&store).find("Chips").unwrap();
+        assert_eq!(links::rail_of(&Workspace::load(&store).books()[chips]), LinkGroup::Group(2), "the rail with them");
         let linked = ok("chartbook link 2 Macro", &store);
         assert!(linked.contains("showing MU"), "{linked}");
         assert_eq!(symbols_of(&store, "Macro"), ["MU", "MU"]);
@@ -12688,8 +10649,8 @@ mod tests {
         assert_eq!(symbols_of(&store, "Macro"), ["MU", "MU"], "unlinking moves nothing");
     }
 
-    /// A watchlist is linked to a group or to none, and `links` lists every
-    /// group in use with what it shows and who is in it.
+    /// A rail is linked to a group or to none, and `links` lists every group
+    /// in use with what it shows and who is in it, rails by chartbook.
     #[test]
     fn links_lists_every_group_in_use() {
         let store = bare();
@@ -12697,23 +10658,26 @@ mod tests {
         ok("chartbook create Macro --symbol AAPL --switch", &store);
         ok("chart split horizontal --book Macro", &store);
         ok("chartbook link 3 Macro", &store);
-        let said = ok("watchlist link Default 3", &store);
-        assert!(said.contains("\"Default\" is linked to Group 3"), "{said}");
-        // Made beside the list the chartbook on screen shows, on its group.
+        let said = ok("rail link 3 --book Macro", &store);
+        assert!(said.contains("rail of chartbook \"Macro\" is linked to Group 3"), "{said}");
+        // A watchlist has no group of its own now.
         let made = ok("watchlist create Semis", &store);
-        assert!(made.ends_with("linked to Group 3\n"), "{made}");
+        assert!(!made.contains("Group"), "{made}");
+        ok("chartbook create Chips --symbol AAPL --watchlist Semis", &store);
 
         let listed = ok("links", &store);
         assert!(listed.starts_with("Group 3  Violet #"), "{listed}");
-        assert!(listed.contains("AAPL") && listed.contains("Macro: pos:0 pos:1") && listed.contains("\"Default\""), "{listed}");
+        assert!(listed.contains("AAPL") && listed.contains("Macro: pos:0 pos:1"), "{listed}");
+        assert!(listed.contains("rails: \"Macro\", \"Chips\""), "{listed}");
         let parsed = json_of(&run("links list --json", &store));
         assert_eq!(parsed["groups"][0]["group"], 3);
         assert_eq!(parsed["groups"][0]["symbol"], "AAPL");
-        assert_eq!(parsed["groups"][0]["charts"].as_array().unwrap().len(), 2);
-        assert_eq!(parsed["groups"][0]["watchlists"][0], "Default");
-        assert_eq!(parsed["groups"][0]["watchlists"][1], "Semis");
-        ok("watchlist link Default unlinked", &store);
-        assert_eq!(json_of(&run("links list --json", &store))["groups"][0]["watchlists"], json!(["Semis"]));
+        assert_eq!(parsed["groups"][0]["charts"].as_array().unwrap().len(), 3);
+        assert_eq!(parsed["groups"][0]["rails"], json!([{"chartbook": "Macro"}, {"chartbook": "Chips"}]));
+        ok("rail link unlinked --book Macro", &store);
+        assert_eq!(json_of(&run("links list --json", &store))["groups"][0]["rails"], json!([{"chartbook": "Chips"}]));
+        // With no window open, the chartbook showing is not to be guessed.
+        assert_eq!(run("rail link 2", &store).code, super::super::EXIT_NO_WINDOW);
     }
 
     /// Which list the rail shows is written down against whichever book was
@@ -13859,6 +11823,7 @@ mod tests {
     fn a_drawing_is_on_the_symbol_not_the_chart() {
         let store = bare();
         run("chartbook create Macro --symbol AAPL --switch", &store);
+        run("chartbook link unlinked Macro", &store);
         run("chart split vertical --book Macro", &store);
         run("chart set --book Macro --chart pos:1 --symbol NVDA", &store);
 

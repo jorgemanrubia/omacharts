@@ -762,6 +762,7 @@ mod tests {
             watchlist: Some(4),
             sidebar_shown: Some(false),
             sidebar_width: Some(330),
+            rail_link: Some(LinkGroup::Group(3)),
             maximized: None,
             book_template: None,
         };
@@ -912,6 +913,7 @@ mod tests {
             watchlist: None,
             sidebar_shown: None,
             sidebar_width: None,
+            rail_link: None,
             maximized: None,
             book_template: None,
         }
@@ -1379,6 +1381,7 @@ mod tests {
             watchlist,
             sidebar_shown: None,
             sidebar_width: None,
+            rail_link: None,
             maximized: None,
             book_template: None,
         }
@@ -2552,16 +2555,16 @@ mod link_group_tests {
         pane.instrument.borrow().as_ref().map(|i| i.symbol.clone()).unwrap_or_default()
     }
 
-    /// The window's own first chart is a new chart: on the group of the
-    /// list beside it, which a fresh store has on Group 1. A split goes on
-    /// the list's group too, and a rail click moves both.
+    /// The window's own first chart is a new chart: on the group of its
+    /// chartbook's rail, which a fresh window has on Group 1. A split goes
+    /// on the rail's group too, and a rail click moves both.
     #[test]
-    fn new_charts_go_on_the_lists_group_and_a_click_moves_them() {
+    fn new_charts_go_on_the_rails_group_and_a_click_moves_them() {
         crate::ui::on_gtk(|| {
             let store = Rc::new(Store::memory().expect("a store"));
             let window = bare_window(&store);
             let find = |symbol: &str| window.index.find(symbol, None).expect(symbol);
-            assert_eq!(window.rail_group(), LinkGroup::Group(1), "every list comes on Group 1");
+            assert_eq!(window.rail_group(), LinkGroup::Group(1), "a fresh rail is on Group 1");
             let first = window.focused_pane();
             assert_eq!(first.group(), LinkGroup::Group(1));
             window.show(find("SPY"));
@@ -2577,7 +2580,7 @@ mod link_group_tests {
             assert!(window.show_from_rail(find("DIA")));
             assert_eq!((shown(&first), shown(&second)), ("DIA".into(), "QQQ".into()));
 
-            // A list on none moves nothing at all.
+            // A rail on none moves nothing at all.
             window.set_rail_group(LinkGroup::Unlinked);
             assert!(!window.show_from_rail(find("SPY")));
             assert_eq!((shown(&first), shown(&second)), ("DIA".into(), "QQQ".into()));
@@ -2639,6 +2642,7 @@ mod link_group_tests {
             let panes = window.panes.borrow().clone();
             assert!(panes.iter().all(|pane| pane.group() == LinkGroup::Group(5) && shown(pane) == "QQQ"));
             assert_eq!(window.book_group(), Some(LinkGroup::Group(5)));
+            assert_eq!(window.rail_group(), LinkGroup::Group(5), "its rail with them");
 
             // Linked from the keyboard, one chart at a time: 0 is none.
             window.link_by_key(0);
@@ -2649,6 +2653,36 @@ mod link_group_tests {
             window.step_link_group(true);
             window.step_link_group(true);
             assert_eq!(window.focused_pane().group(), LinkGroup::Group(10), "round Unlinked to the last");
+        });
+    }
+
+    /// The group is the rail's, kept with its chartbook: showing another
+    /// list keeps it, a new chartbook starts on the group of the rail it was
+    /// made beside, and each chartbook's rail comes back on its own.
+    #[test]
+    fn a_rail_keeps_its_group_with_its_chartbook() {
+        crate::ui::on_gtk(|| {
+            let store = Rc::new(Store::memory().expect("a store"));
+            let window = bare_window(&store);
+            window.set_rail_group(LinkGroup::Group(4));
+            let semis = store.add_watchlist("Semis").expect("a list");
+            window.show_watchlist(semis);
+            assert_eq!(window.rail_group(), LinkGroup::Group(4), "another list, the same group");
+
+            window.open_chartbook("Other", None, None);
+            assert_eq!(window.rail_group(), LinkGroup::Group(4), "made beside a rail on Group 4");
+            assert_eq!(window.focused_pane().group(), LinkGroup::Group(4));
+            window.set_rail_group(LinkGroup::Unlinked);
+            window.activate_book(0);
+            assert_eq!(window.rail_group(), LinkGroup::Group(4), "each book its own rail");
+            window.activate_book(1);
+            assert_eq!(window.rail_group(), LinkGroup::Unlinked);
+
+            // One that is not on screen, linked as a command links it.
+            assert!(window.link_rail_of(0, LinkGroup::Group(6)));
+            assert!(!window.link_rail_of(9, LinkGroup::Group(6)));
+            window.activate_book(0);
+            assert_eq!(window.rail_group(), LinkGroup::Group(6));
         });
     }
 }
@@ -4820,8 +4854,8 @@ pub(crate) const SETTING_TIMEFRAMES: &str = "timeframes";
 pub enum NotShown {
     /// No watchlist holds the symbol, or not the one asked for.
     Unlisted,
-    /// The list holds it, and is linked to no group, so a click in it moves
-    /// no chart. The list, by name.
+    /// The list holds it, and the rail showing it is linked to no group, so
+    /// a click in it moves no chart. The rail's chartbook, by name.
     Unlinked(String),
 }
 
@@ -5179,6 +5213,13 @@ struct Chartbook {
     sidebar_shown: Option<bool>,
     #[serde(default)]
     sidebar_width: Option<i32>,
+    /// The link group the rail's clicks move, or none: the rail's own, kept
+    /// with the book beside the list it shows rather than with the list, so
+    /// one list can drive Group 1 in one window and Group 2 in another, and
+    /// showing another list keeps it. `None` in a book written before rails
+    /// had groups, which reads as [`crate::links::FIRST_RAIL`].
+    #[serde(default)]
+    rail_link: Option<LinkGroup>,
     /// The chart that had the window to itself, by the same id `focused`
     /// uses. `None` when none did — and in every book written before this
     /// was remembered, which come back showing the whole arrangement.
@@ -5203,6 +5244,7 @@ impl Chartbook {
             watchlist: None,
             sidebar_shown: None,
             sidebar_width: None,
+            rail_link: None,
             maximized: None,
             book_template: None,
         }
@@ -5799,6 +5841,9 @@ pub struct Window {
     /// because the handle only means anything once the window has been laid
     /// out — and a chartbook gets written down at moments when it has not.
     sidebar_width: Cell<i32>,
+    /// The group the rail of the chartbook on screen is linked to: see
+    /// `Chartbook::rail_link`.
+    rail_link: Cell<LinkGroup>,
     /// A width has been put back, so what the handle says from here on is
     /// somebody's choice rather than a guess from a window with no size yet.
     sidebar_placed: Cell<bool>,
@@ -6003,6 +6048,7 @@ impl Window {
             corner: RefCell::new(None),
             watchlist_toggle: RefCell::new(None),
             sidebar_width: Cell::new(DEFAULT_SIDEBAR_WIDTH),
+            rail_link: Cell::new(crate::links::FIRST_RAIL),
             sidebar_placed: Cell::new(false),
             sidebar_laid: Cell::new(0),
             clock_settings: Cell::new(None),
@@ -6038,10 +6084,10 @@ impl Window {
         // second route to the same state is a second route that can forget.
         let saver = this.clone();
         watchlist.connect_switched(move || {
-            // The list it is now showing wears its group, and points at what
-            // that group shows rather than moving it. Being shown a list is
-            // not picking a symbol, and a rail that led here would move
-            // charts for a glance at a list.
+            // The rail keeps its group whichever list it shows, and points
+            // at what that group shows in the list it shows now rather than
+            // moving it. Being shown a list is not picking a symbol, and a
+            // rail that led here would move charts for a glance at a list.
             saver.sync_rail_link();
             saver.save_soon();
         });
@@ -6189,7 +6235,7 @@ impl Window {
         // symbols outside the curated half.
         if !this.restore_workspace() {
             // The one chart there is is a new chart, and goes on the group
-            // of the list beside it like any other.
+            // of its chartbook's rail like any other.
             this.draw_group(&this.focused_pane(), this.rail_group());
             this.restore_last_symbol();
         }
@@ -6849,8 +6895,8 @@ impl Window {
         // divided into, so this is where maximizing ends.
         self.maximized.set(None);
         let from = self.focused_pane();
-        // A new chart: on the group of the list beside it, or with that list
-        // on none, on the group of the chart it was split from.
+        // A new chart: on the group of its chartbook's rail, or with the
+        // rail on none, on the group of the chart it was split from.
         let group = crate::links::for_new_chart(self.rail_group(), Some(from.group()));
         let added = self.new_pane(
             from.timeframe.get(),
@@ -7400,8 +7446,8 @@ impl Window {
         self.save_workspace();
     }
 
-    /// Put every chart in the chartbook on screen on `group`, or on none:
-    /// the tab's *Link all charts to group…*.
+    /// Put every chart in the chartbook on screen on `group`, or on none,
+    /// and its rail with them: the tab's *Link all charts to group…*.
     ///
     /// A group that already has charts brings them all to its symbol, which
     /// is how a window becomes the NQ window in one step. A group with none
@@ -7416,6 +7462,7 @@ impl Window {
                 self.show_in(pane, instrument.clone());
             }
         }
+        self.rail_link.set(group);
         self.sync_chart_actions(&self.focused_pane());
         self.sync_rail_link();
         self.save_workspace();
@@ -7457,23 +7504,45 @@ impl Window {
         self.watchlist.borrow().as_ref().is_some_and(|rail| rail.has_focus())
     }
 
-    /// Link the watchlist the rail shows to `group`, or to none. Nothing
-    /// moves: a list sends its clicks to a group, and the next click is
-    /// what moves it. The rail points at what the group shows.
+    /// Link the rail of the chartbook on screen to `group`, or to none.
+    /// Nothing moves: a rail sends its clicks to a group, and the next click
+    /// is what moves it. The rail points at what the group shows.
     pub fn set_rail_group(self: &Rc<Self>, group: LinkGroup) {
-        let Some(list) = self.watchlist.borrow().as_ref().map(|rail| rail.active_watchlist()) else { return };
-        self.store.set_watchlist_group(list, group);
+        if self.rail_link.replace(group) == group {
+            return;
+        }
         self.sync_rail_link();
+        self.save_workspace();
     }
 
-    /// The group the watchlist the rail shows is linked to.
+    /// Link the rail of chartbook `at` to `group`: the one on screen as its
+    /// dot would, and another written into the book for when it is opened.
+    /// `false` when there is no such chartbook.
+    pub fn link_rail_of(self: &Rc<Self>, at: usize, group: LinkGroup) -> bool {
+        if at == self.active.get() {
+            self.set_rail_group(group);
+            return true;
+        }
+        let found = match self.books.borrow_mut().get_mut(at) {
+            Some(book) => {
+                book.rail_link = Some(group);
+                true
+            }
+            None => false,
+        };
+        if found {
+            self.save_workspace();
+        }
+        found
+    }
+
+    /// The group the rail of the chartbook on screen is linked to.
     fn rail_group(&self) -> LinkGroup {
-        let list = self.watchlist.borrow().as_ref().map(|rail| rail.active_watchlist());
-        list.map(|list| self.store.watchlist_group(list)).unwrap_or_default()
+        self.rail_link.get()
     }
 
-    /// The rail's dot, for the group its list is on now, and its highlight
-    /// on what that group shows.
+    /// The rail's dot, for the group it is on now, and its highlight on
+    /// what that group shows.
     ///
     /// The answer to the rail being one widget showing one list: a list that
     /// is not on screen cannot be pointed at anything when its group moves.
@@ -7532,7 +7601,7 @@ impl Window {
     ///
     /// The charts on screen are charted again, and the charts of the
     /// chartbooks that are not are written into as the data they are until
-    /// they are opened. The rail points at it when its list drives the
+    /// they are opened. The rail points at it when it drives the
     /// group. `Unlinked` moves nothing.
     ///
     /// With several windows this is where a move has to reach them all: each
@@ -7903,6 +7972,7 @@ impl Window {
             watchlist: self.watchlist.borrow().as_ref().map(|rail| rail.active_watchlist()),
             sidebar_shown: Some(self.shows_sidebar()),
             sidebar_width: Some(self.sidebar_width.get()),
+            rail_link: Some(self.rail_link.get()),
             maximized: self.filled(),
             book_template: None,
         }
@@ -8164,6 +8234,7 @@ impl Window {
         // charts are up: showing the rail moves a chart's own corner out from
         // under the window's controls, which needs the charts to exist.
         let rail = (book.watchlist, book.sidebar_shown, book.sidebar_width);
+        self.rail_link.set(book.rail_link.unwrap_or(crate::links::FIRST_RAIL));
         let wanted = book_layout.leaves();
         if wanted.is_empty() || wanted.iter().any(|id| !book.panes.iter().any(|p| p.id == *id)) {
             return false;
@@ -8311,6 +8382,8 @@ impl Window {
         self.sync_header();
         self.rebuild_indicator_legend();
         self.apply_sidebar(rail.0, rail.1, rail.2);
+        // The book's rail wears its own group, whichever list it shows.
+        self.sync_rail_link();
         true
     }
 
@@ -8492,11 +8565,9 @@ impl Window {
         // last chart happened to be carrying is how a VWAP you set up once
         // follows you around for the rest of the session.
         let pane = self.new_default_pane(timeframe, Vec::new());
-        // On the group of the list beside its chartbook, like any new chart,
-        // showing what that group shows when it shows anything.
-        let list = self.books.borrow().get(self.active.get()).and_then(|book| book.watchlist);
-        let list = list.or_else(|| self.watchlist.borrow().as_ref().map(|rail| rail.active_watchlist()));
-        let group = list.map(|list| self.store.watchlist_group(list)).unwrap_or_default();
+        // On the group of its chartbook's rail, like any new chart, showing
+        // what that group shows when it shows anything.
+        let group = self.rail_group();
         self.draw_group(&pane, group);
         *self.layout.borrow_mut() = Node::leaf(pane.id);
         self.focused.set(pane.id);
@@ -8648,7 +8719,7 @@ impl Window {
             let watchlist = if chosen.selected() as usize == lists.len() {
                 // Made only now, so cancelling leaves no list behind that
                 // nothing points at.
-                match this.store.add_watchlist_beside(&label, this.watchlist.borrow().as_ref().map_or(DEFAULT_WATCHLIST, |rail| rail.active_watchlist())) {
+                match this.store.add_watchlist(&label) {
                     Some(id) => Some(id),
                     None => return,
                 }
@@ -8693,6 +8764,9 @@ impl Window {
             watchlist,
             sidebar_shown: None,
             sidebar_width: None,
+            // Beside the book it was made from, on its rail's group: a new
+            // chartbook in the ES window follows ES.
+            rail_link: Some(self.rail_link.get()),
             maximized: None,
             book_template: None,
         });
@@ -15917,8 +15991,8 @@ impl Window {
     /// that was asked for and quietly swapped for another is the answer a
     /// script cannot tell from the right one.
     ///
-    /// [`NotShown::Unlinked`] when the list holds it and is linked to no
-    /// group, where a click moves no chart; nothing is selected then.
+    /// [`NotShown::Unlinked`] when the list holds it and the rail is linked
+    /// to no group, where a click moves no chart; nothing is selected then.
     pub fn show_named(
         self: &Rc<Self>,
         symbol: &str,
@@ -16003,12 +16077,8 @@ impl Window {
     fn pick_in_rail(self: &Rc<Self>, instrument: &Instrument) -> Result<(), NotShown> {
         let rail = self.watchlist.borrow().as_ref().cloned();
         let Some(rail) = rail else { return Err(NotShown::Unlisted) };
-        let list = rail.active_watchlist();
-        let unlinked = || {
-            let name = self.store.watchlists().into_iter().find(|(id, _)| *id == list).map(|(_, name)| name);
-            NotShown::Unlinked(name.unwrap_or_default())
-        };
-        if !self.store.watchlist_group(list).is_linked() {
+        let unlinked = || NotShown::Unlinked(self.book_label(self.active.get()));
+        if !self.rail_group().is_linked() {
             return Err(unlinked());
         }
         match rail.pick(instrument) {
