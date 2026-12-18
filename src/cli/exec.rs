@@ -22,12 +22,13 @@ use omacharts_engine::theme::{
     ColorChoice, PALETTE_NAMES, THEME_QUIET_ID, THEME_MONO_ID, THEME_SOFT_ID,
 };
 use omacharts_engine::{
-    BarStyle, Indicator, IndicatorKind, LinkMode, Reset, Session, Timeframe,
+    BarStyle, Indicator, IndicatorKind, LinkGroup, Reset, Session, Timeframe,
 };
 
 use super::charts::{self, Workspace};
 use super::{parser, Caller, Fault, Live, Outcome, EXIT_USAGE};
 use crate::chart_defaults::ChartDefaults;
+use crate::links::{self, Chart};
 use crate::store::{Entry, Section, Store, DEFAULT_WATCHLIST};
 use crate::trading::chart_pnl;
 use crate::ui::window::{SHOW_DRAWING_TOOLS, SHOW_WATCHLIST};
@@ -76,6 +77,25 @@ pub fn dispatch(
     }
     if noun == "surface" {
         return surface(rest);
+    }
+
+    // Bare, a group that has a verb for it answers as that verb: `omacharts
+    // links` is `omacharts links list`. See `spec::BARE`.
+    if let Some((_, verb)) = super::spec::BARE.iter().find(|(named, _)| *named == noun)
+        && rest.subcommand().is_none()
+    {
+        if super::spec::verb(noun, verb).is_some_and(|spec| spec.workspace)
+            && let Some(live) = live
+        {
+            live.flush_workspace();
+        }
+        return match (noun, *verb) {
+            ("links", "list") => match links_list(store, false) {
+                Ok(out) => Outcome::ok(out),
+                Err(fault) => Outcome::failed(fault),
+            },
+            _ => Outcome::failed(Fault::usage(format!("no such command: {noun}"))),
+        };
     }
 
     // Bare, the feature flags are listed, as `features list` lists them.
@@ -140,6 +160,8 @@ pub fn dispatch(
         ("watchlist", "feed") => Ok(super::watchlist_json(store, flag(m, "refresh"), live)),
         ("watchlist", "export") => watchlist_export(store, m),
         ("watchlist", "import") => watchlist_import(store, m, json, caller),
+        ("watchlist", "link") => watchlist_link(store, m, json),
+        ("links", "list") => links_list(store, json),
 
         ("section", "list") => section_list(store, m, json),
         ("section", "create") => section_create(store, m, json),
@@ -897,11 +919,22 @@ fn list_or_default(store: &Store, m: &clap::ArgMatches) -> Result<(i64, String),
     }
 }
 
-/// What the rail does to a chart, as a command spells it.
-fn link_mode(text: &str) -> Result<LinkMode, Fault> {
-    LinkMode::from_key(text).ok_or_else(|| {
-        Fault::usage(format!("{text:?} is not a link mode; use follow, focus or pinned"))
+/// A link group, as a command spells it: `unlinked`, or 1 to 10.
+fn link_group(text: &str) -> Result<LinkGroup, Fault> {
+    LinkGroup::from_key(text).ok_or_else(|| {
+        Fault::usage(format!(
+            "{text:?} is not a link group; use unlinked, or a group from 1 to {}",
+            omacharts_engine::link::GROUP_COUNT
+        ))
     })
+}
+
+/// How a listing names a group: `Group 3`, or `unlinked`.
+fn group_label(group: LinkGroup) -> String {
+    match group.is_linked() {
+        true => group.label(),
+        false => "unlinked".to_string(),
+    }
 }
 
 fn watchlist_sort(store: &Store, m: &clap::ArgMatches, as_json: bool) -> Result<String, Fault> {
@@ -1048,10 +1081,110 @@ fn watchlist_import(
 
 fn watchlist_create(store: &Store, m: &clap::ArgMatches, as_json: bool) -> Result<String, Fault> {
     let name = required(m, "NAME")?;
+    // Beside the list the chartbook on screen shows, so on its link group,
+    // as one made in the rail is.
     let id = store
-        .add_watchlist(name)
+        .add_watchlist_beside(name, links::rail_list(store))
         .ok_or_else(|| Fault::new(super::EXIT_ERROR, "could not create the watchlist".into()))?;
-    said(as_json, json!({"id": id, "name": name}), format!("created watchlist {name:?} (id {id})"))
+    let group = store.watchlist_group(id);
+    let on = match group.is_linked() {
+        true => format!(", linked to {group}"),
+        false => String::new(),
+    };
+    said(
+        as_json,
+        json!({"id": id, "name": name, "link": group.key()}),
+        format!("created watchlist {name:?} (id {id}){on}"),
+    )
+}
+
+/// Link a watchlist to a group, or to none. Nothing moves: the next click
+/// in it is what moves the group.
+fn watchlist_link(store: &Store, m: &clap::ArgMatches, as_json: bool) -> Result<String, Fault> {
+    let (id, name) = find_list(store, required(m, "LIST")?)?;
+    let group = link_group(required(m, "GROUP")?)?;
+    store.set_watchlist_group(id, group);
+    let text = match group.is_linked() {
+        true => format!("watchlist {name:?} is linked to {group}; a click in it moves that group's charts"),
+        false => format!("watchlist {name:?} is linked to no group; a click in it moves no chart"),
+    };
+    said(as_json, json!({"id": id, "name": name, "link": group.key()}), text)
+}
+
+/// Every link group in use, from the stored arrangement and the watchlists:
+/// its colour in the theme in force, what it shows, and its charts, by
+/// chartbook and position, and its watchlists.
+fn links_list(store: &Store, as_json: bool) -> Result<String, Fault> {
+    let workspace = Workspace::load(store);
+    let lists: Vec<(i64, String, LinkGroup)> =
+        store.watchlists().into_iter().map(|(id, name)| (id, name.clone(), store.watchlist_group(id))).collect();
+    let groups = links::in_use(links::charts(workspace.books()).map(|chart| chart.group()), lists.iter().map(|(_, _, group)| *group));
+    let theme = crate::theming::Theming::load(store).theme();
+    let mut rows = Vec::new();
+    let mut text = String::new();
+    for group in &groups {
+        let charts: Vec<(String, String)> = workspace
+            .books()
+            .iter()
+            .enumerate()
+            .flat_map(|(at, book)| {
+                let name = workspace.name_of(at);
+                charts::panes(book)
+                    .iter()
+                    .filter(|pane| pane.group() == *group)
+                    .map(|pane| {
+                        let id = pane["id"].as_u64().unwrap_or(0) as u32;
+                        let at = charts::position_of(book, id).map(|at| format!("pos:{at}")).unwrap_or_default();
+                        (name.clone(), at)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let watchlists: Vec<&str> =
+            lists.iter().filter(|(_, _, on)| on == group).map(|(_, name, _)| name.as_str()).collect();
+        let shows = workspace.group_shows(*group, None).map(|(symbol, suffix)| spell(&symbol, suffix.as_deref()));
+        let colour = group.colour(&theme).unwrap_or_default();
+        rows.push(
+            json!({
+                "group": group.number(),
+                "colour": group.swatch(),
+                "hex": colour,
+                "symbol": shows,
+                "charts": charts.iter().map(|(book, at)| json!({"chartbook": book, "chart": at})).collect::<Vec<_>>(),
+                "watchlists": watchlists,
+            })
+            .to_string(),
+        );
+        text.push_str(&format!(
+            "{group}  {} {colour}  {}\n",
+            group.swatch().unwrap_or(""),
+            shows.as_deref().unwrap_or("no symbol yet")
+        ));
+        let mut by_book: Vec<(String, Vec<String>)> = Vec::new();
+        for (book, at) in charts {
+            match by_book.iter_mut().find(|(named, _)| *named == book) {
+                Some((_, ats)) => ats.push(at),
+                None => by_book.push((book, vec![at])),
+            }
+        }
+        for (book, ats) in by_book {
+            text.push_str(&format!("  {book}: {}\n", ats.join(" ")));
+        }
+        if !watchlists.is_empty() {
+            text.push_str(&format!(
+                "  {}: {}\n",
+                if watchlists.len() == 1 { "watchlist" } else { "watchlists" },
+                watchlists.iter().map(|name| format!("{name:?}")).collect::<Vec<_>>().join(", ")
+            ));
+        }
+    }
+    if as_json {
+        return Ok(wrap_list("groups", rows));
+    }
+    Ok(match groups.is_empty() {
+        true => "no link groups in use; every chart and watchlist is unlinked\n".to_string(),
+        false => text,
+    })
 }
 
 fn watchlist_rename(store: &Store, m: &clap::ArgMatches, as_json: bool) -> Result<String, Fault> {
@@ -1382,7 +1515,7 @@ fn section_promote(store: &Store, m: &clap::ArgMatches, as_json: bool) -> Result
             "symbols outside a section have no name to give a watchlist".into(),
         ));
     }
-    let id = store.add_watchlist(&section.name).ok_or_else(|| {
+    let id = store.add_watchlist_beside(&section.name, list).ok_or_else(|| {
         Fault::new(super::EXIT_ERROR, "could not create the watchlist".into())
     })?;
     let root = store.root_section(id);
@@ -1617,7 +1750,7 @@ fn charts_verb(
                             .unwrap_or_default();
                         out.push_str(
                             format!(
-                                "{} {:<4} {:<12} {:<6} {:<8} {:<7} {}\n",
+                                "{} {:<4} {:<12} {:<6} {:<8} {:<8} {}\n",
                                 if id == focused { "*" } else { " " },
                                 id,
                                 spell(
@@ -1626,7 +1759,7 @@ fn charts_verb(
                                 ),
                                 pane["timeframe"].as_str().unwrap_or(""),
                                 shown_style(pane),
-                                stored_mode(pane).key(),
+                                group_label(pane.group()),
                                 title,
                             )
                             .trim_end(),
@@ -1666,11 +1799,38 @@ fn charts_verb(
                 "panes": [fresh_pane(store, id, &symbol)],
                 "watchlist": watchlist,
             });
+            // Its chart is a new chart, on the group of the list beside it,
+            // showing what that group shows. Given a symbol the group is not
+            // showing, it starts on none instead: a new chartbook asked for
+            // with its own symbol is not a request to move every chart in
+            // the group, wherever they are.
+            let mut group = links::list_group(store, &book);
+            let shows = workspace.group_shows(group, None);
+            let mut symbol = symbol;
+            let mut on = String::new();
+            if let Some(chart) = book["panes"].get_mut(0) {
+                match (m.get_one::<String>("symbol"), &shows) {
+                    (Some(_), Some((shown, suffix))) if spell(shown, suffix.as_deref()) != symbol => {
+                        on = format!(", unlinked: {group} shows {}", spell(shown, suffix.as_deref()));
+                        group = LinkGroup::Unlinked;
+                    }
+                    (None, Some((shown, suffix))) => {
+                        Chart::take(chart, shown, suffix.as_deref());
+                        symbol = spell(shown, suffix.as_deref());
+                    }
+                    _ => {}
+                }
+                links::set_group(chart, group);
+                if group.is_linked() {
+                    on = format!(", on {group}");
+                }
+            }
             // Built from its one chart, as taking the template would be.
             if let Some(template) = &template {
                 let charts = crate::templates::all(store);
                 let mut next = id + 1;
-                if !crate::book_templates::apply(&mut book, &template.shape, &charts, &mut next, None) {
+                let shows = workspace.group_shows(group, None);
+                if !crate::book_templates::apply(&mut book, &template.shape, &charts, &mut next, None, group, shows.as_ref()) {
                     return Err(Fault::new(
                         super::EXIT_ERROR,
                         format!("chartbook template {:?} is not an arrangement", template.name),
@@ -1684,11 +1844,11 @@ fn charts_verb(
             }
             match template {
                 Some(template) => format!(
-                    "created chartbook {name:?} (id:{at}) showing {symbol}, on chartbook template {:?}: {}",
+                    "created chartbook {name:?} (id:{at}) showing {symbol}{on}, on chartbook template {:?}: {}",
                     template.name,
                     charts_counted(template.shape.panes.len())
                 ),
-                None => format!("created chartbook {name:?} (id:{at}) showing {symbol}"),
+                None => format!("created chartbook {name:?} (id:{at}) showing {symbol}{on}"),
             }
         }
         ("chartbook", "rename") => {
@@ -1714,6 +1874,32 @@ fn charts_verb(
             let at = workspace.find(required(m, "BOOK")?)?;
             workspace.set_active(at);
             format!("switched to chartbook {:?}", workspace.name_of(at))
+        }
+        ("chartbook", "link") => {
+            let at = workspace.resolve(selector.map(String::as_str))?;
+            let group = link_group(required(m, "GROUP")?)?;
+            let name = workspace.name_of(at);
+            // A group with charts anywhere brings them all to its symbol;
+            // one with none takes the focused chart's, the chart joining it.
+            let book = workspace.book(at)?.clone();
+            let focused = book["focused"].as_u64();
+            let shows = workspace.group_shows(group, None).or_else(|| {
+                charts::panes(&book).iter().find(|pane| pane["id"].as_u64() == focused).and_then(|pane| pane.showing())
+            });
+            let target = workspace.book_mut(at)?;
+            for pane in charts::panes_mut(target)? {
+                links::set_group(pane, group);
+                if let Some((symbol, suffix)) = shows.as_ref().filter(|_| group.is_linked()) {
+                    Chart::take(pane, symbol, suffix.as_deref());
+                }
+            }
+            match (group.is_linked(), &shows) {
+                (false, _) => format!("unlinked every chart in {name:?}"),
+                (true, Some((symbol, suffix))) => {
+                    format!("linked every chart in {name:?} to {group}, showing {}", spell(symbol, suffix.as_deref()))
+                }
+                (true, None) => format!("linked every chart in {name:?} to {group}"),
+            }
         }
         ("chartbook", "watchlist") => {
             let at = workspace.find(required(m, "BOOK")?)?;
@@ -2260,12 +2446,27 @@ fn chart_verb(
                 .find(|p| p["id"].as_u64() == Some(pane as u64))
                 .cloned()
                 .unwrap_or_else(|| fresh_pane(store, added, "SPY"));
+            // A new chart, on the group of the list beside the book, or with
+            // that list on none, on the group of the chart it was split
+            // from; on another group than that one's, it takes what the
+            // group shows.
+            let mut copy = charts::copy_pane(&from, added);
+            let group = links::for_new_chart(links::list_group(store, &book), Some(from.group()));
+            let mut joined = String::new();
+            if group != from.group() {
+                links::set_group(&mut copy, group);
+                joined = format!(", on {group}");
+                if let Some((symbol, suffix)) = workspace.group_shows(group, None) {
+                    Chart::take(&mut copy, &symbol, suffix.as_deref());
+                    joined.push_str(&format!(" showing {}", spell(&symbol, suffix.as_deref())));
+                }
+            }
             let target = workspace.book_mut(at)?;
             target["layout"] = charts::split_leaf(&target["layout"], pane, added, horizontal);
-            charts::panes_mut(target)?.push(charts::copy_pane(&from, added));
+            charts::panes_mut(target)?.push(copy);
             target["focused"] = json!(added);
             format!(
-                "split chart {pane} {}; the new chart is {added}",
+                "split chart {pane} {}; the new chart is {added}{joined}",
                 if horizontal { "horizontally" } else { "vertically" }
             )
         }
@@ -2371,10 +2572,7 @@ fn chart_set(
                 .ok_or_else(|| Fault::usage(format!("{text:?} is not back-adjusted or as-traded")))?,
         ),
     };
-    let mode = match arg(m, "link") {
-        None => None,
-        Some(text) => Some(link_mode(text)?),
-    };
+    let group = arg(m, "link").map(|text| link_group(text)).transpose()?;
     let switch = |id: &str| -> Result<Option<bool>, Fault> {
         match arg(m, id).map(String::as_str) {
             None => Ok(None),
@@ -2430,10 +2628,18 @@ fn chart_set(
     };
     let trading = chart_trading(store, m, workspace.book(at)?, pane)?;
 
-    // Which mode it was in, read before anything is written: only becoming
-    // Follow leads the Follow charts. Re-stating the mode a chart is already
-    // in is not somebody asking for four charts to move.
-    let was = mode_of(workspace.book(at)?, pane);
+    // Which group it was on, read before anything is written: only joining
+    // one takes its symbol. Re-stating the group a chart is already on is
+    // not somebody asking for it to move.
+    let was = charts::panes(workspace.book(at)?)
+        .iter()
+        .find(|p| p["id"].as_u64() == Some(u64::from(pane)))
+        .map(|p| p.group())
+        .unwrap_or_default();
+    // What a group it joins shows, wherever its charts are, read before this
+    // chart is on it.
+    let joined = group.filter(|group| *group != was && group.is_linked());
+    let joined_shows = joined.and_then(|group| workspace.group_shows(group, Some((at, pane))));
 
     let target = workspace.book_mut(at)?;
     let Some(chart) = charts::pane_mut(target, pane) else {
@@ -2452,10 +2658,10 @@ fn chart_set(
             changed.push(format!("title {title:?}"));
         }
     }
-    if let Some(symbol) = symbol {
+    if let Some(symbol) = &symbol {
         chart["symbol"] = json!(symbol);
         chart["suffix"] = json!(suffix);
-        changed.push(format!("symbol {}", spell(&symbol, suffix.as_deref())));
+        changed.push(format!("symbol {}", spell(symbol, suffix.as_deref())));
     }
     if let Some(timeframe) = timeframe {
         chart["timeframe"] = json!(timeframe.key());
@@ -2513,9 +2719,12 @@ fn chart_set(
         chart["continuous"] = json!(continuous.key());
         changed.push(format!("continuous futures {}", continuous.key()));
     }
-    if let Some(mode) = mode {
-        chart["link"] = json!(mode.key());
-        changed.push(format!("link {}", mode.key()));
+    if let Some(group) = group {
+        links::set_group(chart, group);
+        changed.push(match group.is_linked() {
+            true => format!("on {group}"),
+            false => "unlinked".to_string(),
+        });
     }
     if let Some(grid) = arg(m, "grid") {
         chart["show_grid"] = json!(grid == "on");
@@ -2643,12 +2852,6 @@ fn chart_set(
             fields.insert("trading_size".into(), to_value(&picked)?);
         }
     }
-    // What the chart ends up showing, which is what it leads its new group
-    // with. Read after the writes above, so `--symbol X --link N` leads with X
-    // rather than with whatever the chart had before.
-    let leading = chart["symbol"].as_str().filter(|s| !s.is_empty()).map(String::from);
-    let leading_suffix = chart["suffix"].as_str().map(String::from);
-
     if changed.is_empty() {
         return Err(Fault::usage(
             "nothing to change; pass --title, --symbol, --resolution, --style, --thickness, --bars, --colouring, --hollow-up, \
@@ -2659,30 +2862,38 @@ fn chart_set(
         ));
     }
 
-    // A chart made Follow leads the Follow charts. Three things write
-    // nothing: leaving Follow — the charts still following keep what they had;
-    // re-stating the mode the chart is already in; and leading from a chart
-    // with no symbol, which would blank the charts it just joined.
-    let joined = mode.filter(|mode| *mode == LinkMode::Follow && *mode != was);
-    let followers = match (joined, &leading) {
-        (Some(_), Some(symbol)) => {
-            workspace.lead_follow_charts(symbol, leading_suffix.as_deref(), at, pane)
+    // A chart joining a group takes the symbol the group shows, unless a
+    // symbol was given too, which the whole group then moves to. A symbol
+    // given to a chart in a group moves the group, in every chartbook.
+    let now = group.unwrap_or(was);
+    let mut moved = 0;
+    let mut shows = None;
+    match (&symbol, joined_shows) {
+        (Some(symbol), _) => {
+            moved = workspace.move_group(now, symbol, suffix.as_deref());
+            shows = Some(spell(symbol, suffix.as_deref()));
         }
-        _ => 0,
-    };
+        (None, Some((symbol, suffix))) => {
+            if let Some(chart) = workspace.book_mut(at).ok().and_then(|book| charts::pane_mut(book, pane)) {
+                Chart::take(chart, &symbol, suffix.as_deref());
+            }
+            changed.push(format!("now showing {}", spell(&symbol, suffix.as_deref())));
+        }
+        (None, None) => {}
+    }
 
     workspace.save(store);
     let mut text = format!("chart {pane}: {}", changed.join(", "));
-    if followers > 0 {
-        let named = spell(leading.as_deref().unwrap_or("?"), leading_suffix.as_deref());
-        text.push_str(&match followers {
-            1 => format!("; 1 other Follow chart now shows {named}"),
-            n => format!("; {n} other Follow charts now show {named}"),
+    if moved > 0 {
+        let named = shows.unwrap_or_default();
+        text.push_str(&match moved {
+            1 => format!("; 1 other chart in {now} now shows {named}"),
+            n => format!("; {n} other charts in {now} now show {named}"),
         });
     }
     said(
         as_json,
-        json!({"chart": pane, "changed": changed, "followers": followers}),
+        json!({"chart": pane, "changed": changed, "link": now.key(), "moved": moved}),
         text,
     )
 }
@@ -5294,25 +5505,6 @@ fn chart_label(book: &Value, pane: u32) -> String {
     )
 }
 
-/// Which mode a chart is in.
-///
-/// Wanted before a change rather than after it, because becoming Follow leads
-/// the Follow charts and re-stating the mode a chart is already in must not.
-fn mode_of(book: &Value, pane: u32) -> LinkMode {
-    charts::panes(book)
-        .iter()
-        .find(|p| p["id"].as_u64() == Some(u64::from(pane)))
-        .map(stored_mode)
-        .unwrap_or_default()
-}
-
-/// A stored chart's mode, read the way the window reads it: anything it
-/// does not know is Focus. A chart still written with a link group has been
-/// given its mode by [`charts::Workspace::load`] before this sees it.
-fn stored_mode(pane: &Value) -> LinkMode {
-    serde_json::from_value::<LinkMode>(pane["link"].clone()).unwrap_or_default()
-}
-
 /// The chartbook already showing `watchlist`, if it is not the one at `besides`.
 ///
 /// A list belongs to one book. Which list the rail shows is written down
@@ -7094,7 +7286,8 @@ fn pane_json(pane: &Value) -> String {
         "drawings_shown": pane["drawings_shown"].as_bool().unwrap_or(true),
         // And with its legend, before it could be turned off.
         "legend": pane["shows_legend"].as_bool().unwrap_or(true),
-        "link": stored_mode(pane).key(),
+        // The link group, as `--link` spells it: unlinked, or its number.
+        "link": pane.group().key(),
         "shows_drawings": charts::shows_drawings(pane).any(),
         "show_drawings": charts::shows_drawings(pane).key(),
         "sends_drawings": pane["sends_drawings"].as_bool().unwrap_or(true),
@@ -7283,8 +7476,10 @@ fn book_template_verb(
                 let chosen = found(wanted)?;
                 let charts = crate::templates::all(store);
                 let mut next = workspace.next_pane();
+                let group = links::list_group(store, workspace.book(at)?);
+                let shows = workspace.group_shows(group, None);
                 let target = workspace.book_mut(at)?;
-                if !bt::apply(target, &chosen.shape, &charts, &mut next, None) {
+                if !bt::apply(target, &chosen.shape, &charts, &mut next, None, group, shows.as_ref()) {
                     return Err(Fault::new(
                         super::EXIT_ERROR,
                         format!("chartbook template {:?} or chartbook {book:?} is not an arrangement", chosen.name),
@@ -7641,7 +7836,7 @@ fn status(store: &Store, window_open: bool, as_json: bool) -> Result<String, Fau
             if *id == focused { "*" } else { " " },
             spell(pane["symbol"].as_str().unwrap_or("?"), pane["suffix"].as_str()),
             pane["timeframe"].as_str().unwrap_or(""),
-            stored_mode(pane).key(),
+            group_label(pane.group()),
         ));
     }
     Ok(out)
@@ -9174,12 +9369,16 @@ mod tests {
     ///
     /// A fresh profile's charts open on none already; this names none as
     /// the choice, which the tests below count indicators from.
+    /// A store with nothing chosen, and the default list linked to no
+    /// group, so the charts the tests make move one at a time unless a test
+    /// links them: the link groups' own tests say so where they do.
     fn bare() -> Store {
         let store = Store::memory().unwrap();
         store.set_setting(
             crate::chart_defaults::SETTING_TEMPLATE,
             crate::chart_defaults::NO_TEMPLATE,
         );
+        store.set_watchlist_group(crate::store::DEFAULT_WATCHLIST, LinkGroup::Unlinked);
         store
     }
 
@@ -9686,9 +9885,11 @@ mod tests {
         assert_eq!(run("watchlist export", &store).out, before);
     }
 
-    /// A file exported while lists drove link groups says which one each
-    /// drove. Lists drive no group now, so the field is read past rather than
-    /// refused, and nothing is written for it.
+    /// A file exported while lists drove the nine link groups says which one
+    /// each drove. A file carries a list's symbols, not how this machine's
+    /// charts are linked, so the field is read past rather than refused, and
+    /// nothing is written for it: the list goes beside the one on screen,
+    /// as one made here does.
     #[test]
     fn a_file_that_names_a_link_group_imports_as_one_that_does_not() {
         let file = r#"{"omacharts": "watchlists", "version": 1, "watchlists": [
@@ -9698,36 +9899,42 @@ mod tests {
         assert_eq!(out.code, 0, "{}", out.err);
         assert!(!out.out.contains("link"), "{}", out.out);
         let (fx, _) = super::find_list(&store, "FX").unwrap();
-        assert_eq!(store.setting(&format!("watchlist_link_{fx}")), None);
+        assert_eq!(store.watchlist_group(fx), LinkGroup::Unlinked, "beside the default, on none");
         assert!(!run("watchlist export FX", &store).out.contains("link"));
     }
 
-    /// Commands read a chart stored with a link group as the mode the window
-    /// gives it, so a terminal and the window agree about one row.
+    /// Commands read a chart stored by an older version on the group the
+    /// window puts it on, so a terminal and the window agree about one row:
+    /// the nine groups straight in, a Follow chart on Group 1 and the other
+    /// modes on none.
     #[test]
-    fn a_chart_stored_with_a_link_group_lists_as_its_mode() {
+    fn a_chart_stored_by_an_older_version_lists_on_its_group() {
         let store = bare();
-        let pane = |id: u32, linked: &str| {
+        let pane = |id: u32, link: &str| {
             format!(
                 r#"{{"id":{id},"symbol":"SPY","timeframe":"1D","indicators":[],
                     "bar_style":"candles","session":"extended","show_grid":true,
-                    "linked":{linked}}}"#
+                    {link}}}"#
             )
         };
         store.set_setting(
             "workspace",
             &format!(
                 r#"{{"books":[{{"name":"Old","layout":{{"split":{{"horizontal":true,"ratio":0.5,
-                    "first":{{"leaf":1}},"second":{{"leaf":2}}}}}},"focused":1,"watchlist":1,
-                    "panes":[{},{}]}}],"active":0}}"#,
-                pane(1, "1"),
-                pane(2, "4")
+                    "first":{{"leaf":1}},"second":{{"split":{{"horizontal":true,"ratio":0.5,
+                    "first":{{"leaf":2}},"second":{{"split":{{"horizontal":true,"ratio":0.5,
+                    "first":{{"leaf":3}},"second":{{"leaf":4}}}}}}}}}}}}}},"focused":1,"watchlist":1,
+                    "panes":[{},{},{},{}]}}],"active":0}}"#,
+                pane(1, r#""linked":1"#),
+                pane(2, r#""linked":4"#),
+                pane(3, r#""link":"follow""#),
+                pane(4, r#""link":"pinned""#)
             ),
         );
         let listed = run("chart list --book Old --json", &store);
         let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-        assert_eq!(parsed["charts"][0]["link"], "follow", "{}", listed.out);
-        assert_eq!(parsed["charts"][1]["link"], "focus", "{}", listed.out);
+        let links: Vec<&str> = (0..4).map(|n| parsed["charts"][n]["link"].as_str().unwrap()).collect();
+        assert_eq!(links, ["1", "4", "1", "unlinked"], "{}", listed.out);
     }
 
     #[test]
@@ -10261,16 +10468,28 @@ mod tests {
     }
 
     /// A chartbook made from a terminal starts the way one made in the window
-    /// does: its chart on Focus, so picking in the rail moves it while it is
-    /// the chart in front of you, and a split beside it is not dragged along.
+    /// does: its chart on the group of the list beside it, showing what that
+    /// group shows; with the list on none, on none.
     #[test]
-    fn a_new_chartbooks_chart_starts_on_focus() {
+    fn a_new_chartbooks_chart_goes_on_the_group_of_its_list() {
         let store = bare();
-        run("chartbook create Macro --symbol SPY --switch", &store);
+        let link = |book: &str| json_of(&run(&format!("chart list --book {book} --json"), &store))["charts"][0]["link"].clone();
+        let symbol = |book: &str| json_of(&run(&format!("chart list --book {book} --json"), &store))["charts"][0]["symbol"].clone();
+        ok("chartbook create Macro --symbol SPY --switch", &store);
+        assert_eq!(link("Macro"), "unlinked");
 
-        let listed = run("chart list --book Macro --json", &store);
-        let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-        assert_eq!(parsed["charts"][0]["link"], "focus", "{}", listed.out);
+        ok("watchlist link Default 2", &store);
+        ok("chartbook create Trading --symbol ES", &store);
+        assert_eq!(link("Trading"), "2");
+        // Given no symbol, what the group shows.
+        let made = ok("chartbook create Structure", &store);
+        assert!(made.contains("showing ES, on Group 2"), "{made}");
+        assert_eq!(symbol("Structure"), "ES");
+        // Given another symbol, on none rather than moving the group.
+        let made = ok("chartbook create Metals --symbol GC", &store);
+        assert!(made.contains("unlinked: Group 2 shows ES"), "{made}");
+        assert_eq!(link("Metals"), "unlinked");
+        assert_eq!(symbol("Trading"), "ES");
     }
 
     #[test]
@@ -12271,174 +12490,150 @@ mod tests {
         assert_eq!(parsed["charts"][0]["id"], 1);
     }
 
-    /// Becoming Follow leads the Follow charts. You made *this* chart follow,
-    /// so what it is showing is the symbol you meant them to be on — and the
-    /// chain and the canvas agree either way round, which is the state the
-    /// window goes out of its way to keep.
+    /// Joining a group takes the symbol the group shows, from any chartbook.
+    /// A group nobody is in yet keeps the symbol of the chart that joins.
     #[test]
-    fn a_chart_made_follow_leads_the_others_onto_what_it_is_showing() {
+    fn a_chart_joining_a_group_takes_what_the_group_shows() {
         let store = bare();
-        run("chartbook create Macro --symbol AAPL --switch", &store);
-        run("chart split horizontal --book Macro", &store);
-        // Split charts start on Follow; the second is taken out to join.
-        run("chart set --book Macro --chart pos:1 --link focus", &store);
-        run("chart set --book Macro --chart pos:0 --symbol NVDA --link follow", &store);
-        run("chart set --book Macro --chart pos:1 --symbol AMD", &store);
+        ok("chartbook create Macro --symbol AAPL --switch", &store);
+        ok("chart split horizontal --book Macro", &store);
+        ok("chart set --book Macro --chart pos:1 --symbol NVDA", &store);
+        ok("chartbook create Chips --symbol MU", &store);
 
-        let joined = run("chart set --book Macro --chart pos:1 --link follow", &store);
-        assert_eq!(joined.code, 0, "{}", joined.err);
-        assert!(joined.out.contains("AMD"), "it has to say what followed: {}", joined.out);
-
-        let listed = run("chart list --book Macro --json", &store);
-        let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-        assert_eq!(parsed["charts"][0]["symbol"], "AMD", "the chart already following follows");
-        assert_eq!(parsed["charts"][1]["symbol"], "AMD");
+        let first = ok("chart set --book Chips --chart pos:0 --link 3", &store);
+        assert!(!first.contains("now showing"), "a group of one keeps its symbol: {first}");
+        let joined = ok("chart set --book Macro --chart pos:1 --link 3", &store);
+        assert!(joined.contains("on Group 3, now showing MU"), "it has to say what it took: {joined}");
+        let macro_book = json_of(&run("chart list --book Macro --json", &store));
+        assert_eq!(macro_book["charts"][1]["symbol"], "MU");
+        assert_eq!(macro_book["charts"][1]["link"], "3");
+        assert_eq!(macro_book["charts"][0]["symbol"], "AAPL", "a chart on none is left alone");
     }
 
-    /// A symbol named in the same command is what the chart ends up showing,
-    /// so it is also what the Follow charts are led onto — read after the
-    /// write rather than before it.
+    /// A symbol given to a chart in a group moves the whole group, in every
+    /// chartbook; given alongside joining one, the group moves to it.
     #[test]
-    fn a_symbol_named_alongside_follow_is_the_one_the_others_take() {
+    fn a_group_moves_together_in_every_chartbook() {
         let store = bare();
-        run("chartbook create Macro --symbol AAPL --switch", &store);
-        run("chart split horizontal --book Macro", &store);
-        // Split charts start on Follow; the second is taken out to join.
-        run("chart set --book Macro --chart pos:1 --link focus", &store);
-        run("chart set --book Macro --chart pos:0 --symbol NVDA --link follow", &store);
+        ok("chartbook create Macro --symbol AAPL --switch", &store);
+        ok("chart split horizontal --book Macro", &store);
+        ok("chartbook create Chips --symbol MU", &store);
+        ok("chart set --book Macro --chart pos:0 --link 1", &store);
+        ok("chart set --book Chips --chart pos:0 --link 1", &store);
 
-        run("chart set --book Macro --chart pos:1 --symbol AMD --link follow", &store);
+        let moved = ok("chart set --book Macro --chart pos:0 --symbol NVDA", &store);
+        assert!(moved.contains("1 other chart in Group 1 now shows NVDA"), "{moved}");
+        assert_eq!(symbols_of(&store, "Chips"), ["NVDA"]);
+        assert_eq!(symbols_of(&store, "Macro")[1], "AAPL", "the chart on none stayed");
 
-        let listed = run("chart list --book Macro --json", &store);
-        let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-        assert_eq!(parsed["charts"][1]["symbol"], "AMD");
-        assert_eq!(parsed["charts"][0]["symbol"], "AMD", "and the Follow charts take the new symbol");
+        let led = ok("chart set --book Macro --chart pos:1 --symbol AMD --link 1", &store);
+        assert!(led.contains("2 other charts in Group 1 now show AMD"), "{led}");
+        assert_eq!(symbols_of(&store, "Chips"), ["AMD"]);
+        assert_eq!(symbols_of(&store, "Macro"), ["AMD", "AMD"]);
     }
 
-    /// Only an actual change leads. A radio menu makes re-picking the mode
-    /// you are already in easy to do by accident, and a popover re-states its
-    /// own state every time it opens — either of those quietly rewriting four
-    /// charts would make the whole control unusable.
+    /// Re-stating the group a chart is on moves nothing, and leaving one
+    /// leaves the charts still in it as they were.
     #[test]
-    fn re_stating_follow_on_a_follow_chart_moves_nobody() {
+    fn re_stating_or_leaving_a_group_moves_nobody() {
         let store = bare();
-        run("chartbook create Macro --symbol AAPL --switch", &store);
-        run("chart split horizontal --book Macro", &store);
-        // Split charts start on Follow; the second is taken out to join.
-        run("chart set --book Macro --chart pos:1 --link focus", &store);
-        run("chart set --book Macro --chart pos:0 --symbol NVDA --link follow", &store);
-        run("chart set --book Macro --chart pos:1 --symbol AMD --link follow", &store);
-        // Both on AMD now. Put one of them somewhere else by hand, then re-pick
-        // the mode it has been in all along.
-        run("chart set --book Macro --chart pos:0 --symbol NVDA", &store);
-
-        let again = run("chart set --book Macro --chart pos:1 --link follow", &store);
-        assert_eq!(again.code, 0, "{}", again.err);
-
-        let listed = run("chart list --book Macro --json", &store);
-        let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-        assert_eq!(parsed["charts"][0]["symbol"], "NVDA", "nothing was asked for, so nothing moved");
-        assert_eq!(parsed["charts"][1]["symbol"], "AMD");
+        ok("chartbook create Macro --symbol AAPL --switch", &store);
+        ok("chart split horizontal --book Macro", &store);
+        ok("chart set --book Macro --chart pos:0 --link 4", &store);
+        ok("chart set --book Macro --chart pos:1 --link 4", &store);
+        ok("chart set --book Macro --chart pos:1 --link unlinked --symbol TSM", &store);
+        assert_eq!(symbols_of(&store, "Macro"), ["AAPL", "TSM"]);
+        ok("chart set --book Macro --chart pos:0 --link 4", &store);
+        assert_eq!(symbols_of(&store, "Macro"), ["AAPL", "TSM"]);
+        let listed = run("chart list --book Macro", &store);
+        assert!(listed.out.contains("Group 4") && listed.out.contains("unlinked"), "{}", listed.out);
     }
 
-    /// Leaving Follow changes nothing about the other Follow charts. They keep
-    /// what they were showing, because leaving is a statement about one chart.
+    /// Every group a command sets is the one it reads back, and a group that
+    /// does not exist is refused.
     #[test]
-    fn leaving_follow_leaves_the_charts_still_following_alone() {
+    fn a_charts_group_can_be_set_and_read_back() {
         let store = bare();
-        run("chartbook create Macro --symbol AAPL --switch", &store);
-        run("chart split horizontal --book Macro", &store);
-        // Split charts start on Follow; the second is taken out to join.
-        run("chart set --book Macro --chart pos:1 --link focus", &store);
-        run("chart set --book Macro --chart pos:0 --symbol NVDA --link follow", &store);
-        run("chart set --book Macro --chart pos:1 --symbol AMD --link follow", &store);
-        run("chart set --book Macro --chart pos:1 --symbol AMD", &store);
-
-        let left = run("chart set --book Macro --chart pos:1 --link focus", &store);
-        assert_eq!(left.code, 0, "{}", left.err);
-
-        let listed = run("chart list --book Macro --json", &store);
-        let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-        assert_eq!(parsed["charts"][0]["symbol"], "AMD", "the Follow chart keeps what it had");
-        assert_eq!(parsed["charts"][1]["link"], "focus", "and this one is out of it");
-    }
-
-    /// A Pinned chart is not a Follow chart: leading the Follow charts passes
-    /// it by, and so does a chart in Focus.
-    #[test]
-    fn leading_the_follow_charts_passes_pinned_and_focus_charts_by() {
-        let store = bare();
-        run("chartbook create Macro --symbol AAPL --switch", &store);
-        run("chart split horizontal --book Macro", &store);
-        run("chart split horizontal --book Macro --chart pos:1", &store);
-        run("chart set --book Macro --chart pos:0 --symbol SPY --link pinned", &store);
-        run("chart set --book Macro --chart pos:1 --symbol AMD --link focus", &store);
-
-        run("chart set --book Macro --chart pos:2 --symbol TSM --link follow", &store);
-
-        let listed = run("chart list --book Macro --json", &store);
-        let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-        assert_eq!(parsed["charts"][0]["symbol"], "SPY");
-        assert_eq!(parsed["charts"][0]["link"], "pinned");
-        assert_eq!(parsed["charts"][1]["symbol"], "AMD");
-    }
-
-    /// Every mode a command sets is the one it reads back.
-    #[test]
-    fn a_chart_s_mode_can_be_set_and_read_back() {
-        let store = bare();
-        run("chartbook create Macro --symbol AAPL --switch", &store);
-        for mode in ["follow", "pinned", "focus"] {
-            let set = run(&format!("chart set --book Macro --chart pos:0 --link {mode}"), &store);
-            assert_eq!(set.code, 0, "{}", set.err);
-            assert!(set.out.contains(&format!("link {mode}")), "{}", set.out);
-            let listed = run("chart list --book Macro", &store);
-            assert!(listed.out.contains(mode), "{}", listed.out);
+        ok("chartbook create Macro --symbol AAPL --switch", &store);
+        for (given, read) in [("1", "1"), ("10", "10"), ("unlinked", "unlinked")] {
+            ok(&format!("chart set --book Macro --chart pos:0 --link {given}"), &store);
+            let listed = json_of(&run("chart list --book Macro --json", &store));
+            assert_eq!(listed["charts"][0]["link"], read);
         }
-        assert_ne!(run("chart set --book Macro --chart pos:0 --link 2", &store).code, 0);
+        for refused in ["11", "follow", "0"] {
+            assert_ne!(run(&format!("chart set --book Macro --chart pos:0 --link {refused}"), &store).code, 0, "{refused}");
+        }
     }
 
-    /// A chart with nothing on it leads with nothing. Blanking the Follow
-    /// charts because an empty chart joined them would be the one way this
-    /// feature could destroy what somebody was looking at.
+    /// A split goes on the group of the list beside the book, or with that
+    /// list on none, on the group of the chart it was split from.
     #[test]
-    fn a_chart_with_no_symbol_does_not_blank_the_follow_charts() {
+    fn a_split_goes_on_the_lists_group_or_on_its_sources() {
         let store = bare();
-        run("chartbook create Macro --symbol AAPL --switch", &store);
-        run("chart split horizontal --book Macro", &store);
-        run("chart set --book Macro --chart pos:0 --symbol NVDA --link follow", &store);
-        // Nothing in the command surface can empty a chart, so this reaches
-        // past it — which is the only way the stored arrangement gets into this
-        // state, and it is reachable: `config set workspace` writes it whole.
-        let mut workspace = charts::Workspace::load(&store);
-        let book = workspace.book_mut(0).unwrap();
-        charts::pane_mut(book, 2).unwrap()["symbol"] = json!("");
-        workspace.save(&store);
+        ok("chartbook create Macro --symbol AAPL --switch", &store);
+        ok("chart set --book Macro --chart pos:0 --link 5", &store);
+        ok("chart split horizontal --book Macro", &store);
+        let listed = json_of(&run("chart list --book Macro --json", &store));
+        assert_eq!(listed["charts"][1]["link"], "5", "the source's group");
 
-        let joined = run("chart set --book Macro --chart pos:1 --link follow", &store);
-        assert_eq!(joined.code, 0, "{}", joined.err);
-
-        let listed = run("chart list --book Macro --json", &store);
-        let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-        assert_eq!(parsed["charts"][0]["symbol"], "NVDA", "the Follow chart keeps what it was showing");
+        ok("chartbook create Chips --symbol MU", &store);
+        ok("chart set --book Chips --chart pos:0 --link 2", &store);
+        ok("watchlist link Default 2", &store);
+        let split = ok("chart split horizontal --book Macro --chart pos:0", &store);
+        assert!(split.contains("on Group 2 showing MU"), "{split}");
+        // Listed as written down, the newest last.
+        let listed = json_of(&run("chart list --book Macro --json", &store));
+        assert_eq!(listed["charts"][2]["link"], "2");
+        assert_eq!(listed["charts"][2]["symbol"], "MU");
     }
 
-    /// Following the watchlist means this chartbook's list. A chartbook you
-    /// come back to is as you left it, so becoming Follow in one book leaves
-    /// the Follow charts of another alone.
+    /// Every chart in a chartbook onto one group: to its symbol when it has
+    /// charts elsewhere, and to the focused chart's when it has none.
     #[test]
-    fn becoming_follow_leaves_the_charts_in_other_books_alone() {
+    fn a_chartbook_is_linked_to_a_group_in_one_step() {
         let store = bare();
-        run("chartbook create Macro --symbol AAPL --switch", &store);
-        run("chartbook create Chips --symbol MU", &store);
-        run("chart set --book Chips --chart pos:0 --link follow", &store);
+        ok("chartbook create Macro --symbol AAPL --switch", &store);
+        ok("chart split horizontal --book Macro", &store);
+        ok("chart set --book Macro --chart pos:1 --symbol NVDA", &store);
+        ok("chartbook create Chips --symbol MU", &store);
 
-        let joined = run("chart set --book Macro --chart pos:0 --symbol NVDA --link follow", &store);
-        assert_eq!(joined.code, 0, "{}", joined.err);
+        let linked = ok("chartbook link 2 Chips", &store);
+        assert_eq!(linked, "linked every chart in \"Chips\" to Group 2, showing MU\n");
+        let linked = ok("chartbook link 2 Macro", &store);
+        assert!(linked.contains("showing MU"), "{linked}");
+        assert_eq!(symbols_of(&store, "Macro"), ["MU", "MU"]);
+        ok("chartbook link unlinked Macro", &store);
+        let listed = json_of(&run("chart list --book Macro --json", &store));
+        assert_eq!(listed["charts"][0]["link"], "unlinked");
+        assert_eq!(symbols_of(&store, "Macro"), ["MU", "MU"], "unlinking moves nothing");
+    }
 
-        let listed = run("chart list --book Chips --json", &store);
-        let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
-        assert_eq!(parsed["charts"][0]["symbol"], "MU", "the book that is away kept its chart");
+    /// A watchlist is linked to a group or to none, and `links` lists every
+    /// group in use with what it shows and who is in it.
+    #[test]
+    fn links_lists_every_group_in_use() {
+        let store = bare();
+        assert!(ok("links", &store).contains("no link groups in use"));
+        ok("chartbook create Macro --symbol AAPL --switch", &store);
+        ok("chart split horizontal --book Macro", &store);
+        ok("chartbook link 3 Macro", &store);
+        let said = ok("watchlist link Default 3", &store);
+        assert!(said.contains("\"Default\" is linked to Group 3"), "{said}");
+        // Made beside the list the chartbook on screen shows, on its group.
+        let made = ok("watchlist create Semis", &store);
+        assert!(made.ends_with("linked to Group 3\n"), "{made}");
+
+        let listed = ok("links", &store);
+        assert!(listed.starts_with("Group 3  Violet #"), "{listed}");
+        assert!(listed.contains("AAPL") && listed.contains("Macro: pos:0 pos:1") && listed.contains("\"Default\""), "{listed}");
+        let parsed = json_of(&run("links list --json", &store));
+        assert_eq!(parsed["groups"][0]["group"], 3);
+        assert_eq!(parsed["groups"][0]["symbol"], "AAPL");
+        assert_eq!(parsed["groups"][0]["charts"].as_array().unwrap().len(), 2);
+        assert_eq!(parsed["groups"][0]["watchlists"][0], "Default");
+        assert_eq!(parsed["groups"][0]["watchlists"][1], "Semis");
+        ok("watchlist link Default unlinked", &store);
+        assert_eq!(json_of(&run("links list --json", &store))["groups"][0]["watchlists"], json!(["Semis"]));
     }
 
     /// Which list the rail shows is written down against whichever book was

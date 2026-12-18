@@ -109,7 +109,7 @@ pub enum Part {
     /// The corner that grows the chart to fill the window, with a second
     /// chart on screen.
     Maximize,
-    /// The chain that says what the watchlist does to the chart.
+    /// The dot that says which link group the chart is on.
     Link,
 }
 
@@ -213,7 +213,7 @@ impl Part {
             Part::Title => "Chart title",
             Part::Settings => "Chart settings",
             Part::Maximize => "Maximize",
-            Part::Link => "Watchlist link",
+            Part::Link => "Link group",
         }
     }
 }

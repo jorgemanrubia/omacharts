@@ -38,7 +38,7 @@ use rusqlite::{params, Connection};
 
 /// How far the migrations go. A database claiming more than this was written
 /// by a newer Omacharts than the one opening it.
-pub const LATEST: i32 = 13;
+pub const LATEST: i32 = 14;
 
 /// How far the market data file's own migrations go.
 pub const MARKET_LATEST: i32 = 6;
@@ -356,6 +356,24 @@ Migration {
     // cache, so nothing to snapshot.
     risky: false,
     step: Step::Rust(market_data_kept_once),
+},
+Migration {
+    version: 14,
+    name: "watchlists link to a group",
+    // Charts had a link mode, and every watchlist drove the Follow charts.
+    // Now a watchlist is linked to one of the numbered link groups, or to
+    // none, and the Follow charts come forward on Group 1: so every list
+    // there is goes on Group 1 too, and what followed a list still follows
+    // it. A list made from now on starts on no group unless something says
+    // otherwise. The rows each list kept from the nine groups before link
+    // modes, which nothing reads any more, go. Nothing a person made is
+    // lost, so nothing to snapshot.
+    risky: false,
+    step: Step::Sql(
+        "ALTER TABLE watchlists ADD COLUMN link_group INTEGER NOT NULL DEFAULT 0;
+         UPDATE watchlists SET link_group = 1;
+         DELETE FROM settings WHERE key LIKE 'watchlist\\_link\\_%' ESCAPE '\\';",
+    ),
 }];
 
 /// Version 12: every market data row kept under one login's feed,
@@ -877,7 +895,7 @@ mod tests {
                 "settings:key,value",
                 "watchlist_entries:section_id,symbol,suffix,position",
                 "watchlist_sections:id,name,position,collapsed,watchlist_id",
-                "watchlists:id,name,position",
+                "watchlists:id,name,position,link_group",
             ]
         );
     }
@@ -998,6 +1016,43 @@ mod tests {
         // And from version 8, Yahoo after it, where it was implied.
         assert_eq!(migrated(Some("tos")).as_deref(), Some(r#"["tos","yahoo"]"#));
         assert_eq!(migrated(Some("a\"b")).as_deref(), Some(r#"["a\"b","yahoo"]"#));
+    }
+
+    /// Every watchlist there was goes on Group 1, where the Follow charts
+    /// come forward to, so what followed a list still follows it; one made
+    /// afterwards starts on no group. The rows the nine groups left go,
+    /// and nothing else that merely looks like them.
+    #[test]
+    fn every_watchlist_comes_forward_on_group_one() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute("ATTACH ':memory:' AS market", []).unwrap();
+        apply(&conn, MARKET, MARKET_MIGRATIONS, MARKET_LATEST, None).unwrap();
+        apply(&conn, "main", &MIGRATIONS[..13], 13, None).unwrap();
+        conn.execute("INSERT INTO watchlists (id, name, position) VALUES (7, 'FX', 1)", []).unwrap();
+        for (key, value) in [("watchlist_link_7", "3"), ("watchlist_link_1", "0"), ("watchlistXlinkY", "keep")] {
+            conn.execute("INSERT INTO settings (key, value) VALUES (?1, ?2)", [key, value]).unwrap();
+        }
+        run(&conn, None).unwrap();
+        let groups: Vec<(i64, i64)> = conn
+            .prepare("SELECT id, link_group FROM watchlists ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(groups, vec![(1, 1), (7, 1)]);
+        let left: Vec<String> = conn
+            .prepare("SELECT key FROM settings ORDER BY key")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(left, vec!["watchlistXlinkY"]);
+        conn.execute("INSERT INTO watchlists (name, position) VALUES ('New', 2)", []).unwrap();
+        let fresh: i64 =
+            conn.query_row("SELECT link_group FROM watchlists WHERE name = 'New'", [], |r| r.get(0)).unwrap();
+        assert_eq!(fresh, 0);
     }
 
     /// A header somebody chose gets the account where the note on it sat,

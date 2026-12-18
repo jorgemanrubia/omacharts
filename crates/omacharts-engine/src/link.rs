@@ -1,109 +1,206 @@
-//! Link modes: what a chart does when a symbol is picked in the watchlist.
+//! Link groups: which charts share a symbol, and which charts a watchlist
+//! moves.
 //!
-//! The choice belongs on the chart, not on the list. Charts take the list's
-//! click only while they are focused out of the box, so splitting a chart and
-//! picking a symbol puts it on the chart in front of you and leaves the other
-//! where it was. One symbol at several resolutions is a choice to make Follow,
-//! which moves those charts together on every click, and a chart holding
-//! context (SPY beside a stock) has to be able to refuse the click outright.
+//! Numbered, coloured groups, the way trading platforms have long done it.
+//! Charts in one group always show one symbol: change any of them and the
+//! rest follow, wherever they are. A watchlist linked to a group sends its
+//! clicks to that group, and a chart on no group changes only when somebody
+//! changes that chart.
 //!
-//! So each chart has one of three modes, and every list drives the same
-//! charts: the Follow ones, plus the focused chart when it is a Focus chart.
+//! The group is identity and the colour is only how it is recognised. The
+//! colour comes from the theme and changes when the theme does, while "these
+//! two charts are Group 3" has to stay true across a theme switch, a restart
+//! and a palette somebody edited. So nothing stores a colour:
+//! [`LinkGroup::colour`] resolves one each time it is asked, the bargain
+//! [`ColorChoice`](crate::theme::ColorChoice) strikes for indicators.
 
 use std::fmt;
 
 use serde::de::Visitor;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::theme::Theme;
+use crate::theme::{apca_contrast, held_to, ContrastBand, Oklch, Theme, NEUTRAL};
 
-/// What a chart does when a symbol is picked in the rail.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
-pub enum LinkMode {
-    /// Takes the rail's click while it is the focused chart. A symbol typed
-    /// on it moves only itself.
+/// How many groups there are. Ten: the number row reaches nine of them,
+/// and the tenth is in the picker and on Ctrl+L.
+pub const GROUP_COUNT: u8 = 10;
+
+/// What each group wears, Group 1 first.
+///
+/// The six hues of [`SWATCH_SEQUENCE`](crate::theme::SWATCH_SEQUENCE) come
+/// first, so somebody using the groups in order gets the colours chosen to
+/// stay apart. Then Green and Rose, which are the candles' up and down: a
+/// dot in either reads for a moment as a chart that is up or down, which is
+/// fine to choose and bad to be handed first. Then the theme's neutral, and
+/// last a grey, which are the two colours with no hue of their own.
+pub const GROUP_SWATCHES: [&str; GROUP_COUNT as usize] =
+    ["Blue", "Amber", "Violet", "Teal", "Orange", "Cyan", "Green", "Rose", NEUTRAL, GREY];
+
+/// The name of the last group's colour, which no palette carries: worked out
+/// from the theme, as the neutral is.
+pub const GREY: &str = "Grey";
+
+/// What the grey is held to against the chart: WCAG's floor for a graphic
+/// that carries meaning, and no real ceiling, since a dot you asked to see
+/// cannot be too easy to see.
+const GREY_CONTRAST: ContrastBand = ContrastBand::new(3.0, 21.0);
+
+/// Which charts a chart shares its symbol with, or which charts a watchlist
+/// moves.
+///
+/// `Unlinked` is its own state rather than an eleventh group: a chart on no
+/// group never moves because of another chart or a list, and a group of one
+/// quietly gains a member the moment a second chart joins it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, PartialOrd, Ord)]
+pub enum LinkGroup {
     #[default]
-    Focus,
-    /// Takes every rail click, and a symbol typed on it moves every other
-    /// Follow chart.
-    Follow,
-    /// Takes nothing from the rail.
-    Pinned,
+    Unlinked,
+    /// 1 through [`GROUP_COUNT`]. Made through [`LinkGroup::numbered`], which
+    /// is the only thing that can promise that.
+    Group(u8),
 }
 
-/// Every mode, in the order a picker offers them and Ctrl+L walks them: the
-/// default first.
-pub const MODES: [LinkMode; 3] = [LinkMode::Focus, LinkMode::Follow, LinkMode::Pinned];
+/// Every choice a picker offers, in its order: the way out first, then the
+/// groups. Ctrl+L walks the same order.
+pub const ALL: [LinkGroup; 1 + GROUP_COUNT as usize] = [
+    LinkGroup::Unlinked,
+    LinkGroup::Group(1),
+    LinkGroup::Group(2),
+    LinkGroup::Group(3),
+    LinkGroup::Group(4),
+    LinkGroup::Group(5),
+    LinkGroup::Group(6),
+    LinkGroup::Group(7),
+    LinkGroup::Group(8),
+    LinkGroup::Group(9),
+    LinkGroup::Group(10),
+];
 
-impl LinkMode {
-    /// What a chart written down with the nine link groups becomes.
+impl LinkGroup {
+    /// A group by number, and `Unlinked` for 0 and anything past the last.
     ///
-    /// `group` is the chart's group, 0 for none, and `driven` the group the
-    /// watchlist beside it drove. A chart in that group moved on every click
-    /// in the list, which is what Follow does. A chart in any other group
-    /// shared its symbol with charts the list never moved, a pool that no
-    /// longer exists, and an unlinked chart took a click only while focused,
-    /// so both become Focus: Follow would put them under a list that never
-    /// drove them, and Pinned would have them refuse clicks nobody asked them
-    /// to refuse.
-    pub fn from_group(group: u8, driven: Option<u8>) -> LinkMode {
-        match group {
-            0 => LinkMode::Focus,
-            group if Some(group) == driven => LinkMode::Follow,
-            _ => LinkMode::Focus,
+    /// Lenient rather than fallible on purpose: this is reached from stored
+    /// state, and a number from a version with more groups should cost a
+    /// chart its link, not cost somebody their layout.
+    pub fn numbered(n: u8) -> LinkGroup {
+        match n {
+            1..=GROUP_COUNT => LinkGroup::Group(n),
+            _ => LinkGroup::Unlinked,
         }
     }
 
-    /// The mode after this one, or before it when `back`, round the picker's
-    /// order: what Ctrl+L and Ctrl+Shift+L do. One key for all three, so a
-    /// chart is never a modifier away from a mode, and pinned comes round to
-    /// the default.
-    pub fn cycled(self, back: bool) -> LinkMode {
-        let at = MODES.iter().position(|mode| *mode == self).unwrap_or(0);
-        let step = if back { MODES.len() - 1 } else { 1 };
-        MODES[(at + step) % MODES.len()]
+    /// Its number, 0 for `Unlinked`: how it is written down.
+    pub fn number(self) -> u8 {
+        match self {
+            LinkGroup::Unlinked => 0,
+            LinkGroup::Group(n) => n,
+        }
     }
 
-    /// What the chart's link icon is painted in: nothing of its own for the
-    /// default, so it dims with the legend, and the accent for a mode somebody
-    /// chose, so a chart that moves on every click, or on none, stands out
-    /// across four charts.
+    pub fn is_linked(self) -> bool {
+        matches!(self, LinkGroup::Group(_))
+    }
+
+    /// The group after this one, or before it when `back`, round the
+    /// picker's order: what Ctrl+L and Ctrl+Shift+L do.
+    pub fn cycled(self, back: bool) -> LinkGroup {
+        let at = ALL.iter().position(|group| *group == self).unwrap_or(0);
+        let step = if back { ALL.len() - 1 } else { 1 };
+        ALL[(at + step) % ALL.len()]
+    }
+
+    /// The name of the colour it wears, for a group.
+    pub fn swatch(self) -> Option<&'static str> {
+        match self {
+            LinkGroup::Unlinked => None,
+            LinkGroup::Group(n) => GROUP_SWATCHES.get(usize::from(n).wrapping_sub(1)).copied(),
+        }
+    }
+
+    /// The colour to draw this group in, against `theme`, and nothing for
+    /// `Unlinked`.
+    ///
+    /// A theme missing a swatch falls back to its accent, as a
+    /// [`ColorChoice`](crate::theme::ColorChoice) does: a group with no
+    /// colour at all would be a group nobody can see a chart is in.
     pub fn colour(self, theme: &Theme) -> Option<String> {
+        let name = self.swatch()?;
+        Some(match name {
+            NEUTRAL => theme.neutral(),
+            GREY => grey(theme),
+            name => theme.swatch(name).map(|swatch| swatch.hex.clone()).unwrap_or_else(|| theme.ui.accent.clone()),
+        })
+    }
+
+    /// How a command spells it: `unlinked`, or the group's number.
+    pub fn key(self) -> String {
         match self {
-            LinkMode::Focus => None,
-            LinkMode::Follow | LinkMode::Pinned => Some(theme.ui.accent.clone()),
+            LinkGroup::Unlinked => "unlinked".to_string(),
+            LinkGroup::Group(n) => n.to_string(),
         }
     }
 
-    /// How a command spells it, and how it is written down.
-    pub fn key(self) -> &'static str {
-        match self {
-            LinkMode::Focus => "focus",
-            LinkMode::Follow => "follow",
-            LinkMode::Pinned => "pinned",
+    /// Read what a command was given: `unlinked` (or `none`, or 0), a number
+    /// from 1 to 10, or `group 3` as the picker writes it. `None` for
+    /// anything else, so a typo is refused rather than unlinking a chart.
+    pub fn from_key(key: &str) -> Option<LinkGroup> {
+        let key = key.trim().to_ascii_lowercase();
+        if matches!(key.as_str(), "unlinked" | "none" | "0") {
+            return Some(LinkGroup::Unlinked);
         }
-    }
-
-    pub fn from_key(key: &str) -> Option<LinkMode> {
-        MODES.into_iter().find(|mode| mode.key().eq_ignore_ascii_case(key))
+        let number = key.strip_prefix("group").unwrap_or(&key).trim();
+        match number.parse::<u8>() {
+            Ok(n) if (1..=GROUP_COUNT).contains(&n) => Some(LinkGroup::Group(n)),
+            _ => None,
+        }
     }
 
     /// What a menu row calls it.
-    pub fn label(self) -> &'static str {
+    ///
+    /// By number rather than by colour, because the number is what stays
+    /// true: the colour is today's theme's answer, and a picker offering
+    /// "Amber" would be naming the swatch rather than the group.
+    pub fn label(self) -> String {
         match self {
-            LinkMode::Focus => "Focus",
-            LinkMode::Follow => "Follow",
-            LinkMode::Pinned => "Pinned",
+            LinkGroup::Unlinked => "Unlinked".to_string(),
+            LinkGroup::Group(n) => format!("Group {n}"),
         }
     }
 
-    /// What it does, for the row under its label and the chain's tooltip.
-    pub fn blurb(self) -> &'static str {
-        match self {
-            LinkMode::Focus => "Follows watchlist while focused",
-            LinkMode::Follow => "Always follows watchlist",
-            LinkMode::Pinned => "Never follows watchlist",
+    /// What the number on a dot of colour `fill` is written in: black or
+    /// white, whichever reads more plainly on it.
+    ///
+    /// The dot keeps the group's colour exactly, unlike a tag, whose fill
+    /// moves until its label reads: the colour is how the group is told
+    /// apart, and a darker Blue on one chart beside the Blue on another would
+    /// be two groups.
+    pub fn figure_on(fill: &str) -> &'static str {
+        let (dark, light) = ("#000000", "#ffffff");
+        match apca_contrast(dark, fill).abs() >= apca_contrast(light, fill).abs() {
+            true => dark,
+            false => light,
         }
+    }
+}
+
+/// The last group's colour: a grey halfway in lightness between the chart's
+/// ground and the neutral, with no hue at all.
+///
+/// Halfway rather than the theme's muted text, which some themes make
+/// nearly white and others give a lavender or a taupe: the one reads as the
+/// neutral beside it, the other as one of the coloured groups. Halfway is as
+/// far from both ends as a grey can stand, and with no chroma it is never
+/// taken for a hue.
+fn grey(theme: &Theme) -> String {
+    let ground = Oklch::of(&theme.ui.background).map_or(0.0, |ground| ground.l);
+    let neutral = Oklch::of(&theme.neutral()).map_or(1.0, |neutral| neutral.l);
+    let grey = Oklch { l: (ground + neutral) / 2.0, c: 0.0, h: 0.0 }.hex();
+    held_to(&grey, &theme.ui.background, GREY_CONTRAST, Some(0.0))
+}
+
+impl fmt::Display for LinkGroup {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(&self.label())
     }
 }
 
@@ -111,108 +208,212 @@ impl LinkMode {
 // Storage
 // ---------------------------------------------------------------------------
 
-/// Written as its key.
-impl Serialize for LinkMode {
+/// Written as its number, 0 for `Unlinked`.
+impl Serialize for LinkGroup {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.key())
+        serializer.serialize_u8(self.number())
     }
 }
 
-/// Read from its key, and anything else is the default.
+/// Read from its number, and from everything a chart was written with
+/// before.
 ///
-/// Lenient rather than fallible on purpose: this is read out of the stored
-/// arrangement, and a mode from a newer version, or a hand-edited one, should
-/// cost a chart its mode, not cost the user their workspace.
-impl<'de> Deserialize<'de> for LinkMode {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<LinkMode, D::Error> {
-        deserializer.deserialize_any(LinkModeVisitor)
+/// - **A number** is a group: the nine groups of the oldest layouts are read
+///   straight in, and a number past the last is `Unlinked`.
+/// - **`true`**, the single link of a layout older still, is Group 1, and
+///   `false` is `Unlinked`.
+/// - **A link mode.** `"follow"` followed the watchlist, and every watchlist
+///   comes forward on Group 1, so it goes there too. `"focus"` and
+///   `"pinned"`, and any other word, are `Unlinked`.
+///
+/// Lenient rather than fallible, because this is read out of the stored
+/// arrangement: a value it does not know should cost a chart its link, not
+/// cost the user their workspace.
+impl<'de> Deserialize<'de> for LinkGroup {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<LinkGroup, D::Error> {
+        deserializer.deserialize_any(LinkGroupVisitor)
     }
 }
 
-struct LinkModeVisitor;
+struct LinkGroupVisitor;
 
-impl Visitor<'_> for LinkModeVisitor {
-    type Value = LinkMode;
+impl Visitor<'_> for LinkGroupVisitor {
+    type Value = LinkGroup;
 
     fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str("focus, follow or pinned")
+        f.write_str("a link group from 0 to 10")
     }
 
-    fn visit_str<E: serde::de::Error>(self, key: &str) -> Result<LinkMode, E> {
-        Ok(LinkMode::from_key(key).unwrap_or_default())
+    fn visit_str<E: serde::de::Error>(self, key: &str) -> Result<LinkGroup, E> {
+        Ok(match key.trim().to_ascii_lowercase().as_str() {
+            "follow" => LinkGroup::Group(1),
+            other => LinkGroup::from_key(other).unwrap_or_default(),
+        })
     }
 
-    fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<LinkMode, E> {
-        Ok(LinkMode::default())
+    fn visit_bool<E: serde::de::Error>(self, linked: bool) -> Result<LinkGroup, E> {
+        Ok(if linked { LinkGroup::Group(1) } else { LinkGroup::Unlinked })
     }
 
-    fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<LinkMode, E> {
-        Ok(LinkMode::default())
+    fn visit_u64<E: serde::de::Error>(self, n: u64) -> Result<LinkGroup, E> {
+        Ok(LinkGroup::numbered(u8::try_from(n).unwrap_or(0)))
     }
 
-    fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<LinkMode, E> {
-        Ok(LinkMode::default())
+    fn visit_i64<E: serde::de::Error>(self, n: i64) -> Result<LinkGroup, E> {
+        Ok(LinkGroup::numbered(u8::try_from(n).unwrap_or(0)))
     }
 
-    fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<LinkMode, E> {
-        Ok(LinkMode::default())
+    fn visit_f64<E: serde::de::Error>(self, n: f64) -> Result<LinkGroup, E> {
+        // JSON has one kind of number, and a written 3 can come back as 3.0.
+        Ok(match n.fract() == 0.0 && (0.0..=255.0).contains(&n) {
+            true => LinkGroup::numbered(n as u8),
+            false => LinkGroup::Unlinked,
+        })
     }
 
-    fn visit_unit<E: serde::de::Error>(self) -> Result<LinkMode, E> {
-        Ok(LinkMode::default())
+    fn visit_unit<E: serde::de::Error>(self) -> Result<LinkGroup, E> {
+        Ok(LinkGroup::Unlinked)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::{builtin_themes, delta_e, SWATCH_NAMES, SWATCH_SEQUENCE};
 
     #[test]
-    fn every_mode_survives_being_written_down() {
-        for mode in MODES {
-            let json = serde_json::to_string(&mode).unwrap();
-            assert_eq!(json, format!("\"{}\"", mode.key()));
-            assert_eq!(serde_json::from_str::<LinkMode>(&json).unwrap(), mode, "{json}");
-            assert_eq!(LinkMode::from_key(mode.key()), Some(mode));
+    fn every_group_survives_being_written_down() {
+        for group in ALL {
+            let json = serde_json::to_string(&group).unwrap();
+            assert_eq!(json, group.number().to_string());
+            assert_eq!(serde_json::from_str::<LinkGroup>(&json).unwrap(), group, "{json}");
+            assert_eq!(LinkGroup::from_key(&group.key()), Some(group));
         }
     }
 
     #[test]
-    fn a_mode_this_version_does_not_know_is_the_default_and_nothing_worse() {
-        // A newer version's mode, or a hand-edited one. Losing the mode is
-        // recoverable in one click; refusing to parse would take the whole
-        // layout down with it.
-        for json in ["\"sideways\"", "3", "true", "null", "-1", "1.5"] {
-            assert_eq!(serde_json::from_str::<LinkMode>(json).unwrap(), LinkMode::Focus, "{json}");
+    fn a_layout_from_before_comes_forward() {
+        // The link modes: Follow followed the list, which is on Group 1 now.
+        let read = |json: &str| serde_json::from_str::<LinkGroup>(json).unwrap();
+        assert_eq!(read("\"follow\""), LinkGroup::Group(1));
+        assert_eq!(read("\"focus\""), LinkGroup::Unlinked);
+        assert_eq!(read("\"pinned\""), LinkGroup::Unlinked);
+        // The nine groups, read straight in, and the single link before them.
+        assert_eq!(read("3"), LinkGroup::Group(3));
+        assert_eq!(read("9"), LinkGroup::Group(9));
+        assert_eq!(read("3.0"), LinkGroup::Group(3));
+        assert_eq!(read("true"), LinkGroup::Group(1));
+        assert_eq!(read("false"), LinkGroup::Unlinked);
+    }
+
+    #[test]
+    fn a_value_this_version_does_not_know_costs_a_link_and_nothing_else() {
+        for json in ["\"sideways\"", "42", "-1", "1.5", "null", "0"] {
+            assert_eq!(serde_json::from_str::<LinkGroup>(json).unwrap(), LinkGroup::Unlinked, "{json}");
         }
     }
 
     #[test]
-    fn the_default_comes_first() {
-        assert_eq!(MODES[0], LinkMode::default());
-    }
-
-    #[test]
-    fn cycling_walks_all_three_and_comes_round_to_the_default() {
-        for (from, next) in [
-            (LinkMode::Focus, LinkMode::Follow),
-            (LinkMode::Follow, LinkMode::Pinned),
-            (LinkMode::Pinned, LinkMode::Focus),
-        ] {
-            assert_eq!(from.cycled(false), next, "{from:?}");
-            assert_eq!(next.cycled(true), from, "{next:?}");
+    fn a_command_spells_a_group_by_number_and_the_way_out_by_name() {
+        assert_eq!(LinkGroup::from_key("unlinked"), Some(LinkGroup::Unlinked));
+        assert_eq!(LinkGroup::from_key("None"), Some(LinkGroup::Unlinked));
+        assert_eq!(LinkGroup::from_key("0"), Some(LinkGroup::Unlinked));
+        assert_eq!(LinkGroup::from_key("10"), Some(LinkGroup::Group(10)));
+        assert_eq!(LinkGroup::from_key("Group 4"), Some(LinkGroup::Group(4)));
+        for refused in ["11", "-1", "follow", "", "one"] {
+            assert_eq!(LinkGroup::from_key(refused), None, "{refused}");
         }
     }
 
     #[test]
-    fn a_chart_from_the_nine_groups_keeps_what_a_click_did_to_it() {
-        // In the group its list drove: every click moved it.
-        assert_eq!(LinkMode::from_group(1, Some(1)), LinkMode::Follow);
-        assert_eq!(LinkMode::from_group(3, Some(3)), LinkMode::Follow);
-        // In another group, or none: only while it was the focused chart.
-        assert_eq!(LinkMode::from_group(2, Some(1)), LinkMode::Focus);
-        assert_eq!(LinkMode::from_group(1, None), LinkMode::Focus);
-        assert_eq!(LinkMode::from_group(0, Some(1)), LinkMode::Focus);
-        assert_eq!(LinkMode::from_group(0, None), LinkMode::Focus);
+    fn the_picker_offers_the_way_out_first_and_then_every_group() {
+        assert_eq!(ALL[0], LinkGroup::default());
+        assert_eq!(ALL.len(), 1 + usize::from(GROUP_COUNT));
+        for (n, group) in ALL[1..].iter().enumerate() {
+            assert_eq!(group.number(), n as u8 + 1);
+        }
+        assert_eq!(LinkGroup::Unlinked.label(), "Unlinked");
+        assert_eq!(LinkGroup::Group(10).label(), "Group 10");
+    }
+
+    #[test]
+    fn stepping_walks_every_group_and_comes_round() {
+        let mut group = LinkGroup::Unlinked;
+        for expected in ALL[1..].iter().chain([&LinkGroup::Unlinked]) {
+            group = group.cycled(false);
+            assert_eq!(group, *expected);
+        }
+        assert_eq!(LinkGroup::Unlinked.cycled(true), LinkGroup::Group(10));
+        assert_eq!(LinkGroup::Group(1).cycled(true), LinkGroup::Unlinked);
+    }
+
+    #[test]
+    fn the_hues_chosen_to_stay_apart_come_first_and_every_colour_is_used_once() {
+        for (n, name) in SWATCH_SEQUENCE.iter().enumerate() {
+            assert_eq!(GROUP_SWATCHES[n], *name);
+        }
+        assert_eq!(&GROUP_SWATCHES[SWATCH_SEQUENCE.len()..SWATCH_NAMES.len()], ["Green", "Rose"]);
+        let mut seen = GROUP_SWATCHES.to_vec();
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(seen.len(), GROUP_SWATCHES.len(), "a colour is handed out twice");
+    }
+
+    #[test]
+    fn unlinked_has_no_colour_to_draw() {
+        assert_eq!(LinkGroup::Unlinked.colour(&builtin_themes()[0]), None);
+        assert!(!LinkGroup::Unlinked.is_linked());
+    }
+
+    /// Two groups the eye reads as one colour are two groups nobody can
+    /// tell apart, which is the whole affordance gone. 0.06 is where
+    /// `delta_e` puts two lines that read as one.
+    #[test]
+    fn no_two_groups_ever_look_alike() {
+        let mut tight = Vec::new();
+        for theme in builtin_themes() {
+            let colours: Vec<(LinkGroup, String)> =
+                ALL.iter().filter_map(|g| g.colour(&theme).map(|hex| (*g, hex))).collect();
+            assert_eq!(colours.len(), usize::from(GROUP_COUNT));
+            for (i, (a, a_hex)) in colours.iter().enumerate() {
+                for (b, b_hex) in &colours[i + 1..] {
+                    if delta_e(a_hex, b_hex) <= 0.06 {
+                        tight.push(format!("{}: {a} {a_hex} / {b} {b_hex}", theme.name));
+                    }
+                }
+            }
+        }
+        assert!(tight.is_empty(), "these groups read as one colour: {tight:?}");
+    }
+
+    /// Every dot has to stand out from the chart it sits on, or a chart in
+    /// a group looks like a chart in none.
+    #[test]
+    fn every_group_shows_on_the_chart_in_every_theme() {
+        for theme in builtin_themes() {
+            for group in &ALL[1..] {
+                let hex = group.colour(&theme).unwrap();
+                assert!(
+                    delta_e(&hex, &theme.ui.background) > 0.1,
+                    "{group} {hex} is lost on {}'s {}",
+                    theme.name,
+                    theme.ui.background
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_number_on_a_dot_is_written_in_whichever_reads() {
+        assert_eq!(LinkGroup::figure_on("#ffffff"), "#000000");
+        assert_eq!(LinkGroup::figure_on("#000000"), "#ffffff");
+        assert_eq!(LinkGroup::figure_on("#f5c542"), "#000000");
+    }
+
+    #[test]
+    fn a_theme_missing_a_swatch_still_shows_which_group_a_chart_is_in() {
+        let mut theme = builtin_themes()[0].clone();
+        theme.swatches.retain(|s| s.name != "Violet");
+        assert_eq!(LinkGroup::Group(3).colour(&theme), Some(theme.ui.accent.clone()));
     }
 }

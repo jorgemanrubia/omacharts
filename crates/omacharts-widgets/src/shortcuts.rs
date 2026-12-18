@@ -53,7 +53,7 @@ pub const BINDINGS: &[Binding] = &[
     global("win.watchlist", &["<Ctrl><Shift>b"]),
     global("win.preferences", &["<Ctrl>comma"]),
     // M for messages, shown and hidden: Ctrl+M on its own maximizes a
-    // chart, and Ctrl+Shift+L was the previous link mode's already.
+    // chart, and Ctrl+Shift+L was the previous link group's already.
     global("win.log", &["<Ctrl><Shift>m"]),
     global("chart.indicators", &["<Ctrl>i"]),
     // A letter, because Shift and punctuation together is a trap. GTK
@@ -422,7 +422,7 @@ mod tests {
         });
     }
 
-    /// Screenshots went on Ctrl+O, and link modes on Ctrl+L, so that Ctrl+P
+    /// Screenshots went on Ctrl+O, and link groups on Ctrl+L, so that Ctrl+P
     /// is free for a command palette.
     #[test]
     fn ctrl_p_is_left_for_a_command_palette() {

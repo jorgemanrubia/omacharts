@@ -357,12 +357,12 @@ fn run() -> glib::ExitCode {
                                 code = glib::ExitCode::from(cli::EXIT_NOT_FOUND);
                             }
                         }
-                        // Selected in the list and taken by nothing, which is
-                        // not success: the chart in front kept its symbol.
-                        Err(NotShown::Refused) => {
+                        // In a list a click in which moves no chart, which is
+                        // not success: every chart kept its symbol.
+                        Err(NotShown::Unlinked(list)) => {
                             command_line.printerr_literal(&format!(
-                                "omacharts: {named} not shown; the focused chart is pinned \
-                                 and no chart follows the watchlist\n"
+                                "omacharts: {named} not shown; watchlist {list:?} is linked to no group, \
+                                 so it moves no chart. Link it with `omacharts watchlist link {list:?} 1`\n"
                             ));
                             code = glib::ExitCode::from(cli::EXIT_REFUSED);
                         }

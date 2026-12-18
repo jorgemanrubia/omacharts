@@ -5127,10 +5127,11 @@ pub(super) mod tests {
             window.set_trading_symbol(pane.id, Some(find("MNQ")));
             assert_eq!(window.trading_symbol_of(pane.id).map(|traded| traded.symbol), Some("MNQ".into()));
 
-            // A chart following another, moved by the rail.
+            // A chart in the rail's group with another, moved by the rail.
+            window.set_rail_group(omacharts_engine::LinkGroup::Group(1));
             window.split_focused(true);
             for each in window.panes.borrow().iter() {
-                each.set_mode(omacharts_engine::LinkMode::Follow, None);
+                each.set_group(omacharts_engine::LinkGroup::Group(1), None);
             }
             window.show_from_rail(find("ES"));
             assert!(window.panes.borrow().iter().all(|each| each.trading_symbol.borrow().is_none()), "MNQ kept on a chart of ES");

@@ -388,7 +388,7 @@ pub fn stylesheet(theme: &Theme, scheme: &BarScheme) -> String {
   opacity: 0.75;
 }
 
-/* Menus and popovers are one surface. A right-click menu and the link
+/* Menus and popovers are one surface. A right-click menu and the link group
    popover open beside each other often enough that two looks for one kind
    of thing read as two apps. The window's own ground, a hairline edge, a
    soft shadow, and no arrow — that one is set where each popover is built,
@@ -416,6 +416,22 @@ popover.menu modelbutton {
 popover.menu modelbutton:hover,
 popover.menu modelbutton:selected { background-color: alpha(@accent_color, 0.22); }
 popover.menu modelbutton:active { background-color: alpha(@accent_color, 0.30); }
+/* A link group picker's row: a menu row of our own, since a menu's row
+   cannot show the group's colour, drawn as the menu draws its own — the
+   same height, padding, hover and tick — so the two read as one list. */
+popover.menu button.link-pick {
+  min-height: 26px;
+  padding: 0 8px 0 6px;
+  border-radius: 6px;
+  font-weight: normal;
+  background: none;
+  box-shadow: none;
+  outline: none;
+}
+popover.menu button.link-pick:hover,
+popover.menu button.link-pick:focus-visible { background-color: alpha(@accent_color, 0.22); }
+popover.menu button.link-pick:active { background-color: alpha(@accent_color, 0.30); }
+popover.menu button.link-pick .link-pick-tick { color: @accent_color; }
 /* Sections part on a hairline, the one the settings rows use. */
 popover.menu separator {
   margin: 4px 6px;
@@ -445,9 +461,8 @@ popover.menu radio:not(:checked) { -gtk-icon-source: none; }
     css.push_str(omacharts_widgets::STYLESHEET);
     css.push_str(
         "
-/* The link toggle is a glyph, not a button: no frame, no fill, not even when
-   it is on — a chart that follows the rail says so by the icon being there at
-   full strength, and one that does not says so by the icon being nearly gone.
+/* The link group's dot is a mark, not a button: no frame, no fill — a chart
+   in a group says so by its dot, and one on none by having nothing there.
    The only time it wears anything is under the pointer, which is the moment
    you are about to click it. */
 .legend-link,
@@ -462,13 +477,6 @@ popover.menu radio:not(:checked) { -gtk-icon-source: none; }
   box-shadow: none;
   outline: none;
 }
-/* A Pinned chart that just refused a rail click, for a moment: the pin is the
-   reason nothing moved, so the pin is what lights up. */
-.legend-link.refused {
-  background: alpha(@accent_color, 0.35);
-  border-radius: 5px;
-}
-
 /* A row of the header's hand-built lists. */
 .link-row {
   padding: 3px 10px;
@@ -510,11 +518,12 @@ entry.chart-title-entry {
 entry.chart-title-entry > text { margin: 0; }
 
 /* The legend sits over the drawing, and the drawing is the point. The gear,
-   and the link while the chart is in Focus (the default, so nothing to
-   report), strike the maximize corner's bargain: not there until the pointer
-   is on the chart. A Follow or Pinned chart keeps its link showing, since
-   then the icon is telling you something. The link stays up while its menu is open,
-   when the pointer has left the chart for the menu. */
+   and the link group's dot while the chart is on none (the default, so
+   nothing to report), strike the maximize corner's bargain: not there until
+   the pointer is on the chart. A chart in a group keeps its dot showing,
+   since then it is telling you something. The rail's dot does the same over
+   the rail's band. Either stays up while its menu is open, when the pointer
+   has left for the menu. */
 .legend-gear,
 .legend-link.quiet {
   opacity: 0;
@@ -522,9 +531,11 @@ entry.chart-title-entry > text { margin: 0; }
 }
 .chart-pane:hover .legend-gear,
 .chart-pane:hover .legend-link.quiet,
+.rail-band:hover .legend-link.quiet,
 .legend-link.quiet.open { opacity: 0.45; }
 .chart-pane:hover .legend-gear:hover,
-.chart-pane:hover .legend-link.quiet:hover { opacity: 1; }
+.chart-pane:hover .legend-link.quiet:hover,
+.rail-band:hover .legend-link.quiet:hover { opacity: 1; }
 /* The data feed's dot, beside the chart's name: eight pixels across, so it
    is a light and not a stray wick, in the palette's red, orange or green
    for not connected, connecting and connected. The button around it is

@@ -15,7 +15,7 @@ use std::rc::Rc;
 
 use gtk::prelude::*;
 use omacharts_engine::{
-    BarStyle, FetchFailure, Indicator, Instrument, LinkMode, Session, Theme, Timeframe,
+    BarStyle, FetchFailure, Indicator, Instrument, LinkGroup, Session, Theme, Timeframe,
 };
 
 use crate::ui::chart::{ChartView, Hidden};
@@ -204,7 +204,8 @@ pub struct ChartPane {
     /// bare chart says why it is bare rather than looking like one whose
     /// data never came. A click brings it back.
     pub hidden_glyphs: Vec<(Hideable, gtk::Button)>,
-    pub link: gtk::MenuButton,
+    /// The link group's dot, and its picker.
+    pub link: crate::ui::link_dot::LinkDot,
     /// Fills the window with this chart, and puts it back. In the top right
     /// corner, out from under the legend, and only there while the pointer is
     /// on the chart: with four charts open, four of these drawn all the time
@@ -369,8 +370,6 @@ pub struct ChartPane {
     /// that stitches them; nothing to any other chart.
     pub continuous: Cell<omacharts_engine::continuous::Adjustment>,
     pub show_grid: Cell<bool>,
-    /// What the rail does to this chart.
-    mode: Cell<LinkMode>,
     /// Whether this chart shows the drawings other charts of its symbol
     /// send, and whether it sends its own. Both on by default: a drawing
     /// made on a symbol is usually a drawing about the symbol.
@@ -408,13 +407,6 @@ pub struct ChartPane {
     /// The cumulative deltas on this chart any part of which is estimated
     /// from bar direction, which the legend marks.
     pub estimated: RefCell<Vec<u32>>,
-    /// What the link icon is painted in, so a mode other than the default can
-    /// be read off four charts at a glance rather than by opening four
-    /// popovers. Held here because the drawing happens on every frame and the
-    /// theme it comes from does not.
-    link_colour: Rc<RefCell<Option<String>>>,
-    /// What the link button draws. Shared with the icon.
-    glyph: Rc<Cell<LinkMode>>,
 }
 
 impl ChartPane {
@@ -463,7 +455,7 @@ impl ChartPane {
         bar_style: BarStyle,
         session: Session,
         show_grid: bool,
-        mode: LinkMode,
+        group: LinkGroup,
     ) -> Rc<ChartPane> {
         let view = ChartView::new(theme, scheme);
 
@@ -493,31 +485,10 @@ impl ChartPane {
         timeframe_menu.set_child(Some(&timeframe_label));
         timeframe_menu.set_always_show_arrow(false);
 
-        // Drawn rather than named. Adwaita's "insert-link" is a chain with a
-        // downward arrow under it — it means *insert* a link, and the arrow
-        // read as a dropdown nobody could open. There is no plain chain in the
-        // theme, so here is one: two capsules and the bar that joins them,
-        // painted in whatever colour the button currently has, which is what
-        // makes it follow the theme and dim with the rest of the legend.
-        let link_colour: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
-        let glyph = Rc::new(Cell::new(mode));
-        let link = gtk::MenuButton::new();
-        link.set_child(Some(&mode_icon(link_colour.clone(), glyph.clone())));
-        link.add_css_class("flat");
-        link.add_css_class("legend-link");
-        link.set_valign(gtk::Align::Center);
-        // A MenuButton draws a chevron beside whatever it is given unless it
-        // is told not to, and a chain with an arrow under it was the exact
-        // thing the drawn icon exists to avoid.
-        link.set_always_show_arrow(false);
-        link.connect_active_notify(|link| match link.is_active() {
-            true => link.add_css_class("open"),
-            false => link.remove_css_class("open"),
-        });
-        set_link_look(&link, mode);
-        // Hidden with the maximize corner until there is a second chart; the
-        // window says when, through `set_expandable`.
-        link.set_visible(mode == LinkMode::Pinned);
+        // The group's colour comes with the theme, which the window has and
+        // hands in through `set_group`.
+        let link = crate::ui::link_dot::LinkDot::new("Chart");
+        link.set(group, None);
 
         let gear = gtk::Button::from_icon_name("emblem-system-symbolic");
         gear.add_css_class("flat");
@@ -770,9 +741,9 @@ impl ChartPane {
         corner.append(&gear);
         corner.append(&expand);
         // The link last, against the price axis: it is the one that stays up
-        // at rest on a Follow or Pinned chart, and at the end of the row it
-        // keeps its place when the gear and the maximize appear beside it.
-        corner.append(&link);
+        // at rest on a chart in a group, and at the end of the row it keeps
+        // its place when the gear and the maximize appear beside it.
+        corner.append(&link.button);
 
         let overlay = gtk::Overlay::new();
         // The chart's own two layers, stacked, rather than the drawing area
@@ -960,7 +931,6 @@ impl ChartPane {
             session: Cell::new(session),
             continuous: Cell::new(Default::default()),
             show_grid: Cell::new(show_grid),
-            mode: Cell::new(mode),
             shows_drawings: Cell::new(omacharts_engine::drawings::ShowDrawings::All),
             sends_drawings: Cell::new(true),
             shows_legend: Cell::new(true),
@@ -973,8 +943,6 @@ impl ChartPane {
             memos: omacharts_engine::indicators::Memos::new(),
             computed: Cell::new(0),
             estimated: RefCell::new(Vec::new()),
-            link_colour,
-            glyph,
         });
         pane.arrange_header();
         pane.wire_title_entry();
@@ -1106,39 +1074,15 @@ impl ChartPane {
         self.indicator_legend.set_visible(focused);
     }
 
-    pub fn mode(&self) -> LinkMode {
-        self.mode.get()
+    pub fn group(&self) -> LinkGroup {
+        self.link.group()
     }
 
-    /// Change what the rail does to this chart. The colour is resolved against
-    /// the live theme by the window and handed in, because a pane has no theme
-    /// of its own to ask once the user has changed it.
-    pub fn set_mode(&self, mode: LinkMode, colour: Option<String>) {
-        self.mode.set(mode);
-        *self.link_colour.borrow_mut() = colour;
-        self.glyph.set(mode);
-        set_link_look(&self.link, mode);
-        self.sync_link_shown();
-        if let Some(icon) = self.link.child() {
-            icon.queue_draw();
-        }
-    }
-
-    /// Point at the pin, for a rail click this chart refused.
-    ///
-    /// A click that moves nothing reads as broken. Lighting up the one thing
-    /// on screen that explains it says why, where the eye already is, and
-    /// needs nothing added to the window to carry a message.
-    ///
-    /// What lights is the button's ground, a box where there was none, so the
-    /// moment still shows to an eye that cannot tell the accent from the
-    /// legend's grey.
-    pub fn flag_pinned(&self) {
-        self.link.add_css_class("refused");
-        let link = self.link.clone();
-        gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(700), move || {
-            link.remove_css_class("refused");
-        });
+    /// Put this chart on a link group, as far as it shows. The colour is
+    /// resolved against the live theme by the window and handed in, because
+    /// a pane has no theme of its own to ask once the user has changed it.
+    pub fn set_group(&self, group: LinkGroup, colour: Option<String>) {
+        self.link.set(group, colour);
     }
 
     /// Push the maximize corner in from the right, to leave room for
@@ -1149,21 +1093,11 @@ impl ChartPane {
 
     /// Offer the maximize corner at all, which is a question of whether
     /// there is anything else on screen to maximize away from. The link
-    /// button goes with it: with one chart, Focus and Follow do the same
-    /// thing, so there is nothing to choose between.
+    /// group's dot stays whatever there is: a group reaches the charts of
+    /// other chartbooks, and the watchlist, so one chart has as much to link
+    /// to as four.
     pub fn set_expandable(&self, expandable: bool) {
         self.expand.set_visible(expandable);
-        self.sync_link_shown();
-    }
-
-    fn sync_link_shown(&self) {
-        // A lone Pinned chart keeps its pin, because a rail click it refuses
-        // lights the pin, and a hidden one would leave the refusal unexplained.
-        // `get_visible`, not `is_visible`: that one asks the whole ancestor
-        // chain, which at launch is not on screen yet, so a chartbook opened
-        // already split came up with no link button until the next split.
-        self.link
-            .set_visible(self.expand.get_visible() || self.mode.get() == LinkMode::Pinned);
     }
 
     /// Point the glyph in or out, and say which it is.
@@ -1203,7 +1137,7 @@ impl ChartPane {
             (Part::Stripe, self.strip.clone().upcast()),
             (Part::Settings, self.gear.clone().upcast()),
             (Part::Maximize, self.expand.clone().upcast()),
-            (Part::Link, self.link.clone().upcast()),
+            (Part::Link, self.link.button.clone().upcast()),
         ];
         for (_, widget) in &parts {
             if let Some(parent) = widget.parent().and_downcast::<gtk::Box>() {
@@ -1830,8 +1764,8 @@ fn title_width(text: &str) -> i32 {
 }
 
 /// The corner's margin with `clearance` to leave. With none, it still
-/// clears the price axis: a Follow or Pinned chart's link is always on
-/// screen, and over the axis it sat on its labels.
+/// clears the price axis: a chart in a link group has its dot on screen
+/// always, and over the axis it sat on its labels.
 ///
 /// Past the window's controls, which are wider than the axis, it leaves a
 /// few pixels more than the legend's gap. The two pairs stand in one row,
@@ -1934,132 +1868,6 @@ fn expand_icon(maximized: Rc<Cell<bool>>) -> gtk::DrawingArea {
         let _ = cr.stroke();
     });
     area
-}
-
-/// The chart's link button, which has to say which of three modes it is in
-/// without being opened, so each mode has a shape of its own: one link for
-/// Focus, the chain for Follow, a pin for Pinned. One link and two say how
-/// much the chart is tied to the watchlist, only while focused or always;
-/// "never moves" is not a fainter "always moves", so it is not a chain at all.
-fn mode_icon(tint: Rc<RefCell<Option<String>>>, glyph: Rc<Cell<LinkMode>>) -> gtk::DrawingArea {
-    let area = gtk::DrawingArea::new();
-    area.set_content_width(18);
-    area.set_content_height(18);
-    area.set_draw_func(move |area, cr, width, height| {
-        // The mode's colour when it has one, and the legend's own otherwise:
-        // the default is furniture and should dim with everything else
-        // around it rather than insisting on a hue of its own.
-        match tint.borrow().as_deref() {
-            Some(hex) => crate::ui::colors::set_source(cr, hex),
-            None => {
-                let colour = area.color();
-                cr.set_source_rgba(
-                    colour.red() as f64,
-                    colour.green() as f64,
-                    colour.blue() as f64,
-                    colour.alpha() as f64,
-                );
-            }
-        }
-        let (w, h) = (width as f64, height as f64);
-        cr.set_line_width(1.3);
-        cr.save().ok();
-        cr.translate(w / 2.0, h / 2.0);
-        match glyph.get() {
-            LinkMode::Focus => draw_link(cr, w, h),
-            LinkMode::Follow => draw_chain(cr, w, h),
-            LinkMode::Pinned => draw_pin(cr, w),
-        }
-        cr.restore().ok();
-    });
-    area
-}
-
-/// The size of one link of the chain, for a box `w` by `h`.
-fn link_size(w: f64, h: f64) -> (f64, f64) {
-    (w * 0.56, h * 0.36)
-}
-
-/// One rounded link on the diagonal, around the origin: the chain with its
-/// other half missing, the same size and angle so the two read as one family.
-fn draw_link(cr: &gtk::cairo::Context, w: f64, h: f64) {
-    let (link_w, link_h) = link_size(w, h);
-    cr.rotate(-std::f64::consts::FRAC_PI_4);
-    rounded(cr, -link_w / 2.0, -link_h / 2.0, link_w, link_h, link_h / 2.0);
-    let _ = cr.stroke();
-}
-
-/// Two rounded links, overlapping, on the diagonal, around the origin.
-///
-/// Flat and side by side they read as a Venn diagram — two ovals that happen
-/// to overlap. On the diagonal the same two shapes read as a chain, which is
-/// why every chain icon is drawn that way, and it survives being shrunk to
-/// sixteen pixels where the flat version does not.
-fn draw_chain(cr: &gtk::cairo::Context, w: f64, h: f64) {
-    let (link_w, link_h) = link_size(w, h);
-    let overlap = link_h * 0.34;
-    cr.rotate(-std::f64::consts::FRAC_PI_4);
-    let total = link_w * 2.0 - overlap;
-    for x in [-total / 2.0, -total / 2.0 + link_w - overlap] {
-        rounded(cr, x, -link_h / 2.0, link_w, link_h, link_h / 2.0);
-        let _ = cr.stroke();
-    }
-}
-
-/// A thumbtack, leaning the way the chain does, around the origin: the head,
-/// the waist and the flared collar as one solid shape, over a bare point.
-fn draw_pin(cr: &gtk::cairo::Context, w: f64) {
-    cr.rotate(std::f64::consts::FRAC_PI_4);
-    cr.set_line_join(gtk::cairo::LineJoin::Round);
-    cr.set_line_cap(gtk::cairo::LineCap::Round);
-    // Drawn on an 18-pixel box and scaled to this one.
-    let k = w / 18.0;
-    let outline = [
-        (-2.6, -7.6),
-        (2.6, -7.6),
-        (2.6, -5.8),
-        (1.4, -5.8),
-        (1.4, -2.4),
-        (4.0, -1.0),
-        (-4.0, -1.0),
-        (-1.4, -2.4),
-        (-1.4, -5.8),
-        (-2.6, -5.8),
-    ];
-    for (i, &(x, y)) in outline.iter().enumerate() {
-        match i {
-            0 => cr.move_to(x * k, y * k),
-            _ => cr.line_to(x * k, y * k),
-        }
-    }
-    cr.close_path();
-    let _ = cr.fill_preserve();
-    let _ = cr.stroke();
-    cr.move_to(0.0, -k);
-    cr.line_to(0.0, 7.6 * k);
-    let _ = cr.stroke();
-}
-
-fn rounded(cr: &gtk::cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
-    let r = r.min(w / 2.0).min(h / 2.0);
-    cr.new_sub_path();
-    cr.arc(x + w - r, y + r, r, -std::f64::consts::FRAC_PI_2, 0.0);
-    cr.arc(x + w - r, y + h - r, r, 0.0, std::f64::consts::FRAC_PI_2);
-    cr.arc(x + r, y + h - r, r, std::f64::consts::FRAC_PI_2, std::f64::consts::PI);
-    cr.arc(x + r, y + r, r, std::f64::consts::PI, 1.5 * std::f64::consts::PI);
-    cr.close_path();
-}
-
-/// The legend stays out of the way, so a Focus chart's button is nearly
-/// invisible: it is the default, and four faint links say nothing is going on.
-/// Follow and Pinned are not: a chart that moves on every click, or on none,
-/// is the state worth being able to see across four charts without looking.
-fn set_link_look(link: &gtk::MenuButton, mode: LinkMode) {
-    link.set_tooltip_text(Some(&format!("{} — {}", mode.label(), mode.blurb())));
-    match mode == LinkMode::default() {
-        true => link.add_css_class("quiet"),
-        false => link.remove_css_class("quiet"),
-    }
 }
 
 /// How the panes are arranged.
@@ -2452,7 +2260,7 @@ mod tests {
                     pane.total_part.clone().upcast(),
                     pane.gear.clone().upcast(),
                     pane.expand.clone().upcast(),
-                    pane.link.clone().upcast()
+                    pane.link.button.clone().upcast()
                 ]
             );
             let header = |left: Vec<Part>, right: Vec<Part>| {
@@ -2460,7 +2268,7 @@ mod tests {
                 pane.arrange_header();
             };
             header(vec![Part::Settings, Part::Symbol], vec![Part::Link, Part::Maximize]);
-            assert_eq!(corner(&pane), vec![pane.link.clone().upcast::<gtk::Widget>(), pane.expand.clone().upcast()]);
+            assert_eq!(corner(&pane), vec![pane.link.button.clone().upcast::<gtk::Widget>(), pane.expand.clone().upcast()]);
             assert_eq!(children(&pane.header_row)[0], pane.gear.clone().upcast::<gtk::Widget>());
             header(vec![Part::Symbol], Vec::new());
             assert!(corner(&pane).is_empty());
@@ -2633,7 +2441,7 @@ mod tests {
             BarStyle::default(),
             Session::default(),
             true,
-            LinkMode::default(),
+            LinkGroup::default(),
         )
     }
 

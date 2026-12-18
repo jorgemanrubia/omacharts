@@ -2,7 +2,7 @@
 //!
 //! A screenshot of a chart is the chart and what names it — the candles, the
 //! scales, the symbol, the resolution, the indicator legend — and none of the
-//! things that are only there to be clicked. The gear, the chain, the
+//! things that are only there to be clicked. The gear, the link dot, the
 //! resolution buttons and the maximize corner mean nothing in an image: a
 //! picture of a button nobody can press is a picture of nothing.
 //!
@@ -80,7 +80,8 @@ pub const FOLDER: &str = "Omacharts";
 /// - `timeframe-strip` — the segmented resolution buttons. The resolution
 ///   itself still appears: it is written beside the symbol as plain text, and
 ///   that label is information and stays.
-/// - `legend-gear`, `legend-link` — chart settings, and the link mode.
+/// - `legend-gear`, `legend-link` — chart settings, and the link group's
+///   dot.
 /// - `legend-hidden` — the glyphs saying the drawings, the indicators or
 ///   the bars are hidden. A picture taken with them hidden was meant to be
 ///   bare.

@@ -11,7 +11,6 @@
 //! writing it back would silently discard anything added since, and the field
 //! it discarded would be somebody's layout.
 
-use omacharts_engine::LinkMode;
 use serde_json::{json, Map, Value};
 
 use crate::store::Store;
@@ -33,9 +32,10 @@ impl Workspace {
             .and_then(|json| serde_json::from_str::<Value>(&json).ok())
             .filter(|value| value.get("books").is_some_and(Value::is_array))
             .unwrap_or_else(|| json!({ "books": [], "active": 0 }));
-        // A chart still written with a link group gets its mode the way the
-        // window gives it one, so both read the same row the same way.
-        crate::ui::window::upgrade_link_groups(&mut value, store);
+        // A chart still written with the single link of the oldest layouts
+        // is carried over the way the window carries it, so both read the
+        // same row the same way.
+        crate::links::upgrade(&mut value);
         Workspace { value }
     }
 
@@ -216,38 +216,26 @@ impl Workspace {
         }
     }
 
-    /// Put `symbol` on every Follow chart in the book at `at`, but on the
-    /// chart that is leading them.
-    ///
-    /// The one book only. A chartbook you come back to is as you left it:
-    /// each shows its own watchlist, so following the watchlist means this
-    /// book's list.
-    ///
-    /// Answers how many charts actually moved, so a command that changed four
-    /// of them can say so. A chart already on the symbol is not one of them.
-    pub fn lead_follow_charts(
-        &mut self,
-        symbol: &str,
-        suffix: Option<&str>,
-        at: usize,
-        leader: u32,
-    ) -> usize {
-        let Some(book) = self.books_mut().get_mut(at) else { return 0 };
-        let Some(panes) = book["panes"].as_array_mut() else { return 0 };
-        let mut moved = 0;
-        for pane in panes {
-            let mode = serde_json::from_value::<LinkMode>(pane["link"].clone()).unwrap_or_default();
-            if pane["id"].as_u64() == Some(u64::from(leader)) || mode != LinkMode::Follow {
-                continue;
-            }
-            if pane["symbol"].as_str() == Some(symbol) && pane["suffix"].as_str() == suffix {
-                continue;
-            }
-            pane["symbol"] = json!(symbol);
-            pane["suffix"] = json!(suffix);
-            moved += 1;
-        }
-        moved
+    /// Put `symbol` on every chart in `group`, in every book: what a link
+    /// group moving does to the stored arrangement. How many charts moved;
+    /// one already on the symbol is not one of them.
+    pub fn move_group(&mut self, group: omacharts_engine::LinkGroup, symbol: &str, suffix: Option<&str>) -> usize {
+        crate::links::move_group(crate::links::charts_mut(self.books_mut()), group, symbol, suffix)
+    }
+
+    /// What `group` shows across every book, leaving out chart `pane` of the
+    /// book at `at`: what a chart joining it takes.
+    pub fn group_shows(
+        &self,
+        group: omacharts_engine::LinkGroup,
+        except: Option<(usize, u32)>,
+    ) -> Option<(String, Option<String>)> {
+        let charts = self.books().iter().enumerate().flat_map(|(at, book)| {
+            panes(book).iter().filter(move |pane| {
+                except.is_none_or(|(book, id)| book != at || pane["id"].as_u64() != Some(u64::from(id)))
+            })
+        });
+        crate::links::shown_by(charts, group)
     }
 
     pub fn push(&mut self, book: Value) -> usize {
@@ -364,9 +352,8 @@ pub fn new_pane(
             "session": defaults.session.key(),
             "continuous": defaults.continuous.key(),
             "show_grid": defaults.show_grid,
-            // Focus, which is where the window starts a new chartbook's
-            // chart: it takes a click in the rail while it is focused.
-            "link": LinkMode::default().key(),
+            // On no group; whoever makes it puts it on the one it belongs on.
+            "link": 0,
             "shows_drawings": defaults.shows_drawings.any(),
             "show_drawings": defaults.shows_drawings.key(),
             "sends_drawings": defaults.sends_drawings,

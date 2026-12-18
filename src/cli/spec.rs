@@ -184,6 +184,12 @@ pub struct Noun {
 pub const IN_THE_CALLER: &[(&str, &str)] =
     &[("provider", "login"), ("provider", "logout"), ("symbol", "refresh")];
 
+/// The groups that answer with no verb, and the verb they answer as:
+/// `omacharts links` is `omacharts links list`. The verb is listed as
+/// usual; this only lets the group stand alone, for the one question it is
+/// asked most.
+pub const BARE: &[(&str, &str)] = &[("links", "list")];
+
 /// The groups the parser accepts and no listing shows: not `--help`, not
 /// `surface --json`, not the completions, the man page or the skill, all of
 /// which are built from [`SURFACE`] alone. For what is switched on to try
@@ -444,7 +450,8 @@ const SWITCHES: &[&str] = &["on", "off"];
 /// Which other charts' drawings a chart shows; `on` and `off` are what the
 /// switch it was took, read as `all` and `none`.
 const SHOW_DRAWINGS: &[&str] = &["none", "chartbook", "all", "on", "off"];
-const LINKS: &[&str] = &["focus", "follow", "pinned"];
+/// The link groups a chart or a watchlist can be on: none, or one of ten.
+const LINKS: &[&str] = &["unlinked", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"];
 /// The answers `config bars` gives and takes. `coloured`, `hollow` and
 /// `red-up` are what a released version took: `coloured` is `vivid`, and the
 /// other two are `vivid` with that switch on, on every chart.
@@ -635,6 +642,22 @@ pub const SURFACE: &[Noun] = &[
             args: &[],
             flags: &[],
             example: "omacharts status show --json",
+            json: true,
+            writes: false,
+            workspace: true,
+        }],
+    },
+    Noun {
+        name: "links",
+        about: "Link groups: the charts that share a symbol, and the watchlists that move them",
+        local: false,
+        verbs: &[Verb {
+            name: "list",
+            about: "Every link group in use: its colour, the symbol it shows, and its charts and \
+                    watchlists, with the chartbook each chart is in; `omacharts links` alone does the same",
+            args: &[],
+            flags: &[],
+            example: "omacharts links list --json",
             json: true,
             writes: false,
             workspace: true,
@@ -859,6 +882,17 @@ pub const SURFACE: &[Noun] = &[
                 workspace: false,
             },
             Verb {
+                name: "link",
+                about: "Link a watchlist to a link group, whose charts a click in it moves, or to none, \
+                        where a click moves nothing",
+                args: &[Arg::req("LIST", SELECTOR), Arg::req("GROUP", "a link group from 1 to 10, or unlinked").of(LINKS)],
+                flags: &[],
+                example: "omacharts watchlist link Default 1",
+                json: true,
+                writes: true,
+                workspace: false,
+            },
+            Verb {
                 name: "feed",
                 about: "The default watchlist with quotes, as the bar widget reads it",
                 args: &[],
@@ -1045,6 +1079,17 @@ pub const SURFACE: &[Noun] = &[
                 args: &[Arg::req("BOOK", SELECTOR), Arg::req("LIST", SELECTOR)],
                 flags: &[],
                 example: "omacharts chartbook watchlist Semis Semis",
+                json: true,
+                writes: true,
+                workspace: true,
+            },
+            Verb {
+                name: "link",
+                about: "Put every chart in a chartbook on one link group, or on none; a group with charts \
+                        elsewhere brings them all to its symbol",
+                args: &[Arg::req("GROUP", "a link group from 1 to 10, or unlinked").of(LINKS), Arg::opt("BOOK", SELECTOR)],
+                flags: &[],
+                example: "omacharts chartbook link 2",
                 json: true,
                 writes: true,
                 workspace: true,
@@ -1246,8 +1291,9 @@ pub const SURFACE: &[Noun] = &[
                     .of(CONTINUOUS),
                     Flag::valued(
                         "link",
-                        "MODE",
-                        "what the watchlist does to it: moves it while focused, always (and it leads the others), or never",
+                        "GROUP",
+                        "its link group, whose charts all show one symbol: joining one takes the symbol it shows, \
+                         and with --symbol the whole group moves to that; unlinked for none",
                     )
                     .of(LINKS),
                     Flag::valued("grid", "BOOL", "draw the grid").of(&["on", "off"]),
@@ -2433,8 +2479,8 @@ mod tests {
     }
 
     #[test]
-    fn the_link_modes_on_offer_are_the_ones_that_exist() {
-        let engine: Vec<&str> = link::MODES.iter().map(|mode| mode.key()).collect();
+    fn the_link_groups_on_offer_are_the_ones_that_exist() {
+        let engine: Vec<String> = link::ALL.iter().map(|group| group.key()).collect();
         assert_eq!(LINKS.to_vec(), engine);
     }
 

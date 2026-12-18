@@ -54,7 +54,7 @@ fn promote_section_in(store: &Store, from: i64, section: i64, name: &str) -> Opt
         .find(|candidate| candidate.id == section)
         .map(|candidate| candidate.entries)?;
 
-    let watchlist = store.add_watchlist(name)?;
+    let watchlist = store.add_watchlist_beside(name, from)?;
     let root = store.root_section(watchlist);
     for entry in &entries {
         store.move_entry_to_section(section, root, entry, None);
@@ -483,6 +483,9 @@ pub struct Watchlist {
     title: gtk::Label,
     /// Adds to the page on screen: a symbol or a section, or a list.
     add: gtk::Button,
+    /// The link group the list on screen sends its clicks to, and its
+    /// picker, which the window wires: groups reach the charts.
+    pub link: crate::ui::link_dot::LinkDot,
     /// The rail's two pages: one list's symbols, and every list.
     pages: gtk::Stack,
     /// Every watchlist, one row each, when the rail has stepped out.
@@ -606,6 +609,12 @@ impl Watchlist {
         named.set_margin_top(7);
         named.append(&switcher);
         named.append(&title);
+        // The list's link group, after its name: the dot every chart in the
+        // group wears too. Quiet until the pointer is on the band while the
+        // list is on none.
+        let link = crate::ui::link_dot::LinkDot::new("Watchlist");
+        link.button.add_css_class("rail-link");
+        named.append(&link.button);
 
         // Adding, at the other end of the band from the name and clear of
         // the corner controls, where a sidebar keeps its "new". It used to be
@@ -628,6 +637,7 @@ impl Watchlist {
         add.set_focus_on_click(false);
 
         let band = gtk::Overlay::new();
+        band.add_css_class("rail-band");
         band.set_child(Some(&header));
         band.add_overlay(&named);
         band.add_overlay(&add);
@@ -739,6 +749,7 @@ impl Watchlist {
             active: Cell::new(active),
             switcher: switcher.clone(),
             add: add.clone(),
+            link,
             title,
             pages,
             lists,
@@ -2496,6 +2507,8 @@ impl Watchlist {
         self.pages.set_visible_child_name(PAGE_LISTS);
         self.switcher.add_css_class("open");
         self.title.set_text(LISTS_TITLE);
+        // A group is a list's, and this page is every list.
+        self.link.button.set_visible(false);
         self.add.set_tooltip_text(Some(NEW_LIST_TIP));
         self.focus_lists();
     }
@@ -2505,6 +2518,7 @@ impl Watchlist {
         self.pages.set_visible_child_name(PAGE_SYMBOLS);
         self.switcher.remove_css_class("open");
         self.write_switcher();
+        self.link.button.set_visible(true);
         self.add.set_tooltip_text(Some(ADD_TIP));
     }
 
@@ -2770,7 +2784,7 @@ impl Watchlist {
         let this = self.clone();
         entry.connect_activate(move |entry| {
             let name = entry.text().trim().to_string();
-            let made = if name.is_empty() { None } else { this.store.add_watchlist(&name) };
+            let made = if name.is_empty() { None } else { this.store.add_watchlist_beside(&name, this.active.get()) };
             let this = this.clone();
             glib::idle_add_local_once(move || match made {
                 // A new watchlist is empty, so there is nothing to look at

@@ -16,6 +16,7 @@ pub mod notice;
 pub mod order_entry;
 pub mod order_templates;
 pub mod feed_settings;
+pub mod link_dot;
 pub mod pane;
 pub mod part_list;
 pub mod preferences;

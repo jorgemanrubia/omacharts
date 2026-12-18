@@ -48,7 +48,7 @@ pub use bars::{
     tick_of, Bar, BarKind, BarStyle, Grid, Timeframe,
 };
 pub use indicators::{palette_colors, Indicator, Kind as IndicatorKind, Output, Params, Reset};
-pub use link::LinkMode;
+pub use link::LinkGroup;
 pub use provider::{
     Capability, Closes, Delivery, Described, FetchFailure, LadderSink, LadderUpdate, Ladders, Pacing, PrintSink, Provider,
     ProviderError, SharedCooldown,
