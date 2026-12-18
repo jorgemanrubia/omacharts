@@ -890,12 +890,6 @@ impl Store {
             .conn
             .execute("DELETE FROM watchlist_sections WHERE watchlist_id = ?1", params![id]);
         let _ = self.conn.execute("DELETE FROM watchlists WHERE id = ?1", params![id]);
-        // The link group it drove, from before charts had modes, goes with
-        // it: a list that came to reuse the id would otherwise be read as
-        // having driven that group when an old arrangement is upgraded.
-        let _ = self
-            .conn
-            .execute("DELETE FROM settings WHERE key = ?1", params![format!("watchlist_link_{id}")]);
     }
 
     pub fn set_section_collapsed(&self, id: i64, collapsed: bool) {

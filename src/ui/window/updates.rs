@@ -14,55 +14,40 @@ use std::time::SystemTime;
 use adw::prelude::*;
 use gtk::glib;
 
-use super::Window;
+use super::{Shared, Window};
 use crate::ui::notice::UpdateNotice;
 use crate::update::{self, Checked, Shelf, Version};
 
 /// Seconds a window is up before its version counts as one that runs.
 const HEALTHY_AFTER: u32 = 3;
 
-impl Window {
-    /// Start keeping up to date, behind the first frame: an idle at low
-    /// priority, registered when that frame has been painted, as signing in
-    /// is. Nothing before it waits on any of this.
+impl Shared {
+    /// Start keeping up to date, behind the first window's first frame:
+    /// called once that frame has been painted, and itself waiting for an
+    /// idle at low priority, as signing in does. Nothing before it waits on
+    /// any of this. Once for the app, however many windows it opens.
     pub(super) fn update_after_first_frame(self: &Rc<Self>) {
         if update::origin().is_none() {
             return;
         }
+        // A downloaded version that has drawn its window and kept it up for
+        // a few seconds runs: it is never given up on now.
+        glib::timeout_add_seconds_local_once(HEALTHY_AFTER, update::healthy);
         let weak = Rc::downgrade(self);
-        let mapped = Rc::new(Cell::new(false));
-        self.window.connect_map(move |window| {
-            if mapped.replace(true) {
-                return;
+        glib::idle_add_local_full(glib::Priority::LOW, move || {
+            if let Some(this) = weak.upgrade() {
+                this.keep_up_to_date();
             }
-            let Some(clock) = window.frame_clock() else { return };
-            let painted: Rc<std::cell::RefCell<Option<glib::SignalHandlerId>>> = Rc::default();
-            let (weak, once) = (weak.clone(), painted.clone());
-            let handler = clock.connect_after_paint(move |clock| {
-                if let Some(handler) = once.borrow_mut().take() {
-                    clock.disconnect(handler);
-                }
-                // A downloaded version that has drawn its window and kept it
-                // up for a few seconds runs: it is never given up on now.
-                glib::timeout_add_seconds_local_once(HEALTHY_AFTER, update::healthy);
-                let weak = weak.clone();
-                glib::idle_add_local_full(glib::Priority::LOW, move || {
-                    if let Some(this) = weak.upgrade() {
-                        this.keep_up_to_date();
-                    }
-                    glib::ControlFlow::Break
-                });
-            });
-            *painted.borrow_mut() = Some(handler);
+            glib::ControlFlow::Break
         });
     }
 
     /// Check now, whenever the last check was, and again every
     /// [`update::CADENCE`]. A timer, which the app otherwise avoids for
-    /// noticing outside changes: nothing can tell a running window that a
+    /// noticing outside changes: nothing can tell a running app that a
     /// release was published, so it has to ask. Once an hour, and each time
     /// it is one request when nothing is new — none at all when another
-    /// window, a command or the About dialog asked within the hour.
+    /// process, a command or the About dialog asked within the hour.
     fn keep_up_to_date(self: &Rc<Self>) {
         self.check_for_update(true);
         let weak = Rc::downgrade(self);
@@ -118,9 +103,18 @@ impl Window {
         });
     }
 
+    /// `version` is ready: every window's corner says so.
+    pub(super) fn offer_restart(&self, version: Version) {
+        for window in self.windows() {
+            window.offer_restart(version);
+        }
+    }
+}
+
+impl Window {
     /// The corner notice: `version` is ready, and restarting brings it in.
     pub(super) fn offer_restart(self: &Rc<Self>, version: Version) {
-        if self.messages.update_dismissed.get() == Some(version) {
+        if self.shared.said.update_dismissed.get() == Some(version) {
             return;
         }
         let built = self.messages.update.borrow().clone();
@@ -148,7 +142,7 @@ impl Window {
                 notice
             }
         };
-        self.messages.update_shown.set(Some(version));
+        self.shared.said.update_shown.set(Some(version));
         self.place_update_notice();
         notice.say(&version.to_string());
     }
@@ -162,8 +156,15 @@ impl Window {
         notice.revealer.set_margin_bottom(12 + strip + self.trading_clearance() + error);
     }
 
+    /// Put the notice away, in every window: it is the app's news, and
+    /// dismissed once it is dismissed.
     fn dismiss_update(&self) {
-        self.messages.update_dismissed.set(self.messages.update_shown.take());
+        self.shared.said.update_dismissed.set(self.shared.said.update_shown.take());
+        self.shared.each(|window| window.take_update_notice());
+        self.take_update_notice();
+    }
+
+    fn take_update_notice(&self) {
         let notice = self.messages.update.borrow_mut().take();
         if let (Some(notice), Some(overlay)) = (notice, self.trade.overlay.borrow().as_ref()) {
             overlay.remove_overlay(&notice.revealer);
@@ -182,17 +183,17 @@ impl Window {
             self.say(crate::log_words::trouble("Updates", "Could not restart", &error));
             return;
         }
-        self.close_dialogs();
-        let Some(app) = self.window.application() else { return };
-        let main: gtk::Window = self.window.clone().upcast();
-        for window in app.windows().into_iter().filter(|window| *window != main) {
+        let app = self.window.application();
+        // Every window, each kept to open again in the new process.
+        self.shared.quit();
+        // And whatever else the app has up: the Log, About.
+        for window in app.map(|app| app.windows()).unwrap_or_default() {
             window.close();
         }
-        self.window.close();
     }
 
     /// Every dialog open over the window, at once and without asking.
-    fn close_dialogs(&self) {
+    pub(super) fn close_dialogs(&self) {
         while let Some(dialog) = self.window.visible_dialog() {
             dialog.force_close();
             // Gone at once; were it still up, trying again would not help.

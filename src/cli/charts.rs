@@ -11,37 +11,171 @@
 //! writing it back would silently discard anything added since, and the field
 //! it discarded would be somebody's layout.
 
-use omacharts_engine::LinkMode;
 use serde_json::{json, Map, Value};
 
 use crate::store::Store;
 
 use super::{Fault, EXIT_ERROR, EXIT_NOT_FOUND};
 
-/// Where the arrangement is kept. The same key the window writes.
-const SETTING: &str = "workspace";
+thread_local! {
+    /// The window the command running now acts on, when something said
+    /// which: see [`aim`].
+    static TARGET: std::cell::Cell<Option<crate::windows::Id>> = const { std::cell::Cell::new(None) };
+    /// The windows a command changed besides the one it acted on, by a
+    /// template reaching them: see [`take_reached`].
+    static REACHED: std::cell::RefCell<Vec<crate::windows::Id>> = const { std::cell::RefCell::new(Vec::new()) };
+}
 
+/// The windows the commands run since the last call changed besides the
+/// one each acted on, once each, forgetting them: the ones an open window
+/// has to tell to read themselves again.
+pub fn take_reached() -> Vec<crate::windows::Id> {
+    REACHED.with(|reached| std::mem::take(&mut *reached.borrow_mut()))
+}
+
+fn reach(id: crate::windows::Id) {
+    REACHED.with(|reached| {
+        let mut reached = reached.borrow_mut();
+        if !reached.contains(&id) {
+            reached.push(id);
+        }
+    });
+}
+
+/// Point the command about to run at window `id`, or with `None` at the one
+/// used last, and say what it was pointed at before, to be put back.
+pub fn aim(id: Option<crate::windows::Id>) -> Option<crate::windows::Id> {
+    TARGET.with(|target| target.replace(id))
+}
+
+/// The window the command running now acts on: the one it was pointed at,
+/// otherwise the one used last, otherwise the first there will be.
+pub fn target(store: &Store) -> crate::windows::Id {
+    TARGET.with(|target| target.get()).or_else(|| crate::windows::last_used(store)).unwrap_or(1)
+}
+
+/// The arrangement of one window's charts: see [`crate::windows`].
 pub struct Workspace {
     pub value: Value,
+    /// Whose: where it was read from, and is written back to.
+    pub window: crate::windows::Id,
+    /// The window's symbol, which its linked charts show: see
+    /// [`crate::links`].
+    pub symbol: Option<crate::links::Shown>,
 }
 
 impl Workspace {
-    /// Read what the window last wrote, or an empty arrangement.
+    /// Read what the window the command acts on last wrote, or an empty
+    /// arrangement.
+    ///
+    /// The list of windows is read once, for which window and for what it
+    /// wrote: this is on the way to a launch's first chart, and on every
+    /// command's.
     pub fn load(store: &Store) -> Workspace {
-        let mut value = store
-            .setting(SETTING)
-            .and_then(|json| serde_json::from_str::<Value>(&json).ok())
-            .filter(|value| value.get("books").is_some_and(Value::is_array))
-            .unwrap_or_else(|| json!({ "books": [], "active": 0 }));
-        // A chart still written with a link group gets its mode the way the
-        // window gives it one, so both read the same row the same way.
-        crate::ui::window::upgrade_link_groups(&mut value, store);
-        Workspace { value }
+        let all = crate::windows::entries(store);
+        let window = TARGET.with(|target| target.get()).or_else(|| crate::windows::last_used_of(store, &all)).unwrap_or(1);
+        Workspace::read_from(all, window)
     }
 
+    /// Read what window `window` last wrote, or an empty arrangement.
+    pub fn load_of(store: &Store, window: crate::windows::Id) -> Workspace {
+        Workspace::read_from(crate::windows::entries(store), window)
+    }
+
+    fn read_from(all: Vec<Value>, window: crate::windows::Id) -> Workspace {
+        let entry = all.into_iter().find(|entry| entry["id"].as_u64() == Some(window));
+        let symbol = entry.as_ref().and_then(crate::windows::symbol);
+        let mut value = entry
+            .map(|mut entry| entry["workspace"].take())
+            .filter(|value| value.get("books").is_some_and(Value::is_array))
+            .unwrap_or_else(|| json!({ "books": [], "active": 0 }));
+        // A chart still written as an older version wrote it is read the way
+        // the window reads it, so both read the same row the same way.
+        crate::links::upgrade(&mut value);
+        let mut workspace = Workspace::of(value, window);
+        workspace.symbol = symbol;
+        workspace
+    }
+
+    /// An arrangement held as `value`, as window `window`'s.
+    pub fn of(value: Value, window: crate::windows::Id) -> Workspace {
+        Workspace { value, window, symbol: None }
+    }
+
+    /// Write it down, with the window's symbol, and carry what reaches past
+    /// it into every other window: a chart template's studies, a change to
+    /// a chartbook template.
     pub fn save(&mut self, store: &Store) {
-        self.carry_book_templates(store);
-        store.set_setting(SETTING, &self.value.to_string());
+        let carried = self.carry_book_templates(store);
+        let (value, symbol) = (self.value.clone(), self.symbol.clone());
+        crate::windows::update(store, self.window, |entry| {
+            entry["workspace"] = value;
+            crate::windows::set_symbol(entry, symbol.as_ref());
+        });
+        self.reach_the_others(store, &carried);
+    }
+
+    /// Make `symbol` the window's, and show it on every linked chart in every
+    /// book of the window. How many charts moved; one already on it is not
+    /// one of them. Other windows are never touched.
+    pub fn set_symbol(&mut self, symbol: &str, suffix: Option<&str>) -> usize {
+        self.symbol = Some((symbol.to_string(), suffix.map(String::from)));
+        crate::links::move_linked(crate::links::charts_mut(self.books_mut()), symbol, suffix)
+    }
+
+    /// Every other window written down, brought in line with what this one
+    /// changed, and each that changed written and remembered for an open
+    /// window to read again ([`take_reached`]).
+    ///
+    /// Chart templates are read as they are stored: a chart on one holds the template's studies, so a
+    /// chart whose copy differs is put right, and one whose template has gone
+    /// keeps what it showed as its own, as the window does. Chartbook
+    /// templates follow the change this command carried into them.
+    /// How many charts in every other window written down are on a chart
+    /// template: what a change to it reaches besides this window's.
+    pub fn on_template_elsewhere(&self, store: &Store, template: u32) -> usize {
+        crate::windows::entries(store)
+            .iter()
+            .filter(|entry| entry["id"].as_u64().is_some_and(|id| id != self.window))
+            .filter_map(|entry| entry.get("workspace").cloned())
+            .map(|value| {
+                let mut other = Workspace::of(value, 0);
+                crate::links::charts_mut(other.books_mut()).filter(|pane| pane["template"].as_u64() == Some(u64::from(template))).count()
+            })
+            .sum()
+    }
+
+    fn reach_the_others(&mut self, store: &Store, carried: &[crate::book_templates::Carried]) {
+        let others: Vec<crate::windows::Id> = crate::windows::entries(store)
+            .iter()
+            .filter_map(|entry| entry["id"].as_u64())
+            .filter(|id| *id != self.window)
+            .collect();
+        if others.is_empty() {
+            return;
+        }
+        let templates = crate::templates::all(store);
+        let books_held: Vec<u32> = crate::book_templates::all(store).iter().map(|template| template.id).collect();
+        for id in others {
+            let mut other = Workspace::load_of(store, id);
+            let was = other.value.clone();
+            follow_chart_templates(other.books_mut(), &templates);
+            // A chartbook template that has gone lets go of its books, which
+            // keep what they have.
+            for book in other.books_mut() {
+                if crate::book_templates::linked(book).is_some_and(|id| !books_held.contains(&id)) {
+                    crate::book_templates::set_link(book, None);
+                }
+            }
+            let shows = other.symbol.clone();
+            for carried in carried {
+                crate::book_templates::follow_carried(store, other.books_mut(), carried, shows.as_ref());
+            }
+            if other.value != was {
+                crate::windows::set_workspace(store, id, other.value);
+                reach(id);
+            }
+        }
     }
 
     /// Carry what a command changed in a chartbook on a chartbook template
@@ -51,15 +185,15 @@ impl Workspace {
     ///
     /// A workspace with no book on a template stops at the first line, which
     /// is every workspace until somebody saves one.
-    fn carry_book_templates(&mut self, store: &Store) {
-        use crate::book_templates::{carry, leaves, linked};
+    fn carry_book_templates(&mut self, store: &Store) -> Vec<crate::book_templates::Carried> {
+        use crate::book_templates::{carry_out, leaves, linked};
+        let mut carried = Vec::new();
         if !self.books().iter().any(|book| linked(book).is_some()) {
-            return;
+            return carried;
         }
         // What was written before the command, which has not been written
         // over yet: each book as it was, to say how it changed.
-        let before: Vec<Value> = store
-            .setting(SETTING)
+        let before: Vec<Value> = crate::windows::workspace_json(store, self.window)
             .and_then(|json| serde_json::from_str::<Value>(&json).ok())
             .and_then(|value| value["books"].as_array().cloned())
             .unwrap_or_default();
@@ -74,8 +208,10 @@ impl Workspace {
                 true => before.get(at).map(leaves),
                 false => before.iter().map(leaves).find(|old| old.iter().any(|id| now.contains(id))),
             };
-            carry(store, self.books_mut(), at, &was.unwrap_or_default());
+            let shows = self.symbol.clone();
+            carried.extend(carry_out(store, self.books_mut(), at, &was.unwrap_or_default(), shows.as_ref()));
         }
+        carried
     }
 
     /// One field, the same on every chart in every book.
@@ -216,40 +352,6 @@ impl Workspace {
         }
     }
 
-    /// Put `symbol` on every Follow chart in the book at `at`, but on the
-    /// chart that is leading them.
-    ///
-    /// The one book only. A chartbook you come back to is as you left it:
-    /// each shows its own watchlist, so following the watchlist means this
-    /// book's list.
-    ///
-    /// Answers how many charts actually moved, so a command that changed four
-    /// of them can say so. A chart already on the symbol is not one of them.
-    pub fn lead_follow_charts(
-        &mut self,
-        symbol: &str,
-        suffix: Option<&str>,
-        at: usize,
-        leader: u32,
-    ) -> usize {
-        let Some(book) = self.books_mut().get_mut(at) else { return 0 };
-        let Some(panes) = book["panes"].as_array_mut() else { return 0 };
-        let mut moved = 0;
-        for pane in panes {
-            let mode = serde_json::from_value::<LinkMode>(pane["link"].clone()).unwrap_or_default();
-            if pane["id"].as_u64() == Some(u64::from(leader)) || mode != LinkMode::Follow {
-                continue;
-            }
-            if pane["symbol"].as_str() == Some(symbol) && pane["suffix"].as_str() == suffix {
-                continue;
-            }
-            pane["symbol"] = json!(symbol);
-            pane["suffix"] = json!(suffix);
-            moved += 1;
-        }
-        moved
-    }
-
     pub fn push(&mut self, book: Value) -> usize {
         self.books_mut().push(book);
         self.books().len() - 1
@@ -272,6 +374,25 @@ impl Workspace {
         let active = self.active();
         let last = self.books().len().saturating_sub(1);
         self.set_active(if active >= index { active.saturating_sub(1).min(last) } else { active });
+    }
+}
+
+/// Every chart on a chart template brought to the studies it holds now, and
+/// one whose template has gone left with what it showed, as its own.
+pub fn follow_chart_templates(books: &mut [Value], templates: &[crate::templates::Template]) {
+    for pane in crate::links::charts_mut(books) {
+        let Some(id) = pane["template"].as_u64() else { continue };
+        match templates.iter().find(|template| u64::from(template.id) == id) {
+            // Compared as studies rather than as JSON: one written by an
+            // older build reads the same with fewer fields, and is no change.
+            Some(template) => {
+                let has: Option<Vec<omacharts_engine::Indicator>> = serde_json::from_value(pane["indicators"].clone()).ok();
+                if has.as_ref() != Some(&template.indicators) {
+                    pane["indicators"] = serde_json::to_value(&template.indicators).unwrap_or(json!([]));
+                }
+            }
+            None => pane["template"] = Value::Null,
+        }
     }
 }
 
@@ -364,9 +485,9 @@ pub fn new_pane(
             "session": defaults.session.key(),
             "continuous": defaults.continuous.key(),
             "show_grid": defaults.show_grid,
-            // Focus, which is where the window starts a new chartbook's
-            // chart: it takes a click in the rail while it is focused.
-            "link": LinkMode::default().key(),
+            // Linked, as every new chart is; whoever makes it puts the
+            // window's symbol on it.
+            "linked": true,
             "shows_drawings": defaults.shows_drawings.any(),
             "show_drawings": defaults.shows_drawings.key(),
             "sends_drawings": defaults.sends_drawings,
@@ -546,12 +667,13 @@ mod tests {
     /// ids are handed out from across every book rather than from one.
     #[test]
     fn a_new_chart_never_takes_an_id_another_chartbook_is_using() {
-        let workspace = Workspace {
-            value: json!({
+        let workspace = Workspace::of(
+            json!({
                 "books": [book(vec![1, 2], json!({"leaf": 1})), book(vec![7], json!({"leaf": 7}))],
                 "active": 0,
             }),
-        };
+            1,
+        );
         assert_eq!(workspace.next_pane(), 8);
     }
 
@@ -575,9 +697,7 @@ mod tests {
 
     #[test]
     fn a_chartbook_nobody_renamed_answers_to_its_position() {
-        let workspace = Workspace {
-            value: json!({"books": [book(vec![1], json!({"leaf": 1}))], "active": 0}),
-        };
+        let workspace = Workspace::of(json!({"books": [book(vec![1], json!({"leaf": 1}))], "active": 0}), 1);
         assert_eq!(workspace.name_of(0), "Chartbook 1");
         assert_eq!(workspace.find("chartbook 1").unwrap(), 0);
     }
@@ -586,9 +706,7 @@ mod tests {
     fn two_chartbooks_with_one_name_have_to_be_told_apart_by_id() {
         let mut named = book(vec![1], json!({"leaf": 1}));
         named["name"] = json!("Macro");
-        let workspace = Workspace {
-            value: json!({"books": [named.clone(), named], "active": 0}),
-        };
+        let workspace = Workspace::of(json!({"books": [named.clone(), named], "active": 0}), 1);
         let fault = workspace.find("Macro").unwrap_err();
         assert!(fault.message.contains("id:0"), "{}", fault.message);
     }
@@ -600,7 +718,7 @@ mod tests {
     fn editing_a_chartbook_keeps_fields_this_version_knows_nothing_about() {
         let store = Store::memory().unwrap();
         store.set_setting(
-            SETTING,
+            crate::windows::LEGACY,
             &json!({
                 "books": [{
                     "name": "Macro",

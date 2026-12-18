@@ -46,13 +46,14 @@ pub const ONE_FEED: &str = "provider";
 
 static FOR_THIS_LAUNCH: OnceLock<&'static Listed> = OnceLock::new();
 
-/// The feed on top of the window's order right now, set each time it builds
-/// its feeds. What `provider list` and `provider status` mean by "in use"
+/// The feed on top of the order of the window used last, set each time that
+/// window builds its feeds and each time another window becomes the one
+/// used last. What `provider list` and `provider status` mean by "in use"
 /// once a window is open; absent, the launch flag and then the stored
 /// setting say what a window would start on.
 static RUNNING: std::sync::RwLock<Option<&'static Listed>> = std::sync::RwLock::new(None);
 
-/// The window is charting from `id` first from now on. A feed that is not
+/// The window used last is charting from `id` first from now on. A feed that is not
 /// listed — the synthetic one, in a benchmark — is nobody's business here.
 pub fn note_running(id: &str) {
     if let Some(feed) = providers::listed(id) {
@@ -178,11 +179,16 @@ pub fn order(store: &Store) -> Vec<String> {
 /// be asked for bars. Cheap: building them connects to nothing. See
 /// `omacharts_engine::providers`.
 pub fn ordered(store: &Store) -> Vec<Box<dyn Provider>> {
-    let order = order(store);
+    ordered_as(store, &order(store))
+}
+
+/// The feeds of `order`, top first, as [`ordered`] makes them: what a
+/// window with an order of its own charts from.
+pub fn ordered_as(store: &Store, order: &[String]) -> Vec<Box<dyn Provider>> {
     if order.iter().any(|id| of_a_login(id) || providers::listed(id).is_some_and(|feed| trades(feed) || kept_here(feed))) {
         remember_logins(store);
     }
-    providers::ordered(&order)
+    providers::ordered(order)
 }
 
 /// The setting what feeds are set up with lives in: a JSON object of what

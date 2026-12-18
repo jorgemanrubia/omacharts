@@ -13,7 +13,7 @@ description: >-
   orders, RSI, MACD, ATR), for session times — "shade the overnight", "shade
   the London session", "show RTH", "a lunch hour background" — and for
   which time zone and 12 or 24 hours the charts show, resolutions and sessions, bar styles and colours, watchlists and their
-  sections, chartbooks, link modes, the instrument search, and the cached
+  sections, chartbooks, windows, linked charts, the instrument search, and the cached
   price data. Also for marking a chart up — "draw the trendline", "box the
   range", "circle that gap", "mark the breakout", "label this high" — which
   is lines, horizontal levels, arrows, zig-zags, boxes, circles, words and
@@ -57,6 +57,18 @@ names back what it hit.
 chartbook it actually touched — with an implicit target, the only way to catch
 it reaching the wrong one. These are not fire-and-forget.
 
+**Several windows: a command goes to the one used last.** Each window has its
+own chartbooks, data feeds and trading account. A `chart` or `chartbook`
+command acts on the window the user used last; `--window NAME` or `--window
+ID`, anywhere on the line, picks another, and `omacharts windows` lists them
+with `*` on the one used last. A title two windows share exits 4 with both
+ids. With two or more windows open, a reply ends `, window NQ`: read it back
+like the chart. A window is titled by its symbol and cannot be renamed. "The
+same setup for NQ" is `windows new` (needs the app open), which copies the
+window, symbol and all; then `windows symbol NQ` in it, since the new window
+is the one used last. Each window's symbol is its own, so the original stays
+where it was.
+
 **On exit 6, start the app or name a chart.** Never retry, and never fall back
 to the stored arrangement — you cannot tell last week's from what is on screen.
 
@@ -74,8 +86,9 @@ template; `template list` says which template has how many charts.
 indicators: None is the empty set, and the chart is left with none.
 
 **A feed change is immediate, and a sign-in needs the user.** `config set
-provider tos` switches a window that is open to the other feed on the spot
-and stores it; `--provider tos` on a running window switches that window
+provider tos` switches the window used last to the other feed on the spot
+and stores it for windows opened later, leaving the other windows' feeds as
+they were; `--provider tos` on a running window switches that window
 without storing. A feed that charts somebody's brokerage account has to be signed in to
 in a browser, by them: `provider login` opens one and waits, so run it only
 when the user has asked for it and never as a step inside something else.
@@ -171,16 +184,17 @@ file exactly.
 
 **A 2×2 of the majors at 15m, RSI on each.** Three splits make four charts out
 of one; splitting copies what the chart showed, so each position is set
-afterwards:
+afterwards. Linked charts all show the window's one symbol, so four charts of
+four symbols are each unlinked as they are set:
 
 ```
 omacharts chart split vertical
 omacharts chart split horizontal --chart pos:0
 omacharts chart split horizontal --chart pos:2
-omacharts chart set --chart pos:0 --symbol SPY --resolution 15m --link focus
-omacharts chart set --chart pos:1 --symbol QQQ --resolution 15m --link focus
-omacharts chart set --chart pos:2 --symbol DIA --resolution 15m --link focus
-omacharts chart set --chart pos:3 --symbol IWM --resolution 15m --link focus
+omacharts chart set --chart pos:0 --symbol SPY --resolution 15m --link off
+omacharts chart set --chart pos:1 --symbol QQQ --resolution 15m --link off
+omacharts chart set --chart pos:2 --symbol DIA --resolution 15m --link off
+omacharts chart set --chart pos:3 --symbol IWM --resolution 15m --link off
 omacharts chart indicator add rsi --chart pos:0 --period 14
 omacharts chart indicator add rsi --chart pos:1 --period 14
 omacharts chart indicator add rsi --chart pos:2 --period 14
@@ -261,29 +275,46 @@ omacharts watchlist create Spreads
 omacharts watchlist add Spreads 'GC/SI' '(SPY+QQQ)/2' '3*CL - HO*42'
 ```
 
-**Each chart has a link mode**, which is what a click in the watchlist does
-to it. `focus` (the default) takes the click only while it is the focused
-chart, for charts showing different symbols. `follow` takes every click, so
-charts showing one symbol at two resolutions walk the watchlist together.
-`pinned` takes none — for context charts like SPY beside a stock. Following is
-within the open chartbook only.
+**Each window has one symbol, and its linked charts show it.** A chart is
+linked or unlinked. Every linked chart, in every chartbook of the window,
+on screen or not, shows the window's symbol; the window's title is that
+symbol. A click in the window's sidebar, `omacharts SYMBOL` (the bar
+widget's click, for the window used last), `windows symbol SYMBOL`, or
+`chart set --symbol` on a linked chart sets the window's symbol, and every
+linked chart in that window goes with it. No other window is ever touched.
+An unlinked chart changes only when its own symbol is set. Resolution and
+indicators stay each chart's own. So before `chart set --symbol` on a
+linked chart, know that the rest of the window's linked charts go with it;
+`chart list` says which charts are linked and `omacharts windows` shows
+each window's symbol and how many of its charts are linked.
 
-**Do not make four charts showing four different symbols `follow`.** Follow
-charts show the *same* instrument, so the four above are made `focus`. Follow
-is for one symbol across several resolutions — a daily and an hourly that move
-together as you walk a watchlist. Splitting copies the symbol and the mode, so
-make the chart Follow first and only the new one's resolution needs setting:
+**Linked is one symbol across several resolutions** — a daily and an hourly
+that walk the watchlist together. Never leave charts meant to show different
+symbols linked; that is why the four above are unlinked. Split a linked
+chart, and only the new one's resolution needs setting:
 
 ```
-omacharts chart set --chart pos:0 --symbol SPY --resolution 1D --link follow
-omacharts chart split vertical
+omacharts chart set --chart pos:0 --symbol SPY --resolution 1D --link on
+omacharts chart split vertical --chart pos:0
 omacharts chart set --chart pos:1 --resolution 1h
 ```
 
-**A chart made `follow` leads.** What it shows becomes what every other Follow
-chart in the chartbook shows, so `--link follow` goes on the chart that is
-already showing what you want. Leaving follow (`--link focus` or `--link
-pinned`) changes nobody else.
+**A new chart is linked** and shows the window's symbol: a split, a new
+chartbook's chart, a chart a chartbook template adds. Linking a chart
+(`chart set --link on`) gives the window that chart's symbol, and every
+other linked chart follows; unlinking (`--link off`)
+moves nothing. `chartbook create --symbol` with a symbol the window is not
+on starts unlinked rather than moving the window, and says so.
+
+**Every chart at once:** `chartbook link on|off [BOOK]` links or unlinks
+every chart in a chartbook, as its tab's menu does; `windows link on|off`
+every chart in every chartbook of the window, as the Windows menu does.
+To make the open chartbook follow the list beside it:
+
+```
+omacharts chartbook link on
+omacharts windows
+```
 
 **A chartbook is the whole screen, saved** — an arrangement with its own
 watchlist beside it. Build a setup once and switch back to it later:
@@ -297,8 +328,9 @@ omacharts status show --json
 is a book's layout and each chart's resolution and indicators or chart
 template, without the symbols. Save one book as a template, apply it to
 others, and from then on a split, a close, a resolution or an indicator in any
-of them reaches all of them, at the same position; each keeps its own symbols
-and link modes. `chartbook create --template` makes a
+of them reaches all of them, at the same position, in every window; each
+keeps its own symbols and which charts are linked, and a chart the template
+adds is linked. `chartbook create --template` makes a
 book on one from the start, and `chartbook template apply none` takes a book
 off it, keeping what it has. `chartbook duplicate` is the quick
 way to a second book like this one, on the same template:

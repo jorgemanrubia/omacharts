@@ -74,6 +74,7 @@ crop: 0,1080,720,360   (the menu with 20px layout margin, the strip under it)
 | **Remove** | Removes the chartbook and its charts, after asking. |
 | **Take screenshot** | A picture of the whole chartbook. See [Screenshots](/manual/screenshots/). |
 | **Template** | **None**, the chartbook templates, **Save as New Template…** and **Manage Templates…**. See [Chartbook templates](/manual/chartbook-templates/). |
+| **Link all charts** / **Unlink all charts** | Links every chart in the chartbook to the window's symbol, or unlinks them all. See [Linking every chart in a chartbook](#linking-every-chart-in-a-chartbook). |
 
 ## Keys
 
@@ -90,7 +91,8 @@ crop: 0,1080,720,360   (the menu with 20px layout margin, the strip under it)
 ## A new chartbook
 
 **New chartbook** asks for a name, a template and a watchlist, then opens
-the chartbook with one chart on the symbol the focused chart was showing.
+the chartbook with one chart, [linked](/manual/watchlists/#linking) and
+showing the window's symbol.
 
 <!-- regenerate:
 theme: tokyo-night
@@ -126,6 +128,19 @@ watchlist, which any number of chartbooks may show.
 - Picking another list in the sidebar gives it to the open chartbook. On the
   page of watchlists, a list another chartbook is using is dimmed and names
   that chartbook ([Watchlists](/manual/watchlists/#the-page-of-watchlists)).
+
+## Linking every chart in a chartbook
+
+**Link all charts** in a tab's menu links every chart in that chartbook to
+the window's symbol, and they all move to it
+([Linking](/manual/watchlists/#linking)). **Unlink all charts** unlinks them
+all and moves nothing.
+
+The window's symbol reaches every chartbook of the window, so this is how
+several chartbooks become one market's set: link all of their charts, pick
+NQ once in the sidebar, and every chart in them shows NQ. **Windows** › **Link
+all charts** in the main menu does it for every chartbook of the window at
+once.
 
 ## Duplicating a chartbook
 

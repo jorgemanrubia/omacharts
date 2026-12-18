@@ -70,6 +70,7 @@ The commands are documented by topic, each on a page of its own:
 | `omacharts SYMBOL [SUFFIX]` | The same, and selects the symbol in its watchlist, as a click there would. The second word is the venue: `omacharts SAP DE` |
 | `omacharts --watchlist LIST [SYMBOL]` | Shows that watchlist, by switching to the chartbook that shows it or pointing the open one at it, and selects the symbol in it. `LIST` is a name or `id:N` |
 | `omacharts --provider NAME [SYMBOL]` | Charts from that feed for this launch only, without changing the stored setting ([Market data](/manual/cli/market-data/)). Typed at an open window, switches it for as long as it stays open |
+| `omacharts --window WINDOW [SYMBOL]` | The same in another window than the one used last, by its title or its id. On a command, picks the window it acts on ([Windows](/manual/cli/windows/)) |
 | `omacharts --help`, `-h` | The groups, the launch options and a few examples |
 | `omacharts --version`, `-V` | `omacharts 0.1.22` |
 
@@ -77,7 +78,8 @@ The commands are documented by topic, each on a page of its own:
 list has it, otherwise in the first chartbook whose list has it, which then
 opens. A symbol no list holds brings the window up and changes nothing.
 
-A second `omacharts` acts on the open window; it never opens another.
+A second `omacharts` acts on the window used last; it never opens another.
+`omacharts windows new` does ([Windows](/manual/cli/windows/)).
 
 ```
 $ omacharts NVDA
@@ -92,10 +94,9 @@ omacharts: no such data feed: "bogus"; the feeds are yahoo, tos
   [exit 2]
 ```
 
-An unknown option prints the usage and exits `1`. When no chart takes the
-symbol, because the focused chart is pinned and no chart follows the
-watchlist, the launch exits `5` and says so; see [Linking charts to the
-watchlist](/manual/watchlists/#linking-charts-to-the-watchlist).
+An unknown option prints the usage and exits `1`. The symbol becomes the
+symbol of the window used last, and every linked chart in that window shows
+it; see [Linking](/manual/cli/linking/).
 
 ## Where a command runs
 
@@ -109,7 +110,9 @@ what you piped in. `-` with nothing piped is refused with exit `2`.
 ## Which chart a command acts on
 
 Every `chart` and `chartbook` command acts on the focused chart in the open
-chartbook unless told otherwise:
+chartbook of the window you used last, unless told otherwise. `--window`
+names another window ([Windows](/manual/cli/windows/)).
+
 
 | Flag | Takes | Default |
 |---|---|---|
@@ -148,17 +151,19 @@ chart 55: resolution 1W
 ## `status show`
 
 `status show` prints the open chartbook and its charts, with `*` on the
-focused one. Each line gives the position, symbol, resolution and link mode,
-spelled the way the other commands take them.
+focused one. A line names the window's symbol, and each chart's line gives
+its position, symbol, resolution and whether it is `linked` or
+`unlinked`.
 
 ```
 $ omacharts status show
 chartbook  Desk (id:2)
+window on  NVDA, which its linked charts show
 sidebar on, drawing tools off
-  pos:0  NVDA       1D    follow
-  pos:1  NVDA       1h    follow
-  pos:2  NVDA       15m   follow
-* pos:3  NVDA       5m    follow
+  pos:0  NVDA       1D    linked
+  pos:1  NVDA       1h    linked
+  pos:2  NVDA       15m   linked
+* pos:3  NVDA       5m    linked
   [exit 0]
 ```
 
@@ -169,15 +174,16 @@ $ omacharts status show
 nothing is open; this is what was stored when the window last closed
 
 chartbook  Semis (id:1)
+window on  AMD, which its linked charts show
 sidebar on, drawing tools off
-* pos:0  AMD        1h    follow
+* pos:0  AMD        1h    linked
   [exit 0]
 ```
 
 The second line says whether the sidebar and the drawing tools are out ([Showing and hiding the sidebars](/manual/cli/showing-and-hiding-the-sidebars/)).
 
-`--json` adds every chart's settings (style, colouring, session, scales, link
-mode, whether it shows and sends drawings, indicators and chart template),
+`--json` adds the window's symbol (`windowSymbol`), every chart's settings
+(style, colouring, session, scales, whether it is linked, whether it shows and sends drawings, indicators and chart template),
 `sidebar` and `drawingTools`, and `windowOpen`, which says whether you are
 reading the window or the stored data.
 
@@ -338,6 +344,7 @@ codes](#exit-codes).
 | `chartbook` | Chartbooks | [Chartbooks](/manual/cli/chartbooks/); `chartbook template` under [Chartbook templates](/manual/cli/chartbook-templates/); `chartbook sidebar` under [Showing and hiding the sidebars](/manual/cli/showing-and-hiding-the-sidebars/); `chartbook screenshot` under [Screenshots](/manual/cli/screenshots/) |
 | `chart` | The charts in a chartbook | [Charts](/manual/cli/charts/) (`set`, `range`), [Indicators](/manual/cli/indicators/), [Drawings](/manual/cli/drawings/), [Measure](/manual/cli/drawings/measure/), [Zoom](/manual/cli/drawings/zoom/), [Arranging charts](/manual/cli/arranging-charts/) (`list`, `split`, `close`, `focus`), [Linking](/manual/cli/linking/), [Sharing the crosshair](/manual/cli/sharing-the-crosshair/) (`crosshair`), [Showing and hiding the sidebars](/manual/cli/showing-and-hiding-the-sidebars/) (`drawing-tools`), [Screenshots](/manual/cli/screenshots/) |
 | `template` | Chart templates | [Chart templates](/manual/cli/chart-templates/) |
+| `windows` | The windows: listing, opening, closing and raising them, each one's symbol and the charts linked to it | [Windows](/manual/cli/windows/), [Linking](/manual/cli/linking/) |
 | `provider` | The data feed, and signing in to one | [Market data](/manual/cli/market-data/) |
 | `trading` | Trading logins, accounts, positions and orders | [Trading](/manual/cli/trading/) |
 | `config` | Stored preferences | [Preferences](/manual/cli/preferences/); `config bars` under [Charts](/manual/cli/charts/#config-bars) |

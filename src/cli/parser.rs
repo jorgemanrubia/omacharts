@@ -118,7 +118,19 @@ fn build(only: Option<&str>) -> Command {
             app = app.subcommand(group);
             continue;
         }
-        group = group.subcommand_required(true).arg_required_else_help(true);
+        // Bare, a group in `spec::BARE` answers as its verb.
+        let bare = spec::BARE.iter().any(|(named, _)| *named == noun.name);
+        group = group.subcommand_required(!bare).arg_required_else_help(!bare);
+        // Bare, it takes the verb's `--json` as well: `omacharts windows
+        // --json` is `omacharts windows list --json`.
+        if bare {
+            group = group.arg(
+                Arg::new("json")
+                    .long("json")
+                    .help("print the result as JSON, for scripts and agents")
+                    .action(clap::ArgAction::SetTrue),
+            );
+        }
         for verb in noun.verbs {
             let mut cmd = build_verb(verb);
             // Accepted, never listed: see [`spec::HIDDEN_FLAGS`].

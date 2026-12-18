@@ -58,6 +58,15 @@ Omarchy plugin's panel has keys of its own, in
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>←</kbd> <kbd>→</kbd> | The previous or next chartbook | [Chartbooks](/manual/chartbooks/) |
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>O</kbd> | A screenshot of the open chartbook, to the clipboard | [Screenshots](/manual/screenshots/) |
 
+## Windows
+
+| Key | Does | See |
+|---|---|---|
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>N</kbd> | **New window**, a copy of this one | [Several windows](/manual/window/#several-windows) |
+| <kbd>Ctrl</kbd> + <kbd>Q</kbd> | Quits, from any window. Every window opens again next launch | [Several windows](/manual/window/#closing-and-quitting) |
+
+Omarchy's own key for closing a window is **Close window**.
+
 ## Watchlist
 
 With the keyboard in the sidebar:
@@ -92,7 +101,7 @@ From anywhere:
 | <kbd>Alt</kbd> + <kbd>←</kbd> <kbd>→</kbd> | Focuses the previous or next chart, row by row, wrapping at either end | [Layouts](/manual/layouts/) |
 | <kbd>Alt</kbd> + <kbd>↑</kbd> <kbd>↓</kbd> | Focuses the chart above or below | [Layouts](/manual/layouts/) |
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> | Grows the focused chart in that direction, by moving the divider it sits against | [Layouts](/manual/layouts/) |
-| <kbd>Ctrl</kbd> + <kbd>L</kbd> / <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>L</kbd> | The focused chart's next or previous link mode: Focus, Follow, Pinned | [Watchlists](/manual/watchlists/#choosing-a-link-mode) |
+| <kbd>Ctrl</kbd> + <kbd>L</kbd> | Links the focused chart to the window's symbol, or unlinks it | [Linking a chart](/manual/watchlists/#linking-a-chart) |
 | <kbd>Ctrl</kbd> + <kbd>O</kbd> | A screenshot of the focused chart, to the clipboard | [Screenshots](/manual/screenshots/) |
 
 ## The focused chart
@@ -264,7 +273,7 @@ On a chart:
 | Double-click an indicator's name in the legend | Its settings. The eye, gear and bin beside it hide it, open its settings, or remove it | [Indicators](/manual/indicators/) |
 | The gear, top-right | Chart settings | [Chart settings](/manual/chart-settings/) |
 | The corner arrows, top-right | Gives the chart the whole window, or puts it back | [Layouts](/manual/layouts/) |
-| The chain, top-right | The link mode: Focus, Follow, Pinned | [Watchlists](/manual/watchlists/#choosing-a-link-mode) |
+| The infinity sign, top-right | Links the chart to the window's symbol, or unlinks it | [Linking a chart](/manual/watchlists/#linking-a-chart) |
 | An indicator strip's ×, and its chevrons | Removes the strip, or moves it up or down the stack | [Indicators](/manual/indicators/) |
 | Drag the edge of an indicator strip | Makes it taller or shorter | [Indicators](/manual/indicators/) |
 | Drag the divider between two charts | Resizes them | [Layouts](/manual/layouts/) |
@@ -295,8 +304,8 @@ Around the window:
 | Click a tab | Opens that chartbook | [Chartbooks](/manual/chartbooks/) |
 | Double-click a tab | Renames it | [Chartbooks](/manual/chartbooks/) |
 | Drag a tab | Moves it along the strip | [Chartbooks](/manual/chartbooks/) |
-| Right-click a tab | **Rename**, **Duplicate**, **Remove**, **Take screenshot**, **Template** | [Chartbooks](/manual/chartbooks/) |
-| Click a symbol in the sidebar | Shows it on the charts that take the watchlist | [Watchlists](/manual/watchlists/#linking-charts-to-the-watchlist) |
+| Right-click a tab | **Rename**, **Duplicate**, **Remove**, **Take screenshot**, **Template**, **Link all charts**, **Unlink all charts** | [Chartbooks](/manual/chartbooks/) |
+| Click a symbol in the sidebar | Makes it the window's symbol, on every linked chart in the window | [Linking](/manual/watchlists/#linking) |
 | Drag a symbol or a section's name | Moves it, within a section or into another | [Watchlists](/manual/watchlists/) |
 | Click a column's title | Sorts by it, low to high, then high to low, then the list's own order | [Watchlists](/manual/watchlists/) |
 | Drag a column's title | Moves the column | [Watchlists](/manual/watchlists/) |

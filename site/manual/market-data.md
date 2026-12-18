@@ -5,7 +5,7 @@ section: configuration
 nav_order: 26
 ---
 
-A feed is where charts, the sidebar and the Omarchy plugin get their prices. One feed serves the whole app. Choose it in Preferences › Data › **Data feed**, and every open chart switches to it.
+A feed is where charts, the sidebar and the Omarchy plugin get their prices. Choose it in Preferences › Data › **Data feed**, and every chart in the window you opened Preferences from switches to it. Each window charts from its own feeds: the others keep theirs, and every window opened afterwards starts on the one chosen ([Several windows](/manual/window/#several-windows)).
 
 ## Yahoo Finance
 

@@ -417,6 +417,16 @@ impl AtPrice {
         }
     }
 
+    /// The charts `which` picks let go, as [`Self::unwatch_all`] lets every
+    /// one go: one window of several is taking its charts down, and what is
+    /// held stays until [`Self::reap`].
+    pub fn unwatch_where(&self, which: impl Fn(u32) -> bool) {
+        self.by_pane.borrow_mut().retain(|pane, _| !which(*pane));
+        for entry in self.entries.borrow_mut().values_mut() {
+            entry.watchers.retain(|pane| !which(*pane));
+        }
+    }
+
     /// Let go of every contract no chart watches.
     pub fn reap(&self) {
         self.entries.borrow_mut().retain(|_, entry| !entry.watchers.is_empty());

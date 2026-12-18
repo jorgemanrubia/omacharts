@@ -695,6 +695,15 @@ impl LargeOrders {
         }
     }
 
+    /// The charts `which` picks let go: one window of several is taking
+    /// its charts down, and the others' stay.
+    pub fn unwatch_where(&self, which: impl Fn(u32) -> bool) {
+        let panes: Vec<u32> = self.by_pane.borrow().keys().copied().filter(|pane| which(*pane)).collect();
+        for pane in panes {
+            self.unwatch(pane);
+        }
+    }
+
     pub fn shutdown(&self) {
         self.by_pane.borrow_mut().clear();
         self.entries.borrow_mut().clear();

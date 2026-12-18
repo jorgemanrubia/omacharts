@@ -11,7 +11,7 @@ stays small. The lossless 4512x2732 originals are not in the repo.
 | Chartbook | Layout | What it shows |
 |---|---|---|
 | `macro`  | 2x2 grid | SPY / TLT / GLD / BTC daily, SMA 50 + SMA 200, volume |
-| `desk`   | big left, three stacked right | NVDA 1D / 1h / 15m / 5m on link group 4, volume profile on the daily, VWAP on the rest |
+| `desk`   | big left, three stacked right | NVDA 1D / 1h / 15m / 5m, linked, volume profile on the daily, VWAP on the rest |
 | `tape`   | one chart | SPY 5m with the whole stack: session volume profile, VWAP + 3 bands, EMA 21, volume, RSI, ATR |
 | `crypto` | 1x3 row | BTC / ETH / SOL 1h, EMA 21 + EMA 55, volume, RSI |
 

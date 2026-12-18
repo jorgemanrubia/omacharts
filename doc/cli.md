@@ -64,6 +64,56 @@ which you meant with `id:N`:
 omacharts watchlist show id:3
 ```
 
+## Windows
+
+Omacharts can have several windows open, each with its own chartbooks,
+sidebar, drawing tools and trading panel. A command that acts on the chart
+or chartbook you are looking at acts on the window you used last. `--window`
+names another, by its title or its id, and goes anywhere on the line:
+
+```
+$ omacharts --window NQ chart set --resolution 5m
+chart 4: resolution 5m, window NQ
+  [exit 0]
+```
+
+A title two windows share is refused with code 4, naming both ids. A window
+is named by what its title bar says: its own title, or with none the symbol of
+the focused chart in the chartbook it shows (`ES`, not `ESH7`). With no
+window open, `--window` picks among the windows the next launch opens, and a
+command that needs the chart on screen still fails with code 6.
+
+With more than one window, a chart, chartbook, feed or trading command says
+which window it acted in: `, window NQ` after a one-line answer, a first line
+`window NQ (id 2)` before a longer one, and a `window` field with its `id`
+and `title` in `--json`. With one window the answer is as it always was.
+
+`omacharts windows` lists them. `*` marks the one used last, which is the one a
+command acts on:
+
+```
+$ omacharts windows
+    1  ES  4 of 5 linked    Trading  feeds rithmic, yahoo  trades in demo/1
+*   2  GC  3 of 3 linked    Structure  feeds yahoo
+  [exit 0]
+```
+
+A window's title is its symbol (see [Linking](#linking)), and cannot be
+changed any other way.
+
+| Command | Does |
+|---|---|
+| `windows list` | Every window: its id, its title, which is its symbol, how many of its charts are linked, the chartbook it shows, the data feeds it charts from and the account it trades in. `--json` gives `symbol`, `suffix`, `linked`, `charts`, `chartbook`, `feeds`, `account`, `lastUsed` and `open`. `omacharts windows` alone is the same. |
+| `windows new` | Opens a copy of the window used last, or of the one `--window` names, as **New window** does. Needs a window open. |
+| `windows symbol SYMBOL [SUFFIX]` | Sets the window's symbol, as a click in its sidebar does: every linked chart in the window shows it. |
+| `windows link on\|off` | Links every chart in every chartbook of the window, or unlinks them, as **Link all charts** and **Unlink all charts** in the Windows menu do. |
+| `windows close WINDOW` | Closes the window and forgets it, as **Close window** does. The last window open is closed as a quit, and opens again next launch. With none open, forgets it from the next launch, unless it is the only one. |
+| `windows focus WINDOW` | Raises the window, which makes it the one used last. Needs a window open. |
+
+A copy has the same chartbooks, symbols, sidebar, feeds and trading account,
+the same window symbol and the same charts linked. From then on it moves on
+its own: setting its symbol never touches the original.
+
 ## Worked example: fine-tuning the chart in front of you
 
 This is what the whole thing is for. Somebody is looking at a chart and says
@@ -283,7 +333,7 @@ read as the command having worked.
 
 A chart template is a named set of indicators that charts share. A chart on a
 template shows the template's indicators, and changing the template changes
-every chart on it at once, in every chartbook. A new profile has one called
+every chart on it at once, in every chartbook and every window. A new profile has one called
 **Default**, holding the volume study. New charts open on no template until
 one is chosen with `template default`.
 
@@ -384,99 +434,119 @@ London:
 omacharts chart indicator set session_times --add-range custom --name London --from 8am --to 4:30pm --zone Europe/London
 ```
 
-## Link modes
+## Linking
 
-Each chart has a link mode: what a click in the watchlist does to it.
+Each window has one symbol, and every chart is **linked** or **unlinked**.
+Every linked chart in a window shows the window's symbol, in every chartbook
+of that window, the ones not on screen too. The window's title is its
+symbol. An unlinked chart changes only when somebody changes that chart. No
+window's symbol ever reaches another window.
 
-* **`focus`** (the default) takes the click while it is the focused chart.
-  Split a chart and click a symbol, and the chart in front of you takes it
-  while the other keeps what it had.
-* **`follow`** takes every click. Follow charts show the same instrument: a
-  symbol typed on one moves the others. Make a chart Follow, split it, change the new one's resolution,
-  and both walk the watchlist together.
-* **`pinned`** takes none, focused or not — for a context chart such as SPY
-  beside a stock. A click that moves nothing, because the focused chart is
-  pinned and nothing follows, lights up its pin.
+Setting the window's symbol moves every linked chart in it: a click in any
+sidebar of the window, the symbol search or a symbol typed on a linked
+chart, ↑ and ↓ walking the watchlist from a linked chart, `omacharts SYMBOL`,
+`windows symbol`, or `chart set --symbol` on a linked chart. The
+resolution, the indicators and everything else stay each chart's own.
 
 ```
-omacharts chart set --link follow   # follow the watchlist, and lead the others
-omacharts chart set --link pinned   # never moved by the watchlist
-omacharts chart list                # the last column is the mode
+$ omacharts chart set --symbol NVDA
+chart 1: symbol NVDA; 2 other linked charts in the window now show NVDA
+  [exit 0]
+
+$ omacharts windows symbol ES
+window 1 is on ES; 3 linked charts moved to it
+  [exit 0]
 ```
 
-The chain in a chart's top-right corner picks any of the three once there is a
-second chart to tell apart, and the chart menu has them under Watchlist. A lone
-chart shows its chain only while it is pinned. Ctrl+L moves the focused chart
-on to its next mode, round Focus, Follow and Pinned, and Ctrl+Shift+L back the
-other way; arriving at Follow, it takes what the other Follow charts show rather
-than moving them to what it had. Following is within the open
-chartbook: a chartbook you come back to is as you left it.
+`chart set --link on` links a chart and gives the window its symbol, which
+every other linked chart in the window then shows;
+`--link off` unlinks it and moves nothing. Anything other than `on` or `off`
+is refused with exit 2. With `--link off`, `--symbol` is that chart's alone.
+
+```
+$ omacharts chart set --chart pos:1 --link on
+chart 3: linked, now showing NVDA
+  [exit 0]
+```
+
+`chart list` has a column saying `linked` or `unlinked`; `--json` gives
+`"linked": true` or `false`, and `status show` says it beside each chart and
+names the window's symbol (`windowSymbol` in `--json`).
+
+```
+$ omacharts chart list
+Macro — watchlist "Default"
+* 1    AAPL         1D     candles  linked
+  2    NVDA         1h     candles  unlinked
+  [exit 0]
+```
+
+In the window, a chart's top-right corner shows an infinity sign while the
+pointer is over the chart: bright when linked, very dim when unlinked.
+Clicking it links or unlinks the chart, as does the chart menu's **Linked**
+and Ctrl+L. The sidebar has none: every sidebar of a
+window sets the window's symbol.
+
+### Every chart at once
+
+`chartbook link on|off` links or unlinks every chart in a chartbook, the
+open one unless you name another. It is **Link all charts** and **Unlink
+all charts** on the chartbook tab's menu. Linking gives the window the
+chartbook's focused chart's symbol; unlinking moves nothing.
+
+```
+$ omacharts chartbook link on Chips
+linked every chart in "Chips", showing the window's MU
+  [exit 0]
+```
+
+`windows link on|off` does the same for every chartbook of the window, as
+**Link all charts** and **Unlink all charts** in the Windows menu do.
+
+### New charts
+
+A new chart is linked and shows the window's symbol: a split, a new
+chartbook's chart, a chart a chartbook template adds.
+
+```
+$ omacharts chart split horizontal
+split chart 1 horizontally; the new chart is 4, linked, showing MU
+  [exit 0]
+```
+
+`chartbook create --symbol` with a symbol the window is not on starts the
+chartbook's charts unlinked rather than moving the window, and says so:
+
+```
+$ omacharts chartbook create Metals --symbol GC
+created chartbook "Metals" (id:3) showing GC, unlinked: the window is on ES
+  [exit 0]
+
+$ omacharts chartbook create Futures
+created chartbook "Futures" (id:4) showing ES
+  [exit 0]
+```
+
+### `omacharts SYMBOL`
 
 `omacharts SYMBOL`, which is what a click in the bar widget runs, picks the
-symbol in a watchlist the way a click does. When nothing takes it, because the
-focused chart is pinned and nothing follows, it says so and exits 5.
+symbol in the open chartbook's sidebar the way a click does, and sets the
+symbol of the window used last, or of the one `--window` names. A symbol in
+no list is still set, if the inventory knows it.
 
-A chartbook saved when charts were in one of nine link groups keeps what a
-click did to each chart: a chart in the group its chartbook's watchlist drove
-becomes `follow` and any other chart `focus`.
+### Setups from before
 
-### Sorting a watchlist
-
-The sidebar's column headers sort it: click one for low to high, again for high to
-low, and a third time to go back to the order the list was written in. The same
-from a terminal, kept per watchlist:
-
-```
-$ omacharts watchlist sort Semis change_pct --descending
-"Semis" sorted by change_pct, high to low
-  [exit 0]
-
-$ omacharts watchlist sort Semis
-change_pct:desc
-  [exit 0]
-
-$ omacharts watchlist sort Semis none
-"Semis" is in its own order
-  [exit 0]
-```
-
-A list is sorted **within each section**, so the sections stay where you put
-them, and it keeps itself sorted as prices move. A symbol without a price yet
-sorts last either way. While a list is sorted, dragging a symbol within its
-section does nothing — the sort decides its place — but dragging it into
-another section still moves it.
-
-**A chart made `follow` leads.** What that chart is showing becomes what every
-other Follow chart in the chartbook shows, and the watchlist points at it. You
-made *this* chart follow, so this is the symbol you meant them to be on:
-
-```
-$ omacharts chart set --chart pos:1 --link follow
-chart 3: link follow; 1 other Follow chart now shows AMD
-  [exit 0]
-```
-
-`--symbol` and `--link` in one command lead with the new symbol, since that is
-what the chart ends up showing.
-
-Three changes write nothing, which is what makes the control safe to touch:
-
-* **Leaving follow** (`--link focus` or `--link pinned`) changes nobody. The
-  charts still following keep what they had.
-* **Re-stating the mode a chart is already in.** Only an actual change leads,
-  so a script that re-applies a chart's whole state does not rewrite four others
-  every time it runs.
-* **Following from a chart with no symbol.** The Follow charts keep what they
-  were showing rather than being blanked.
-
-`chart set --symbol` on a Follow chart changes that one chart. Spreading a
-symbol over the Follow charts is the window's business — picking in the sidebar,
-or typing in the search — and a command names the charts it means.
+The first launch of this version turns each chart's old link into linked or
+unlinked: Follow, and any numbered group or Watchlist, is linked; Focus,
+Pinned and unlinked are not. Each window's symbol starts as the focused
+chart's in the chartbook showing, if that chart is linked, else the first
+linked chart's, else the focused chart's. Every linked chart then shows the
+window's symbol, in every chartbook, and the Log says how many moved.
 
 ## The crosshair across charts of one symbol
 
 A pointer on one chart draws a quieter crosshair at the same moment and price
-on every other chart on screen of the same symbol, whatever their link mode or
+on every other chart on screen of the same symbol, linked or not, whatever their
 resolution. Charts of different symbols never share one. It is one setting
 for the whole app, on by default — Preferences › Charts › Other › Sync
 crosshair across charts, or the key `sync_crosshair`:
@@ -639,6 +709,32 @@ moved CL from Energy to Majors in "Default", at the end
   [exit 0]
 ```
 
+### Sorting a watchlist
+
+The sidebar's column headers sort it: click one for low to high, again for high to
+low, and a third time to go back to the order the list was written in. The same
+from a terminal, kept per watchlist:
+
+```
+$ omacharts watchlist sort Semis change_pct --descending
+"Semis" sorted by change_pct, high to low
+  [exit 0]
+
+$ omacharts watchlist sort Semis
+change_pct:desc
+  [exit 0]
+
+$ omacharts watchlist sort Semis none
+"Semis" is in its own order
+  [exit 0]
+```
+
+A list is sorted **within each section**, so the sections stay where you put
+them, and it keeps itself sorted as prices move. A symbol without a price yet
+sorts last either way. While a list is sorted, dragging a symbol within its
+section does nothing — the sort decides its place — but dragging it into
+another section still moves it.
+
 ## Moving watchlists between machines
 
 `watchlist export` writes every watchlist — sections, their order and the
@@ -662,9 +758,10 @@ the default one to the default one whatever either is called. A match gains
 the sections and symbols it lacks, after what it already has; nothing it holds
 is moved or removed, and a symbol it already has is not added again in another
 section. A watchlist with no match is created. So the same file can be imported
-on every machine, as often as you like, and a second run changes nothing. A
-file exported when lists drove link groups still imports; the group is read
-past.
+on every machine, as often as you like, and a second run changes nothing. The
+file carries nothing about linking: a list the import creates goes beside the
+active watchlist, as a new list does. A file exported when lists drove link
+groups still imports; the group is read past.
 
 `--replace` makes each watchlist in the file exactly what it was where it was
 exported — sections and order — for when this machine should match
@@ -808,8 +905,10 @@ A chartbook template is a chartbook's arrangement under a name: the splits,
 every divider as a share of its split rather than in pixels so it fits any
 window, and for each chart its resolution and its chart template, or its own
 indicators when it has none. The symbols are not in it. A chartbook keeps its
-own symbols and link modes, and taking a template gives them to the charts by
-where they sit; a chart the template adds is a copy of the focused one. A
+own symbols and which charts are linked, and taking a template gives them to
+the charts by where they sit. A chart the template adds is a copy of the
+focused one, and is linked, on the window's symbol, as any new chart is. A
+change to a template reaches the chartbooks on it in every window. A
 template saved before resolutions were part of one leaves each chart's own.
 
 ```
@@ -823,7 +922,7 @@ omacharts chartbook template delete Quarters
 ```
 
 **A chartbook on a template stays on it, and every change to its arrangement
-goes to the template and to every other chartbook on it** — a split, a closed
+goes to the template and to every other chartbook on it, in every window, open or not** — a split, a closed
 chart, a dragged divider, a resolution, an indicator, a chart template — the
 way a change to a chart template reaches every chart on it. A command that changes one is no
 different from the window doing it. A chart that is added in one book is added
@@ -1366,6 +1465,12 @@ The order is: `--provider` for this launch, otherwise the stored setting,
 otherwise Yahoo. A name that is not a feed stops the launch with code 2 rather
 than quietly charting from the wrong source.
 
+Each window charts from its own feeds. `config set provider` changes the
+stored choice, which every window opened afterwards starts with, and the
+window used last (or the one `--window` names), which charts from it from
+then on. Every other window keeps the feeds it charted from. A window that
+never chose follows the stored choice.
+
 A change takes effect at once. `config set provider tos` with a window open
 switches its charts to the other feed on the spot — each chart paints from
 that feed's cache where it has one and keeps what it shows until the new bars
@@ -1664,6 +1769,11 @@ Trading panel's top right does: an account opened since, such as one bought
 that day, is in `trading accounts` once its login answers. Nothing signs
 out, and the reply is the logins asked; the Log says how each went.
 
+Each window trades in an account of its own. `trading default ACCOUNT` makes
+it the account the window used last trades in (or the one `--window` names),
+and the default every window opened afterwards starts with. Every other
+window keeps trading in the account it traded in.
+
 A chart's trading is set with `chart set`: `--account` (a name, a number,
 login and number such as `Acme Futures/ACME-0001`, or `default`), `--quantity`, `--trading-symbol` (the other size of what it
 charts, such as MES on ES, or `none`) and `--show-fills`. `chart list --json`
@@ -1851,7 +1961,7 @@ does that perfectly and regenerates itself; a hand-written copy would be wrong
 by the second release, and more confidently wrong than no copy at all. The
 skill carries the two things the surface structurally cannot: that this app is
 worth reaching for, and the orders commands go in — a 2×2 of linked charts is
-several commands and a handful of facts about `pos:N` and link modes, none of
+several commands and a handful of facts about `pos:N` and linking, none of
 which is a word in any one command's help.
 
 **One skill, not one per agent.** Claude reads `~/.claude/skills/<name>/`, Codex
@@ -2054,6 +2164,7 @@ with no confirmation. Nothing here guards an order that was dictated.
 | `chartbook` | saved arrangements of charts |
 | `chart` | the charts inside a chartbook |
 | `template` | chart templates: named sets of indicators that charts share |
+| `windows` | the windows: listing, opening, closing and raising them, each one's symbol and the charts linked to it |
 | `provider` | the data feed, and signing in to one that needs it |
 | `trading` | trading logins, accounts, positions and orders (experimental) |
 | `config` | stored preferences |

@@ -10,8 +10,9 @@ the splits, where the dividers sit, and each chart's resolution and
 [chart template](/manual/chart-templates/), or its own indicators when it has
 none, and the markets it [compares](/manual/comparing/). Put several chartbooks on the same template and they all have that
 arrangement. Change the arrangement in any one of them and the others follow.
-Symbols and link modes are not part of a template; each chartbook keeps its
-own.
+Symbols and [linking](/manual/watchlists/#linking) are not part of
+a template; each chartbook keeps its own. A change to a template reaches
+every chartbook on it, in every window.
 
 <!-- regenerate:
 theme: tokyo-night
@@ -103,10 +104,12 @@ same name does not put them back on it.
 
 ## Putting a chartbook on a template
 
-A chartbook put on a template keeps its symbols and link modes, chart by
-chart (the first chart keeps the first chart's symbol, and so on). When the
-template has more charts than the chartbook, each extra chart is a copy of
-the chart beside it (or of the focused chart), with no drawings. Charts past the template's last one
+A chartbook put on a template keeps its symbols and which charts are
+linked, chart by chart (the first chart keeps the first chart's symbol and
+link, and so on). When the template has more charts than the chartbook,
+each extra chart is a copy of the chart beside it (or of the focused chart),
+with no drawings, and is linked to the window's symbol as any new chart is
+([New charts and new chartbooks](/manual/watchlists/#new-charts-and-new-chartbooks)). Charts past the template's last one
 are removed, with their drawings. A maximised chart is restored.
 
 When no template holds the arrangement being replaced, a dialog asks
@@ -118,8 +121,8 @@ Its charts keep their symbols.*, naming the charts that would go, with
 
 Splitting or closing a chart, dragging a divider, or changing a chart's
 resolution, indicators or chart template in one chartbook on the template
-changes it in all of them. A chart added in one appears beside the same chart
-in the others.
+changes it in all of them, in every window, the ones not on screen too. A
+chart added in one appears beside the same chart in the others.
 
 ## See also
 

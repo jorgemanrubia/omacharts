@@ -12,7 +12,7 @@ use omacharts::cli;
 use omacharts::log_words;
 use omacharts::store::Store;
 use omacharts::ui::window::NotShown;
-use omacharts::ui::Window;
+use omacharts::ui::Shared;
 
 use omacharts::APP_ID;
 
@@ -42,12 +42,12 @@ fn run() -> glib::ExitCode {
     // process charts from, and nothing after this point has to know it
     // exists. `launch` keeps them, because a second invocation's arguments
     // are handed to the window and the flag has an answer to earn there too.
-    let mut args = match cli::peel_launch(&launch) {
+    let (mut args, window_named) = match cli::peel_launch(&launch) {
         Ok(peeled) => {
             if let Some(feed) = peeled.provider {
                 omacharts::feeds::use_for_this_launch(feed);
             }
-            peeled.args
+            (peeled.args, peeled.window)
         }
         Err(fault) => {
             omacharts::update::not_a_window();
@@ -104,7 +104,7 @@ fn run() -> glib::ExitCode {
         // What the flags switch, as a window would read them: a feed behind
         // one is there for the command only while it is on.
         omacharts::features::adopt(&store);
-        return report(cli::run(&args, &store, None, &cli::Here));
+        return report(cli::run_for(&args, &store, None, &cli::Here, window_named.as_deref()));
     }
     if let Some(code) = peel_off(&args).filter(|_| !cli::is_command(&args)) {
         return code;
@@ -139,7 +139,10 @@ fn run() -> glib::ExitCode {
         .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)
         .build();
 
-    let window: RefCell<Option<Rc<Window>>> = RefCell::new(None);
+    // The app: the store, the feeds, the trading sessions and everything
+    // else every window shares, built with the first window. Windows are
+    // the app's to keep; this keeps the app.
+    let shared: RefCell<Option<Rc<Shared>>> = RefCell::new(None);
     app.connect_command_line(move |app, command_line| {
         let given: Vec<String> = command_line
             .arguments()
@@ -151,15 +154,15 @@ fn run() -> glib::ExitCode {
         // process: `omacharts --provider tos NVDA` typed at a terminal with a
         // window already open arrives here, and `tos` must not be read as a
         // second symbol.
-        let (args, asked_for, in_list) = match cli::peel_launch(&given) {
-            Ok(peeled) => (peeled.args, peeled.provider, peeled.watchlist),
+        let (args, asked_for, in_list, named) = match cli::peel_launch(&given) {
+            Ok(peeled) => (peeled.args, peeled.provider, peeled.watchlist, peeled.window),
             Err(fault) => {
                 command_line.printerr_literal(&format!("omacharts: {}\n", fault.message));
                 return glib::ExitCode::from(fault.code);
             }
         };
 
-        let starting = window.borrow().is_none();
+        let starting = shared.borrow().is_none();
         if starting {
             // This process is the window: a downloaded version that ends
             // from here until it has been up a few seconds did not run.
@@ -229,50 +232,32 @@ fn run() -> glib::ExitCode {
                     Store::memory().expect("open database")
                 }
             };
-            // Trimming the cache is housekeeping, and housekeeping goes
-            // behind the first frame with the rest of it: a cache that has
-            // been over its limit for six hours can be over it a second
-            // longer. Read before the store moves into the window.
-            let sweep = store
-                .path()
-                .filter(|_| store.cache_sweep_due())
-                .map(|path| (path.to_path_buf(), store.cache_limit()));
-
-            let backups = store.path().map(std::path::Path::to_path_buf);
-
-            *window.borrow_mut() = Some(Window::build(app, Rc::new(store)));
-
-            // Behind the first frame too, and on a thread of its own: a
-            // backup is for the next time something goes wrong, not for
-            // this launch.
-            if let Some(settings) = backups {
-                glib::idle_add_local_once(move || omacharts::backup::keep_taking(settings));
-            }
-
-            if let Some((path, limit)) = sweep {
-                // A minute in, not at the first idle: by then the charts
-                // have read what they draw, and the sweep knows to leave it.
-                let charts = window.borrow().as_ref().map(Rc::downgrade);
-                glib::timeout_add_seconds_local_once(60, move || {
-                    let in_use = charts.and_then(|charts| charts.upgrade()).map(|window| window.in_use()).unwrap_or_default();
-                    omacharts::cache::sweep_in_background(path, limit, in_use, |swept| {
-                        if swept.dropped > 0 {
-                            eprintln!(
-                                "omacharts: cache over its limit, dropped {} series and days",
-                                swept.dropped
-                            );
-                            log_words::say(log_words::note(
-                                "Price cache",
-                                format!("Over its limit · dropped {} series and days", swept.dropped),
-                            ));
-                        }
-                    });
-                });
-            }
+            let opened = Shared::new(Rc::new(store));
+            // Every window that was open when the app last quit, each as it
+            // was left, or one new one. They draw on the same feeds,
+            // sessions and store.
+            opened.open_windows(app);
+            // Behind the first frame, and on threads of their own: the
+            // backups, and a minute in the cache sweep when one is due.
+            opened.keep_house();
+            *shared.borrow_mut() = Some(opened);
         }
 
-        let Some(window) = window.borrow().clone() else {
+        let Some(shared) = shared.borrow().clone() else {
             return glib::ExitCode::FAILURE;
+        };
+        // What arrives is for the window used last, or the one `--window`
+        // names among those open.
+        let window = match named.as_deref().map(|named| shared.window_named(named)) {
+            Some(Ok(window)) => window,
+            Some(Err(fault)) => {
+                command_line.printerr_literal(&format!("omacharts: {}\n", fault.message));
+                return glib::ExitCode::from(fault.code);
+            }
+            None => match shared.last_used() {
+                Some(window) => window,
+                None => return glib::ExitCode::FAILURE,
+            },
         };
 
         // A window already on screen switches to the feed it was asked for,
@@ -357,15 +342,6 @@ fn run() -> glib::ExitCode {
                                 code = glib::ExitCode::from(cli::EXIT_NOT_FOUND);
                             }
                         }
-                        // Selected in the list and taken by nothing, which is
-                        // not success: the chart in front kept its symbol.
-                        Err(NotShown::Refused) => {
-                            command_line.printerr_literal(&format!(
-                                "omacharts: {named} not shown; the focused chart is pinned \
-                                 and no chart follows the watchlist\n"
-                            ));
-                            code = glib::ExitCode::from(cli::EXIT_REFUSED);
-                        }
                         Ok(()) => {}
                     }
                 }
@@ -386,15 +362,7 @@ fn run() -> glib::ExitCode {
         // After the window is on screen, never before it: keeping an installed
         // bar widget current is housekeeping, and housekeeping does not get to
         // sit in front of the first frame.
-        glib::idle_add_local_once(|| {
-            if let Some(home) = glib::home_dir().to_str().map(std::path::PathBuf::from)
-                && omacharts::bar_plugin::launch_owns_widget(&home)
-                && let Err(error) = omacharts::bar_plugin::refresh(&home)
-            {
-                eprintln!("omacharts: bar widget not updated: {error}");
-                log_words::say(log_words::trouble("Bar widget", "Bar widget not updated", &error));
-            }
-        });
+        shared.refresh_bar_widget();
 
         code
     });

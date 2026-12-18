@@ -388,7 +388,7 @@ pub fn stylesheet(theme: &Theme, scheme: &BarScheme) -> String {
   opacity: 0.75;
 }
 
-/* Menus and popovers are one surface. A right-click menu and the link
+/* Menus and popovers are one surface. A right-click menu and a
    popover open beside each other often enough that two looks for one kind
    of thing read as two apps. The window's own ground, a hairline edge, a
    soft shadow, and no arrow — that one is set where each popover is built,
@@ -445,30 +445,18 @@ popover.menu radio:not(:checked) { -gtk-icon-source: none; }
     css.push_str(omacharts_widgets::STYLESHEET);
     css.push_str(
         "
-/* The link toggle is a glyph, not a button: no frame, no fill, not even when
-   it is on — a chart that follows the rail says so by the icon being there at
-   full strength, and one that does not says so by the icon being nearly gone.
-   The only time it wears anything is under the pointer, which is the moment
-   you are about to click it. */
+/* The chain is a mark, not a button: no frame, no fill. The only time it
+   wears anything is under the pointer, which is the moment you are about to
+   click it. */
 .legend-link,
-.legend-link:checked,
-.legend-link:checked:not(:hover),
-.legend-link > button,
-.legend-link > button:hover,
-.legend-link > button:checked {
+.legend-link:hover,
+.legend-link:checked {
   background: none;
   background-image: none;
   border: none;
   box-shadow: none;
   outline: none;
 }
-/* A Pinned chart that just refused a rail click, for a moment: the pin is the
-   reason nothing moved, so the pin is what lights up. */
-.legend-link.refused {
-  background: alpha(@accent_color, 0.35);
-  border-radius: 5px;
-}
-
 /* A row of the header's hand-built lists. */
 .link-row {
   padding: 3px 10px;
@@ -509,22 +497,21 @@ entry.chart-title-entry {
 }
 entry.chart-title-entry > text { margin: 0; }
 
-/* The legend sits over the drawing, and the drawing is the point. The gear,
-   and the link while the chart is in Focus (the default, so nothing to
-   report), strike the maximize corner's bargain: not there until the pointer
-   is on the chart. A Follow or Pinned chart keeps its link showing, since
-   then the icon is telling you something. The link stays up while its menu is open,
-   when the pointer has left the chart for the menu. */
+/* The legend sits over the drawing, and the drawing is the point. The gear
+   and the chain strike the maximize corner's bargain: not there until the
+   pointer is on the chart. The link's infinity sign wears the gear's light
+   ink: at full strength for a linked chart, barely there for an unlinked
+   one. */
 .legend-gear,
-.legend-link.quiet {
+.chart-pane .legend-link {
   opacity: 0;
   transition: opacity 120ms ease-out;
 }
-.chart-pane:hover .legend-gear,
-.chart-pane:hover .legend-link.quiet,
-.legend-link.quiet.open { opacity: 0.45; }
+.chart-pane:hover .legend-gear { opacity: 0.6; }
+.chart-pane:hover .legend-link.quiet { opacity: 0.25; }
+.chart-pane:hover .legend-link:not(.quiet) { opacity: 1; }
 .chart-pane:hover .legend-gear:hover,
-.chart-pane:hover .legend-link.quiet:hover { opacity: 1; }
+.chart-pane:hover .legend-link:hover { opacity: 1; }
 /* The data feed's dot, beside the chart's name: eight pixels across, so it
    is a light and not a stray wick, in the palette's red, orange or green
    for not connected, connecting and connected. The button around it is
@@ -582,8 +569,8 @@ entry.chart-title-entry > text { margin: 0; }
    happens to be resting over. */
 .hushed .chart-pane:hover .legend-gear,
 .hushed .chart-pane:hover .legend-gear:hover,
-.hushed .chart-pane:hover .legend-link.quiet:not(.open),
-.hushed .chart-pane:hover .legend-link.quiet:not(.open):hover,
+.hushed .chart-pane:hover .legend-link,
+.hushed .chart-pane:hover .legend-link:hover,
 .hushed .chart-pane:hover .pane-expand,
 .hushed .chart-pane:hover .pane-expand:hover { opacity: 0; }
 
@@ -990,11 +977,6 @@ button.rail-switcher.open { background: alpha(currentColor, 0.15); }
 button.tools-toggle:checked:hover,
 button.trading-toggle:checked:hover,
 button.rail-switcher.open:hover { background: alpha(currentColor, 0.2); }
-/* The link is a menu button, and only the button inside it opens the menu:
-   padding on the outer one drew a box whose rim did nothing when clicked.
-   The outer keeps the size and the wash; the inner fills all of it. */
-.legend-link { padding: 0; }
-.legend-link > button { min-width: 22px; min-height: 22px; padding: 2px; }
 /* At the time axis's height both corner toggles have its 24 pixels to
    stand in: no padding above or below them, so each is the glyph's 22 tall
    and clear of the axis's rule above. */

@@ -337,6 +337,18 @@ impl Live {
         idle
     }
 
+    /// The charts `which` picks stopped showing everything: one window of
+    /// several is taking its charts down, and the others' stay. True when
+    /// anything went idle.
+    pub fn unwatch_where(&self, which: impl Fn(u32) -> bool) -> bool {
+        let panes: Vec<u32> = self.by_pane.borrow().keys().copied().filter(|pane| which(*pane)).collect();
+        let mut idle = false;
+        for pane in panes {
+            idle |= self.unwatch(pane);
+        }
+        idle
+    }
+
     /// Tear down every series that is still idle: flush what it holds,
     /// drop the provider's handle, forget it.
     ///

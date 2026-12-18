@@ -65,6 +65,8 @@ const KEYS: &[(&str, Kind)] = &[
     // Whether the panel's Orders tab was left on the open orders or all.
     ("orders_filter", Kind::Bookkeeping),
     ("show_drawing_tools", Kind::Bookkeeping),
+    // Which window was used last, for a command with no window to ask.
+    (crate::windows::LAST_USED, Kind::Bookkeeping),
     // That new charts were taken off the "Default" template seeding put
     // them on: the app's note, done once.
     (crate::templates::UNSEEDED, Kind::Bookkeeping),
@@ -81,6 +83,7 @@ const SHARED: &[&str] = &[
     "ohlc_thickness",
     "coloured_bar_scheme",
     "workspace",
+    "windows",
     "timeframes",
     "indicators",
     "providers",
@@ -102,7 +105,6 @@ const SHARED: &[&str] = &[
     "screenshot_save_file",
     "watchlist_columns",
     "watchlist_sort_",
-    "watchlist_link_",
     "bar_style",
     "chart_session",
     "chart_continuous",
@@ -153,7 +155,7 @@ mod tests {
         assert_eq!(kind("theme"), Kind::Shared);
         assert_eq!(kind("screenshot_folder"), Kind::Local);
         assert_eq!(kind("cooldown.yahoo"), Kind::Bookkeeping);
-        assert_eq!(kind("watchlist_link_3"), Kind::Shared);
+        assert_eq!(kind("watchlist_sort_3"), Kind::Shared);
         assert_eq!(kind("something new"), Kind::Shared);
         // Somebody's own sets of indicators, and which one new charts use.
         assert_eq!(kind("chart_templates"), Kind::Shared);
@@ -181,7 +183,6 @@ mod tests {
         // Keys made by a function, by the prefix the function writes; and
         // the few places that pass along a key somebody else chose.
         let built = [
-            ("link_setting(", "watchlist_link_"),
             ("sort_setting(", "watchlist_sort_"),
             ("cooldown_key(", "cooldown."),
             ("model_setting(", "agent_model."),

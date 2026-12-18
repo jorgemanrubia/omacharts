@@ -519,6 +519,35 @@ const PAGE_LISTS: &str = "lists";
 /// What the band calls the page of lists.
 const LISTS_TITLE: &str = "Watchlists";
 
+/// The gap between the name's row and the + after it, the same as between
+/// the things in the row.
+const BAND_GAP: i32 = 6;
+
+/// Where the band across the top of the rail places what is laid over its
+/// empty header: the + stands `RAIL_ADD_END` from the band's right-hand
+/// end, against the window's corner controls, and the name's row has what
+/// is left before it.
+///
+/// The rail can be narrower than everything wants, at its floor or in a
+/// window a tiling compositor makes narrower than it asks to be. The name
+/// gives way first, to its ellipsis; past that the + steps aside, as a
+/// symbol is added from a section's menu too, so that the name's row, and
+/// the group's dot in it, never reach under the corner controls.
+fn place_in_band(band: &gtk::Overlay, kid: &gtk::Widget, named: &gtk::Widget, add: &gtk::Widget) -> Option<gtk::Allocation> {
+    let (width, height) = (band.width(), band.height());
+    let end = width - crate::ui::window::RAIL_ADD_END;
+    let (named_min, _, _, _) = named.measure(gtk::Orientation::Horizontal, -1);
+    let (add_width, _, _, _) = add.measure(gtk::Orientation::Horizontal, -1);
+    let add_x = end - add_width;
+    let add_fits = add_x - BAND_GAP >= named_min;
+    if kid == add {
+        add.set_child_visible(add_fits);
+        return Some(gtk::Allocation::new(add_x.max(0), 0, add_width, height));
+    }
+    let named_end = if add_fits { add_x } else { end } - BAND_GAP;
+    Some(gtk::Allocation::new(0, 0, named_end.max(named_min), height))
+}
+
 /// What the band's + makes on a list's symbols, and on the page of lists.
 const ADD_TIP: &str = "Add a symbol or a section";
 const NEW_LIST_TIP: &str = "New watchlist";
@@ -586,21 +615,28 @@ impl Watchlist {
         switcher.set_valign(gtk::Align::Center);
         switcher.set_tooltip_text(Some("All watchlists"));
 
-        // Ellipsized at a width that clears the corner controls, instead of
-        // growing under them.
+        // Ellipsized in whatever the band leaves it: the row it is in stops
+        // short of the + and the window's corner controls (see `named`), so
+        // the name gives way before anything in it reaches them, however
+        // narrow the rail.
         let title = gtk::Label::new(None);
         title.add_css_class("rail-title");
         title.set_valign(gtk::Align::Center);
         title.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        title.set_max_width_chars(14);
         title.set_xalign(0.0);
 
         // The button's edge on the rows' edge: a row sits 6px in, Adwaita's
         // sidebar row margin. Down the middle of the band below the 7px the
         // corner controls also step down (see `.window-corner`), which puts
         // the name on the line a chart's own symbol and resolutions are on.
+        //
+        // Given the band up to the + (see `place_in_band`), not its own width
+        // over it: at its own width, a long name in a narrow rail put the
+        // group's dot under the sidebar's toggle. Nothing in it expands, so
+        // it stays packed against the name's end of the band, and the name
+        // is all in it that can give way.
         let named = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        named.set_halign(gtk::Align::Start);
+        named.set_halign(gtk::Align::Fill);
         named.set_valign(gtk::Align::Center);
         named.set_margin_start(6);
         named.set_margin_top(7);
@@ -618,19 +654,22 @@ impl Watchlist {
         add.add_css_class("flat");
         add.add_css_class("rail-add");
         add.set_tooltip_text(Some(ADD_TIP));
-        add.set_halign(gtk::Align::End);
         add.set_valign(gtk::Align::Start);
         add.set_margin_top(crate::theming::CORNER_BUTTON_TOP);
-        add.set_margin_end(crate::ui::window::RAIL_ADD_END);
         // What the + opens takes the keyboard itself. Taken by the button
         // instead, after its click, it would pull the focus straight back out
         // of the box naming a new watchlist, and the box goes when it does.
         add.set_focus_on_click(false);
 
         let band = gtk::Overlay::new();
+        band.add_css_class("rail-band");
         band.set_child(Some(&header));
         band.add_overlay(&named);
         band.add_overlay(&add);
+        {
+            let (named, add) = (named.clone().upcast::<gtk::Widget>(), add.clone().upcast::<gtk::Widget>());
+            band.connect_get_child_position(move |band, kid| place_in_band(band, kid, &named, &add));
+        }
 
         // A column of dashes with no explanation is the same failure as an
         // empty chart, in a quieter voice — so the rail says why, directly
@@ -702,6 +741,7 @@ impl Watchlist {
         pages.set_vexpand(true);
 
         let widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        widget.add_css_class("watchlist-rail");
         widget.set_size_request(248, -1);
         widget.append(&band);
         widget.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
@@ -1277,10 +1317,12 @@ impl Watchlist {
         let keys = gtk::EventControllerKey::new();
         let this = self.clone();
         keys.connect_key_pressed(move |_, key, _, state| {
-            let wanted = gtk::gdk::ModifierType::CONTROL_MASK | gtk::gdk::ModifierType::SHIFT_MASK;
-            if !matches!(key, gtk::gdk::Key::n | gtk::gdk::Key::N)
-                || !state.contains(wanted)
-            {
+            // Exactly Ctrl and Shift: with Alt as well it is New window.
+            use gtk::gdk::ModifierType;
+            let wanted = ModifierType::CONTROL_MASK | ModifierType::SHIFT_MASK;
+            let held = state
+                & (ModifierType::CONTROL_MASK | ModifierType::SHIFT_MASK | ModifierType::ALT_MASK | ModifierType::SUPER_MASK);
+            if !matches!(key, gtk::gdk::Key::n | gtk::gdk::Key::N) || held != wanted {
                 return glib::Propagation::Proceed;
             }
             this.prompt_new_section(&this.list);

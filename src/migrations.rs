@@ -38,7 +38,7 @@ use rusqlite::{params, Connection};
 
 /// How far the migrations go. A database claiming more than this was written
 /// by a newer Omacharts than the one opening it.
-pub const LATEST: i32 = 13;
+pub const LATEST: i32 = 16;
 
 /// How far the market data file's own migrations go.
 pub const MARKET_LATEST: i32 = 6;
@@ -356,7 +356,260 @@ Migration {
     // cache, so nothing to snapshot.
     risky: false,
     step: Step::Rust(market_data_kept_once),
+},
+Migration {
+    version: 14,
+    name: "watchlists link to a group",
+    // Charts had a link mode, and every watchlist drove the Follow charts.
+    // Now a watchlist is linked to one of the numbered link groups, or to
+    // none, and the Follow charts come forward on Group 1: so every list
+    // there is goes on Group 1 too, and what followed a list still follows
+    // it. A list made from now on starts on no group unless something says
+    // otherwise. The rows each list kept from the nine groups before link
+    // modes, which nothing reads any more, go. Nothing a person made is
+    // lost, so nothing to snapshot.
+    risky: false,
+    step: Step::Sql(
+        "ALTER TABLE watchlists ADD COLUMN link_group INTEGER NOT NULL DEFAULT 0;
+         UPDATE watchlists SET link_group = 1;
+         DELETE FROM settings WHERE key LIKE 'watchlist\\_link\\_%' ESCAPE '\\';",
+    ),
+},
+Migration {
+    version: 15,
+    name: "a rail links to a group, not its watchlist",
+    // Version 14 linked each watchlist to a group. The group belongs to the
+    // rail instead, kept with each chartbook beside the list it shows, so
+    // one list can drive a different group in each window. Every
+    // chartbook's rail takes the group of the list it shows, which is what
+    // a click in it moved, and the column goes. Rewrites the stored
+    // arrangement, so a snapshot first.
+    risky: true,
+    step: Step::Rust(rails_link_to_a_group),
+},
+Migration {
+    version: 16,
+    name: "one symbol per window, and each chart linked to it or not",
+    // Link groups, and the link modes before them, go: each window has one
+    // symbol, and a chart is linked to it or not. Follow, any group and
+    // Watchlist are linked; Focus, Pinned and none are not. Each window
+    // starts on the symbol of the focused chart of its chartbook showing
+    // when that chart is linked, else of the first linked chart, else of the
+    // focused chart. The rails' groups and the windows' own titles go: a
+    // window is called by its symbol. With no list of windows written yet,
+    // the one workspace of before becomes window 1, and its row is left for
+    // an older build. Rewrites the stored arrangement, so a snapshot first.
+    risky: true,
+    step: Step::Rust(one_symbol_per_window),
 }];
+
+/// Version 16: see its entry. Linked charts that showed something else than
+/// the window's symbol show it from now on, which is said in the log.
+fn one_symbol_per_window(tx: &Connection) -> rusqlite::Result<()> {
+    use serde_json::{json, Value};
+    // Whether a chart written by any version before this one is linked.
+    fn truthy(link: &Value) -> bool {
+        match link {
+            Value::Bool(linked) => *linked,
+            Value::Number(n) => n.as_f64().is_some_and(|n| n >= 1.0),
+            Value::String(word) => {
+                let word = word.trim().to_ascii_lowercase();
+                match word.as_str() {
+                    "follow" | "watchlist" => true,
+                    other => other.strip_prefix("group").unwrap_or(other).trim().parse::<u32>().is_ok_and(|n| n >= 1),
+                }
+            }
+            _ => false,
+        }
+    }
+    fn linked(pane: &Value) -> bool {
+        match (pane.get("linked").filter(|v| !v.is_null()), pane.get("link").filter(|v| !v.is_null())) {
+            (Some(linked), _) => truthy(linked),
+            (None, Some(link)) => truthy(link),
+            // A chart with neither was on no group and in Focus mode alike.
+            (None, None) => false,
+        }
+    }
+    fn shown(pane: &Value) -> Option<(String, Option<String>)> {
+        let symbol = pane["symbol"].as_str().filter(|symbol| !symbol.is_empty())?;
+        Some((symbol.to_string(), pane["suffix"].as_str().map(String::from)))
+    }
+    // One window's entry, brought forward. How many linked charts now show
+    // the window's symbol in place of their own.
+    fn forward(entry: &mut Value) -> usize {
+        if let Some(fields) = entry.as_object_mut() {
+            fields.remove("title");
+        }
+        let workspace = &mut entry["workspace"];
+        let mut books: Vec<&mut Value> = match workspace.get("books").is_some() {
+            true => workspace["books"].as_array_mut().map(|books| books.iter_mut().collect()).unwrap_or_default(),
+            false if workspace.is_object() => vec![workspace],
+            false => Vec::new(),
+        };
+        for book in books.iter_mut().filter(|book| book.is_object()) {
+            if let Some(fields) = book.as_object_mut() {
+                fields.remove("rail_link");
+            }
+            for pane in book.get_mut("panes").and_then(Value::as_array_mut).into_iter().flatten() {
+                let Some(fields) = pane.as_object_mut() else { continue };
+                let was = linked(&Value::Object(fields.clone()));
+                fields.remove("link");
+                fields.insert("linked".to_string(), json!(was));
+            }
+        }
+        let active = entry["workspace"]["active"].as_u64().unwrap_or(0) as usize;
+        let books: Vec<Value> = match entry["workspace"]["books"].as_array() {
+            Some(books) => books.clone(),
+            None if entry["workspace"].is_object() => vec![entry["workspace"].clone()],
+            None => Vec::new(),
+        };
+        let focused = books.get(active.min(books.len().saturating_sub(1))).and_then(|book| {
+            let panes = book["panes"].as_array()?;
+            panes.iter().find(|pane| pane["id"].as_u64() == book["focused"].as_u64()).or_else(|| panes.first()).cloned()
+        });
+        let all = || books.iter().flat_map(|book| book["panes"].as_array().cloned().unwrap_or_default());
+        let symbol = match entry["symbol"].as_str().filter(|symbol| !symbol.is_empty()) {
+            Some(symbol) => Some((symbol.to_string(), entry["suffix"].as_str().map(String::from))),
+            None => focused
+                .as_ref()
+                .filter(|pane| linked(pane))
+                .and_then(shown)
+                .or_else(|| all().filter(linked).find_map(|pane| shown(&pane)))
+                .or_else(|| focused.as_ref().and_then(shown)),
+        };
+        let Some((symbol, suffix)) = symbol else { return 0 };
+        entry["symbol"] = json!(symbol);
+        entry["suffix"] = json!(suffix);
+        // Every linked chart shows the window's symbol from now on.
+        let mut moved = 0;
+        let workspace = &mut entry["workspace"];
+        let books: Vec<&mut Value> = match workspace.get("books").is_some() {
+            true => workspace["books"].as_array_mut().map(|books| books.iter_mut().collect()).unwrap_or_default(),
+            false if workspace.is_object() => vec![workspace],
+            false => Vec::new(),
+        };
+        for book in books {
+            for pane in book.get_mut("panes").and_then(Value::as_array_mut).into_iter().flatten() {
+                if pane["linked"] != json!(true) || shown(pane) == Some((symbol.clone(), suffix.clone())) {
+                    continue;
+                }
+                pane["symbol"] = json!(symbol);
+                pane["suffix"] = json!(suffix);
+                // What it traded goes with what it charted.
+                if let Some(fields) = pane.as_object_mut() {
+                    fields.remove("trading_symbol");
+                    fields.remove("trading_suffix");
+                }
+                moved += 1;
+            }
+        }
+        moved
+    }
+    let read = |key: &str| -> rusqlite::Result<Option<String>> {
+        match tx.query_row("SELECT value FROM main.settings WHERE key = ?1", [key], |row| row.get(0)) {
+            Ok(value) => Ok(Some(value)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(error) => Err(error),
+        }
+    };
+    let mut windows = match read("windows")? {
+        Some(json) => match serde_json::from_str::<Value>(&json) {
+            Ok(windows @ Value::Array(_)) => windows,
+            // A list nobody can read is left for the app, which reads it as
+            // no windows at all.
+            _ => return Ok(()),
+        },
+        None => match read("workspace")?.and_then(|json| serde_json::from_str::<Value>(&json).ok()) {
+            Some(workspace) if workspace.is_object() => json!([{ "id": 1, "workspace": workspace }]),
+            _ => return Ok(()),
+        },
+    };
+    let mut moved = Vec::new();
+    for entry in windows.as_array_mut().into_iter().flatten().filter(|entry| entry.is_object()) {
+        let charts = forward(entry);
+        if charts > 0 {
+            let name = entry["symbol"].as_str().unwrap_or_default().to_string();
+            moved.push(format!("{charts} in the {name} window"));
+        }
+    }
+    tx.execute(
+        "INSERT INTO main.settings (key, value) VALUES ('windows', ?1)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        [windows.to_string()],
+    )?;
+    if !moved.is_empty() {
+        let said = format!(
+            "Linked charts now show their window's symbol: {} changed to it, linked across chartbooks that showed different symbols",
+            moved.join(", ")
+        );
+        eprintln!("omacharts: {said}");
+        omacharts_engine::log::add(omacharts_engine::log::Entry::info("Settings", said));
+    }
+    Ok(())
+}
+
+/// Version 15: every stored chartbook, in every window and in the one
+/// workspace of the builds before several windows, gets `rail_link`, the
+/// group of the watchlist its rail shows: its own `watchlist`, or for a book
+/// written before it kept one, the list the rail last showed, or the
+/// default list. A book already carrying one keeps it, and an arrangement
+/// that cannot be read is left as it is. Then `watchlists.link_group` goes.
+fn rails_link_to_a_group(tx: &Connection) -> rusqlite::Result<()> {
+    use serde_json::{json, Value};
+    let groups: std::collections::HashMap<i64, i64> = tx
+        .prepare("SELECT id, link_group FROM main.watchlists")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let read = |key: &str| -> rusqlite::Result<Option<String>> {
+        match tx.query_row("SELECT value FROM main.settings WHERE key = ?1", [key], |row| row.get(0)) {
+            Ok(value) => Ok(Some(value)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(error) => Err(error),
+        }
+    };
+    let shown_last = read("active_watchlist")?.and_then(|id| id.trim().parse::<i64>().ok());
+    // The default list is 1, and a list that has gone reads as it does.
+    let group_of = |book: &Value| -> i64 {
+        let list = book["watchlist"].as_i64().or(shown_last).unwrap_or(1);
+        groups.get(&list).or_else(|| groups.get(&1)).copied().unwrap_or(1)
+    };
+    let give = |workspace: &mut Value| -> bool {
+        let books: Vec<&mut Value> = match workspace.get("books").is_some() {
+            true => match workspace["books"].as_array_mut() {
+                Some(books) => books.iter_mut().collect(),
+                None => Vec::new(),
+            },
+            false => vec![workspace],
+        };
+        let mut any = false;
+        for book in books.into_iter().filter(|book| book.is_object() && book.get("rail_link").is_none()) {
+            book["rail_link"] = json!(group_of(book));
+            any = true;
+        }
+        any
+    };
+    let write = |key: &str, value: &Value| {
+        tx.execute("UPDATE main.settings SET value = ?2 WHERE key = ?1", params![key, value.to_string()])
+    };
+    if let Some(mut windows) = read("windows")?.and_then(|json| serde_json::from_str::<Value>(&json).ok()) {
+        let mut any = false;
+        for entry in windows.as_array_mut().into_iter().flatten() {
+            if entry["workspace"].is_object() {
+                any |= give(&mut entry["workspace"]);
+            }
+        }
+        if any {
+            write("windows", &windows)?;
+        }
+    }
+    if let Some(mut workspace) = read("workspace")?.and_then(|json| serde_json::from_str::<Value>(&json).ok())
+        && workspace.is_object()
+        && give(&mut workspace)
+    {
+        write("workspace", &workspace)?;
+    }
+    tx.execute_batch("ALTER TABLE main.watchlists DROP COLUMN link_group;")
+}
 
 /// Version 12: every market data row kept under one login's feed,
 /// `<kind>@<login>:<symbol>`, moves to `<kind>:<symbol>`; where a row is
@@ -998,6 +1251,158 @@ mod tests {
         // And from version 8, Yahoo after it, where it was implied.
         assert_eq!(migrated(Some("tos")).as_deref(), Some(r#"["tos","yahoo"]"#));
         assert_eq!(migrated(Some("a\"b")).as_deref(), Some(r#"["a\"b","yahoo"]"#));
+    }
+
+    /// Every watchlist there was goes on Group 1, where the Follow charts
+    /// come forward to, so what followed a list still follows it; one made
+    /// afterwards starts on no group. The rows the nine groups left go,
+    /// and nothing else that merely looks like them.
+    #[test]
+    fn every_watchlist_comes_forward_on_group_one() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute("ATTACH ':memory:' AS market", []).unwrap();
+        apply(&conn, MARKET, MARKET_MIGRATIONS, MARKET_LATEST, None).unwrap();
+        apply(&conn, "main", &MIGRATIONS[..13], 13, None).unwrap();
+        conn.execute("INSERT INTO watchlists (id, name, position) VALUES (7, 'FX', 1)", []).unwrap();
+        for (key, value) in [("watchlist_link_7", "3"), ("watchlist_link_1", "0"), ("watchlistXlinkY", "keep")] {
+            conn.execute("INSERT INTO settings (key, value) VALUES (?1, ?2)", [key, value]).unwrap();
+        }
+        apply(&conn, "main", &MIGRATIONS[..14], 14, None).unwrap();
+        let groups: Vec<(i64, i64)> = conn
+            .prepare("SELECT id, link_group FROM watchlists ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(groups, vec![(1, 1), (7, 1)]);
+        let left: Vec<String> = conn
+            .prepare("SELECT key FROM settings ORDER BY key")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(left, vec!["watchlistXlinkY"]);
+        conn.execute("INSERT INTO watchlists (name, position) VALUES ('New', 2)", []).unwrap();
+        let fresh: i64 =
+            conn.query_row("SELECT link_group FROM watchlists WHERE name = 'New'", [], |r| r.get(0)).unwrap();
+        assert_eq!(fresh, 0);
+    }
+
+    /// Every chartbook's rail takes the group of the list it shows, in every
+    /// window and in the one workspace of before; one written with a group
+    /// of its own keeps it, and the column goes.
+    #[test]
+    fn every_rail_takes_the_group_of_the_list_it_shows() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute("ATTACH ':memory:' AS market", []).unwrap();
+        apply(&conn, MARKET, MARKET_MIGRATIONS, MARKET_LATEST, None).unwrap();
+        apply(&conn, "main", &MIGRATIONS[..14], 14, None).unwrap();
+        conn.execute("INSERT INTO watchlists (id, name, position, link_group) VALUES (7, 'FX', 1, 3)", []).unwrap();
+        conn.execute("INSERT INTO watchlists (id, name, position, link_group) VALUES (8, 'Off', 2, 0)", []).unwrap();
+        let windows = r#"[{"id": 1, "workspace": {"books": [
+            {"watchlist": 7, "panes": []}, {"watchlist": 8, "panes": []}, {"panes": []},
+            {"watchlist": 7, "rail_link": 5, "panes": []}, {"watchlist": 99, "panes": []}
+        ], "active": 0}}, {"id": 2, "workspace": null}]"#;
+        let workspace = r#"{"books": [{"watchlist": 8, "panes": []}], "active": 0}"#;
+        for (key, value) in [("windows", windows), ("workspace", workspace), ("active_watchlist", "7"), ("other", "keep")] {
+            conn.execute("INSERT INTO settings (key, value) VALUES (?1, ?2)", [key, value]).unwrap();
+        }
+        apply(&conn, "main", &MIGRATIONS[..15], 15, None).unwrap();
+        let read = |key: &str| -> serde_json::Value {
+            let json: String = conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).unwrap();
+            serde_json::from_str(&json).unwrap()
+        };
+        let rails: Vec<serde_json::Value> =
+            read("windows")[0]["workspace"]["books"].as_array().unwrap().iter().map(|book| book["rail_link"].clone()).collect();
+        // FX's 3, Off's none, the list shown last for a book with none of its
+        // own, its own kept, and the default's for a list that has gone.
+        assert_eq!(rails, [3, 0, 3, 5, 1]);
+        assert!(read("windows")[1]["workspace"].is_null(), "a window with nothing written stays so");
+        assert_eq!(read("workspace")["books"][0]["rail_link"], 0);
+        assert!(conn.prepare("SELECT link_group FROM watchlists").is_err(), "the column is gone");
+    }
+
+    /// The settings at version 15 with `settings` written, carried to 16.
+    fn at_sixteen(settings: &[(&str, &str)]) -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute("ATTACH ':memory:' AS market", []).unwrap();
+        apply(&conn, MARKET, MARKET_MIGRATIONS, MARKET_LATEST, None).unwrap();
+        apply(&conn, "main", &MIGRATIONS[..15], 15, None).unwrap();
+        for (key, value) in settings {
+            conn.execute("INSERT INTO settings (key, value) VALUES (?1, ?2)", [key, value]).unwrap();
+        }
+        apply(&conn, "main", MIGRATIONS, 16, None).unwrap();
+        conn
+    }
+
+    fn setting(conn: &Connection, key: &str) -> serde_json::Value {
+        let json: String = conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).unwrap();
+        serde_json::from_str(&json).unwrap()
+    }
+
+    /// From main's link modes: Follow is linked, Focus and Pinned are not.
+    /// The one workspace of before becomes window 1, on its focused chart's
+    /// symbol when that is linked, and its own row is left as it was.
+    #[test]
+    fn the_link_modes_come_forward_linked_or_not() {
+        let workspace = r#"{"books": [
+            {"focused": 2, "rail_link": 1, "panes": [
+                {"id": 1, "symbol": "NQ", "link": "follow", "trading_symbol": "MNQ"},
+                {"id": 2, "symbol": "ES", "link": "follow"},
+                {"id": 3, "symbol": "SPY", "link": "pinned"}
+            ]},
+            {"focused": 4, "panes": [{"id": 4, "symbol": "CL", "link": "focus"}, {"id": 5, "symbol": "GC", "link": "follow"}]}
+        ], "active": 0}"#;
+        let conn = at_sixteen(&[("workspace", workspace)]);
+        let windows = setting(&conn, "windows");
+        let window = &windows[0];
+        assert_eq!(window["id"], 1);
+        assert_eq!((window["symbol"].as_str(), window["suffix"].as_str()), (Some("ES"), None));
+        let books = window["workspace"]["books"].as_array().unwrap();
+        assert!(books.iter().all(|book| book.get("rail_link").is_none()), "the rails' groups go");
+        let charts: Vec<(bool, &str)> = books
+            .iter()
+            .flat_map(|book| book["panes"].as_array().unwrap())
+            .map(|pane| (pane["linked"].as_bool().unwrap(), pane["symbol"].as_str().unwrap()))
+            .collect();
+        // The linked ones all show the window's symbol, across both books.
+        assert_eq!(charts, [(true, "ES"), (true, "ES"), (false, "SPY"), (false, "CL"), (true, "ES")]);
+        assert!(books[0]["panes"][0].get("trading_symbol").is_none(), "what it traded went with NQ");
+        assert!(books.iter().flat_map(|book| book["panes"].as_array().unwrap()).all(|pane| pane.get("link").is_none()));
+        assert_eq!(setting(&conn, "workspace")["books"][0]["panes"][0]["link"], "follow", "the old row left for an older build");
+    }
+
+    /// From this branch's groups: any group or Watchlist is linked, none is
+    /// not. A window's own title goes; a window whose focused chart is not
+    /// linked starts on the first linked one, and one with no linked chart
+    /// on its focused chart's.
+    #[test]
+    fn the_link_groups_come_forward_linked_or_not() {
+        let windows = r#"[
+            {"id": 1, "title": "Metals", "workspace": {"books": [
+                {"focused": 1, "rail_link": 2, "panes": [{"id": 1, "symbol": "SPY", "link": 0}, {"id": 2, "symbol": "GC", "link": 3}]},
+                {"focused": 3, "panes": [{"id": 3, "symbol": "SI", "link": "watchlist"}]}
+            ], "active": 0}},
+            {"id": 2, "workspace": {"books": [{"focused": 7, "panes": [{"id": 7, "symbol": "SAP", "suffix": "DE", "link": 0}]}], "active": 0}},
+            {"id": 3, "workspace": null}
+        ]"#;
+        let conn = at_sixteen(&[("windows", windows)]);
+        let windows = setting(&conn, "windows");
+        assert!(windows[0].get("title").is_none(), "no title of its own any more");
+        assert_eq!(windows[0]["symbol"], "GC");
+        let panes: Vec<(bool, &str)> = windows[0]["workspace"]["books"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|book| book["panes"].as_array().unwrap())
+            .map(|pane| (pane["linked"].as_bool().unwrap(), pane["symbol"].as_str().unwrap()))
+            .collect();
+        assert_eq!(panes, [(false, "SPY"), (true, "GC"), (true, "GC")]);
+        assert_eq!((windows[1]["symbol"].as_str(), windows[1]["suffix"].as_str()), (Some("SAP"), Some("DE")));
+        assert_eq!(windows[1]["workspace"]["books"][0]["panes"][0]["linked"], false);
+        assert!(windows[2]["workspace"].is_null());
     }
 
     /// A header somebody chose gets the account where the note on it sat,

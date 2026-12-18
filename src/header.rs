@@ -106,11 +106,12 @@ pub enum Part {
     Title,
     /// The gear that opens the chart's settings.
     Settings,
-    /// The corner that grows the chart to fill the window, with a second
-    /// chart on screen.
-    Maximize,
-    /// The chain that says what the watchlist does to the chart.
+    /// The infinity sign that says whether the chart is linked to the
+    /// window's symbol.
     Link,
+    /// The corner that grows the chart to fill the window, with a second
+    /// chart on screen: last, at the chart's very corner.
+    Maximize,
 }
 
 impl Part {
@@ -130,8 +131,8 @@ impl Part {
         Part::Total,
         Part::Stripe,
         Part::Settings,
-        Part::Maximize,
         Part::Link,
+        Part::Maximize,
     ];
 
     /// The section it is in until somebody places it, or `None` for a part
@@ -213,7 +214,7 @@ impl Part {
             Part::Title => "Chart title",
             Part::Settings => "Chart settings",
             Part::Maximize => "Maximize",
-            Part::Link => "Watchlist link",
+            Part::Link => "Link",
         }
     }
 }
@@ -438,7 +439,21 @@ pub fn load(store: &Store) -> Header {
         header.right.insert(0, Part::Account);
     }
     gain(&mut header, &known(store));
+    maximize_last(&mut header);
     header
+}
+
+/// Maximize is the chart's very corner. Builds before stood the link after
+/// it, and every header they wrote out has the two together in that order:
+/// read back, they swap, so that the link sits inside the corner as it does
+/// now. The two anywhere else are where somebody put them.
+fn maximize_last(header: &mut Header) {
+    for section in Section::ALL {
+        let parts = header.section_mut(section);
+        if let Some(at) = parts.windows(2).position(|pair| pair == [Part::Maximize, Part::Link]) {
+            parts.swap(at, at + 1);
+        }
+    }
 }
 
 /// The parts the build that last saved the header knew; none of those in
@@ -542,7 +557,7 @@ mod tests {
         assert!(!header.contains(Part::Stripe));
         assert_eq!(
             header.right,
-            vec![Part::Account, Part::DayPnl, Part::Trade, Part::Size, Part::OrderTemplate, Part::Position, Part::Total, Part::Settings, Part::Maximize, Part::Link]
+            vec![Part::Account, Part::DayPnl, Part::Trade, Part::Size, Part::OrderTemplate, Part::Position, Part::Total, Part::Settings, Part::Link, Part::Maximize]
         );
     }
 
@@ -560,7 +575,7 @@ mod tests {
         store.set_setting(SETTING, "symbol,feed,resolution,account");
         let kept = load(&store);
         assert_eq!(kept.left, vec![Part::Symbol, Part::Feed, Part::Resolution, Part::Account]);
-        assert_eq!(kept.right, vec![Part::DayPnl, Part::Trade, Part::Size, Part::OrderTemplate, Part::Settings, Part::Maximize, Part::Link]);
+        assert_eq!(kept.right, vec![Part::DayPnl, Part::Trade, Part::Size, Part::OrderTemplate, Part::Settings, Part::Link, Part::Maximize]);
         store.set_setting(SETTING, "feed,symbol,resolution,account");
         store.set_setting(RIGHT_SETTING, "trade,day_pnl,size,settings,maximize,link");
         assert_eq!(load(&store).left, vec![Part::Feed, Part::Symbol, Part::Resolution, Part::Account], "a right of its own");
@@ -624,14 +639,14 @@ mod tests {
         assert_eq!(load(&store), Header::standard());
         assert_eq!(
             load(&store).right,
-            vec![Part::Account, Part::DayPnl, Part::Trade, Part::Size, Part::OrderTemplate, Part::Position, Part::Total, Part::Settings, Part::Maximize, Part::Link]
+            vec![Part::Account, Part::DayPnl, Part::Trade, Part::Size, Part::OrderTemplate, Part::Position, Part::Total, Part::Settings, Part::Link, Part::Maximize]
         );
         store.remove_setting(CENTER_SETTING);
         assert_eq!(load(&store), Header::standard());
 
         store.set_setting(RIGHT_SETTING, "day_pnl,account,trade,size,settings,maximize,link");
         let kept = load(&store);
-        assert_eq!(kept.right, vec![Part::DayPnl, Part::Account, Part::Trade, Part::Size, Part::OrderTemplate, Part::Settings, Part::Maximize, Part::Link]);
+        assert_eq!(kept.right, vec![Part::DayPnl, Part::Account, Part::Trade, Part::Size, Part::OrderTemplate, Part::Settings, Part::Link, Part::Maximize]);
         assert!(!kept.contains(Part::Position), "a right of its own");
 
         store.set_setting(RIGHT_SETTING, "account,day_pnl,trade,size,settings,maximize,link");
@@ -659,7 +674,7 @@ mod tests {
         store.set_setting(RIGHT_SETTING, "account,day_pnl,size,settings,maximize,link");
         assert_eq!(
             load(&store).right,
-            vec![Part::Account, Part::DayPnl, Part::Size, Part::OrderTemplate, Part::Settings, Part::Maximize, Part::Link]
+            vec![Part::Account, Part::DayPnl, Part::Size, Part::OrderTemplate, Part::Settings, Part::Link, Part::Maximize]
         );
         store.set_setting(RIGHT_SETTING, "position,trade,size,link");
         assert_eq!(
@@ -744,7 +759,7 @@ mod tests {
             Header {
                 left: vec![Part::Change, Part::Symbol, Part::Account],
                 center: vec![Part::Title],
-                right: vec![Part::DayPnl, Part::Trade, Part::Size, Part::OrderTemplate, Part::Position, Part::Total, Part::Settings, Part::Maximize, Part::Link],
+                right: vec![Part::DayPnl, Part::Trade, Part::Size, Part::OrderTemplate, Part::Position, Part::Total, Part::Settings, Part::Link, Part::Maximize],
             }
         );
         store.set_setting(SETTING, "none");
@@ -757,7 +772,7 @@ mod tests {
     /// shown once, in the first of them.
     #[test]
     fn a_part_is_in_the_header_once() {
-        let corner = vec![Part::Account, Part::DayPnl, Part::Trade, Part::Size, Part::OrderTemplate, Part::Position, Part::Total, Part::Settings, Part::Maximize, Part::Link];
+        let corner = vec![Part::Account, Part::DayPnl, Part::Trade, Part::Size, Part::OrderTemplate, Part::Position, Part::Total, Part::Settings, Part::Link, Part::Maximize];
         let mut header = Header::standard();
         header.set(Section::Left, vec![Part::Symbol, Part::Stripe]);
         assert_eq!(header, Header { left: vec![Part::Symbol, Part::Stripe], center: vec![Part::Title], right: corner.clone() });

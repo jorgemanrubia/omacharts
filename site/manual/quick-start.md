@@ -82,12 +82,12 @@ crop: 0,0,2000,1440, resized to 1600 wide
 -->
 {% include figure.html src="/assets/manual/quick-start/split.jpg" alt="Two NVDA charts stacked, the daily above the hourly, with the focus ring on the hourly" caption="NVDA daily above NVDA hourly, with the focus ring on the hourly." %}
 
-Press <kbd>↓</kbd>. The hourly chart, the focused one, moves to the next
-symbol in the watchlist, AAPL, and the daily stays on NVDA. <kbd>↑</kbd>
-brings it back. New charts are Focus charts, which change with the watchlist
-only while focused. Make both Follow, with <kbd>Ctrl</kbd> + <kbd>L</kbd> on
-each, and they change together; a Pinned chart never changes. See
-[Linking charts to the watchlist](/manual/watchlists/#linking-charts-to-the-watchlist).
+Press <kbd>↓</kbd>. Both charts move to the next symbol in the watchlist,
+AAPL, each at its own resolution, and <kbd>↑</kbd> brings them back. Both
+are linked to the window's symbol, which is what a click in the sidebar
+sets; the bright infinity sign in each chart's top-right corner says so.
+<kbd>Ctrl</kbd> + <kbd>L</kbd> unlinks the focused chart, and from then on it
+changes only when you change it. See [Linking](/manual/watchlists/#linking).
 
 ## 6. Add an indicator
 

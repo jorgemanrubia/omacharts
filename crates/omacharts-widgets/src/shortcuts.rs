@@ -53,7 +53,7 @@ pub const BINDINGS: &[Binding] = &[
     global("win.watchlist", &["<Ctrl><Shift>b"]),
     global("win.preferences", &["<Ctrl>comma"]),
     // M for messages, shown and hidden: Ctrl+M on its own maximizes a
-    // chart, and Ctrl+Shift+L was the previous link mode's already.
+    // chart, and Ctrl+L is linking.
     global("win.log", &["<Ctrl><Shift>m"]),
     global("chart.indicators", &["<Ctrl>i"]),
     // A letter, because Shift and punctuation together is a trap. GTK
@@ -128,6 +128,10 @@ pub const BINDINGS: &[Binding] = &[
     global("chart.maximize", &["<Ctrl>m"]),
     global("win.new-chartbook", &["<Ctrl>n"]),
     global("win.rename-chartbook", &["<Ctrl><Shift>r"]),
+    // A window is the chartbook's bigger sibling, so its key is the
+    // chartbook's with every modifier: Ctrl+N, with Alt and Shift as well.
+    // Closing one is the desktop's own key.
+    global("win.new-window", &["<Ctrl><Alt><Shift>n"]),
     // Everything that arranges charts is on Ctrl+Alt, which is where the
     // rest of "go to another chart" already lives: Ctrl+Alt and an arrow
     // walks the chartbooks and the symbols. It moved there when Ctrl+C,
@@ -154,6 +158,9 @@ pub const BINDINGS: &[Binding] = &[
     careful("chart.buy-market", &["<Ctrl>b"]),
     careful("chart.sell-market", &["<Ctrl>s"]),
     careful("chart.go-flat", &["<Ctrl>f"]),
+    // Linking the focused chart: the window's key controller handles it, so
+    // a label being typed keeps Ctrl+L.
+    careful("chart.linked", &["<Ctrl>l"]),
 ];
 
 /// The keys no action owns, for saying so where somebody is looking.
@@ -422,7 +429,7 @@ mod tests {
         });
     }
 
-    /// Screenshots went on Ctrl+O, and link modes on Ctrl+L, so that Ctrl+P
+    /// Screenshots went on Ctrl+O, and linking on Ctrl+L, so that Ctrl+P
     /// is free for a command palette.
     #[test]
     fn ctrl_p_is_left_for_a_command_palette() {

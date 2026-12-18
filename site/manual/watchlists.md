@@ -6,10 +6,9 @@ nav_order: 22
 ---
 
 A watchlist is a list of symbols in the sidebar, on the right of the window.
-Click a symbol, or step to it with an arrow key, and the charts linked to the
-list show it. Each [chartbook](/manual/chartbooks/) shows one watchlist. Which
-charts a click moves depends on each chart's
-[link mode](#linking-charts-to-the-watchlist).
+Click a symbol, or step to it with an arrow key, and it becomes the window's
+symbol: every [linked](#linking) chart in the window shows it. Each
+[chartbook](/manual/chartbooks/) shows one watchlist.
 
 <!-- regenerate:
 theme: tokyo-night
@@ -165,60 +164,49 @@ From anywhere:
 
 | Key | Does |
 |---|---|
-| <kbd>↑</kbd> <kbd>↓</kbd> / <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>↑</kbd> <kbd>↓</kbd> | Over a chart, the previous or next symbol in the list, without going to the sidebar. It puts the symbol on the focused chart, as typing it would ([Link modes](#link-modes)). On a pinned chart it steps the sidebar instead, as a click there would. A selected drawing takes <kbd>↑</kbd> <kbd>↓</kbd> first, to nudge it. |
+| <kbd>↑</kbd> <kbd>↓</kbd> / <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>↑</kbd> <kbd>↓</kbd> | Over a chart, the previous or next symbol in the list, without going to the sidebar. It puts the symbol on the focused chart, as typing it would, and so, on a linked chart, on every [linked](#linking) chart in the window. A selected drawing takes <kbd>↑</kbd> <kbd>↓</kbd> first, to nudge it. |
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>1</kbd> … <kbd>9</kbd> | Shows watchlist N, counting down the page of watchlists, on the number row whatever your layout prints there. |
 
-## Linking charts to the watchlist
+## Linking
 
-A link mode is a chart's setting for what a click in the watchlist does to
-it. Each chart has its own. Every chart starts as **Focus**.
+Each window has one symbol, and each chart is **Linked** or **Unlinked**.
+Every linked chart shows the window's symbol, in every chartbook of the
+window, the ones not on screen too. The window is titled by it. An unlinked
+chart changes only when you change that chart.
 
 <!-- regenerate:
 theme: tokyo-night
 window: 2560x1440 @2, bin/headless-window (HOME sandboxed)
 state:
   (the state of the first picture in Chartbooks, then)
-  omacharts chart set --chart pos:0 --link follow
-  omacharts chart set --chart pos:2 --link follow
-  click 915 23                    # the 1h chart's chain
-  click 857 140                   # Pinned
-  omacharts chart set --chart pos:1 --symbol SPY
+  omacharts chart set --chart pos:1 --symbol SPY --link off
   click 1045 112                  # AMD in the sidebar
   move 760 520                    # the pointer on the 15m chart
 capture: bin/headless-window shot linked.png, then magick -resize 2000x -quality 88
 crop: none
 -->
-{% include figure.html src="/assets/manual/linking/follow-and-pinned.jpg" alt="The Semis chartbook after a click on AMD: the daily and 15-minute charts show AMD, the pinned hourly chart still shows SPY, and the pointer on the 15-minute chart draws a matching line on the daily chart" caption="After a click on AMD in the sidebar. The two Follow charts show AMD; the pinned chart still shows SPY." %}
+{% include figure.html src="/assets/manual/linking/follow-and-pinned.jpg" alt="The Semis chartbook after a click on AMD: the daily and 15-minute charts show AMD, the unlinked hourly chart still shows SPY, and the pointer on the 15-minute chart draws a matching line on the daily chart" caption="After a click on AMD in the sidebar. The two linked charts show AMD; the unlinked chart still shows SPY." %}
 
-### Link modes
+A click in any sidebar of the window sets the window's symbol, and so do the
+[symbol search](/manual/symbols/) and a symbol typed on a linked chart,
+<kbd>↑</kbd> <kbd>↓</kbd> over a linked chart, and a command. Every linked
+chart in the window follows. The resolution, indicators and everything else
+stay each chart's own. Other windows are never touched: each has a symbol of
+its own, so an ES window and an NQ window stay apart with nothing to set up.
 
-| Mode | A click in the watchlist | A symbol typed on the chart |
-|---|---|---|
-| **Focus** | Moves it while it is the focused chart. | Moves it alone. |
-| **Follow** | Always moves it. The Follow charts all show one symbol. | Moves it and every other Follow chart. |
-| **Pinned** | Never moves it, focused or not. | Moves it alone. |
+- Linking a chart gives the window that chart's symbol, and the other
+  linked charts follow it. **Link all charts** does the same with the
+  focused chart.
+- Unlinking a chart moves nothing.
+- In a window with no linked chart, a click in a sidebar changes the
+  focused chart, and only it.
 
-**Follow** from the chain or the chart menu puts this chart's symbol on every
-other Follow chart and highlights it in the watchlist. Switching to Follow with <kbd>Ctrl</kbd> +
-<kbd>L</kbd> works the other way round. The chart takes the symbol the other
-Follow charts show. Nothing moves when:
+### Linking a chart
 
-- Leaving Follow. The charts still following keep what they had.
-- Setting the mode a chart is already in.
-- Following from a chart with no symbol. The Follow charts keep what they
-  were showing.
-
-When the focused chart is pinned and no chart follows, a click in the sidebar,
-or an arrow key over the chart, moves nothing. The pin on that chart lights for
-a moment and the sidebar's highlight goes back to the symbol the chart shows.
-
-A click in a watchlist moves charts in its own chartbook only.
-
-### Choosing a link mode
-
-The chain in a chart's top-right corner shows the mode. One link is Focus,
-two links are Follow and a pin is Pinned. Focus is drawn dim, Follow and
-Pinned in the theme's accent colour.
+A chart shows an infinity sign, ∞, in its top-right corner while the
+pointer is over it, in the light colour of the icons beside it: bright when
+the chart is linked, very dim when it is not. The sidebar has none: every
+sidebar of the window sets the window's symbol.
 
 <!-- regenerate:
 theme: tokyo-night
@@ -229,26 +217,37 @@ state:
   omacharts chart split horizontal
   omacharts chart set --chart pos:1 --resolution 1D
   omacharts chart focus pos:0
-  move 415 24
-  click 415 23                    # the 1h chart's chain (left chart, so the menu opens over the chart beside it, not the sidebar)
-  move 400 64                     # over the Focus row
+  right-click 600 400             # the chart menu on the 1h chart
 capture: bin/headless-window shot chain.png
 crop: 0,0,1120,370
 -->
-{% include figure.html src="/assets/manual/linking/chain-menu.png" alt="The chain's menu on the hourly chart: Focus, Follows watchlist while focused, ticked; Follow, Always follows watchlist; Pinned, Never follows watchlist" caption="The chain's menu, open on a Focus chart." %}
+{% include figure.html src="/assets/manual/linking/chain-menu.png" alt="The chart menu on the hourly chart, with Linked checked" caption="The chart menu, with Linked checked." %}
 
 | Where | How |
 |---|---|
-| The chain | Click it for **Focus**, **Follow** and **Pinned**, the current one ticked. Clicking another chart's chain focuses that chart first. |
-| The chart menu | Right-click the chart › **Watchlist** › **Focus**, **Follow**, **Pinned** ([Charts](/manual/charts/)). |
-| <kbd>Ctrl</kbd> + <kbd>L</kbd> | Moves the focused chart to its next mode: Focus, Follow, Pinned and round to Focus. |
-| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>L</kbd> | The same, the other way round. |
+| The infinity sign | Click it to link or unlink the chart. |
+| The chart menu | Right-click the chart › **Linked** ([Charts](/manual/charts/)). |
+| <kbd>Ctrl</kbd> + <kbd>L</kbd> | Links or unlinks the focused chart. |
+| The chartbook's tab | Right-click › **Link all charts** or **Unlink all charts** in the chartbook ([Chartbooks](/manual/chartbooks/#linking-every-chart-in-a-chartbook)). |
+| The main menu | **Windows** › **Link all charts** or **Unlink all charts**, in every chartbook of the window ([The window](/manual/window/#several-windows)). |
 
-The chain appears once there is a second chart. With one chart, Focus and
-Follow do the same thing. A lone chart shows the chain only while it is
-pinned.
+### New charts and new chartbooks
+
+A new chart is linked and shows the window's symbol: a split, a new
+chartbook's chart, or a chart a
+[chartbook template](/manual/chartbook-templates/) adds. A watchlist has
+nothing to do with linking, so making one, or showing another in the
+sidebar, links nothing.
+
+### Charts from earlier versions
+
+Earlier versions gave each chart a link mode, Focus, Follow or Pinned. The
+first launch of this version links every Follow chart and unlinks Focus and
+Pinned ones. Each window's symbol starts as the focused chart's, if it is
+linked, else the first linked chart's, and every linked chart, in every
+chartbook, then shows it. The Log says how many charts moved.
 
 ## See also
 
 - [Managing watchlists with the CLI](/manual/cli/watchlists-and-sections/), including export and import
-- [Linking charts from the CLI](/manual/cli/linking/)
+- [Linking from the CLI](/manual/cli/linking/)

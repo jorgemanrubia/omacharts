@@ -306,9 +306,11 @@ pub fn run(
             let Some(feed) = trading::data_feed_of(&login) else {
                 return Err(Fault::refused(format!("{} gives no market data to chart from", login.name)));
             };
+            let was = crate::feeds::stored_order(store);
             trading::feed_on_top(store, &login.id);
-            if let Some(live) = live {
-                live.adopt_feed();
+            match live {
+                Some(live) => live.adopt_feed_order(),
+                None => crate::windows::follow_stored_feeds(store, super::charts::target(store), &was),
             }
             adopt(live);
             said(
@@ -335,7 +337,12 @@ pub fn run(
         "default" => {
             let view = view_of(store, live);
             let account = find_account(&view, required(m, "ACCOUNT")?)?.clone();
-            trading::set_default_account(store, &account.key());
+            // The window it was typed at trades in it, and new windows will;
+            // every other window keeps the account it trades in.
+            match live {
+                Some(live) => live.choose_account(&account.key()),
+                None => crate::windows::choose_account(store, super::charts::target(store), &account.key()),
+            }
             adopt(live);
             let name = view.account_name(&account);
             said(as_json, json!({"default": account.key(), "name": name}), format!("{name} is the default account"))

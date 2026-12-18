@@ -15,7 +15,7 @@ use omacharts_engine::theme::ColorChoice;
 use omacharts_engine::{Indicator, IndicatorKind};
 
 use super::trade::tests::window;
-use super::{ChartPane, Window, SETTING_WORKSPACE};
+use super::{ChartPane, Window};
 use crate::store::Store;
 
 fn settle(done: impl Fn() -> bool) -> bool {
@@ -191,9 +191,9 @@ fn a_colour_set_by_a_command_repaints_the_chart_on_screen() {
         let (before, ..) = drawn(&pane, 1).expect("the profile");
 
         let mut workspace: serde_json::Value =
-            serde_json::from_str(&store.setting(SETTING_WORKSPACE).expect("written")).expect("json");
+            serde_json::from_str(&crate::windows::first_workspace(&store).expect("written")).expect("json");
         workspace["books"][0]["panes"][0]["indicators"][0]["color"] = serde_json::json!({"kind": "fixed", "hex": "#c0392b"});
-        store.set_setting(SETTING_WORKSPACE, &workspace.to_string());
+        crate::windows::set_first_workspace(&store, &workspace.to_string());
         window.adopt_indicators();
 
         assert!(Rc::ptr_eq(&window.focused_pane(), &pane), "the same chart");
@@ -204,7 +204,7 @@ fn a_colour_set_by_a_command_repaints_the_chart_on_screen() {
         // And written down as it is now, the colour kept.
         window.save_workspace();
         let written: serde_json::Value =
-            serde_json::from_str(&store.setting(SETTING_WORKSPACE).expect("written")).expect("json");
+            serde_json::from_str(&crate::windows::first_workspace(&store).expect("written")).expect("json");
         assert_eq!(written["books"][0]["panes"][0]["indicators"][0]["color"], serde_json::json!({"kind": "fixed", "hex": "#c0392b"}));
     });
 }
@@ -232,7 +232,7 @@ fn a_streamed_tick_works_out_the_forming_market_profile_alone() {
         let feed: std::sync::Arc<dyn omacharts_engine::Provider> = std::sync::Arc::new(
             omacharts_engine::providers::Synthetic::new(Some(std::time::Duration::from_millis(15))),
         );
-        let window = Window::build_with(&app, store.clone(), vec![feed]);
+        let window = Window::build_with(&app, &crate::ui::Shared::new(store.clone()), vec![feed]);
         let pane = window.focused_pane();
         assert!(
             settle(|| pane.view.with_bars(|bars| bars.len() > 50)),
@@ -336,7 +336,7 @@ fn charts_of_one_series_in_different_hours_keep_their_own_profiles_through_ticks
         let feed: std::sync::Arc<dyn omacharts_engine::Provider> = std::sync::Arc::new(
             omacharts_engine::providers::Synthetic::new(Some(std::time::Duration::from_millis(15))),
         );
-        let window = Window::build_with(&app, store.clone(), vec![feed]);
+        let window = Window::build_with(&app, &crate::ui::Shared::new(store.clone()), vec![feed]);
         window.set_timeframe(omacharts_engine::Timeframe::minutes(30));
         window.set_session(Session::Extended);
         window.redraw_current();
@@ -454,7 +454,7 @@ fn a_market_profile_expands_and_collapses_one_profile_at_a_time() {
 
         // Kept with the chart, and there after a restart.
         let written: serde_json::Value =
-            serde_json::from_str(&store.setting(SETTING_WORKSPACE).expect("written"))
+            serde_json::from_str(&crate::windows::first_workspace(&store).expect("written"))
                 .expect("json");
         let kept = &written["books"][0]["panes"][0]["profile_expanded"][0];
         assert_eq!(kept["indicator"], 1, "{kept}");
@@ -755,8 +755,8 @@ fn thresholds_changed_in_the_settings_draw_their_bubbles_once_built() {
         at_price.set_clock(frozen);
         let large = Rc::new(crate::large_orders::LargeOrders::new(provider, Some(path)).unwrap());
         large.set_clock(frozen);
-        window.wire_at_price(at_price.clone());
-        window.wire_large_orders(large.clone());
+        window.shared.wire_at_price(at_price.clone());
+        window.shared.wire_large_orders(large.clone());
         *pane.instrument.borrow_mut() = Some(es());
         *pane.ladders.borrow_mut() = Some(crate::ui::pane::LadderSource {
             at_price: at_price.clone(),
@@ -834,8 +834,8 @@ fn a_chart_at_a_volume_resolution_draws_bars_built_from_trades() {
         at_price.set_clock(frozen);
         let large = Rc::new(crate::large_orders::LargeOrders::new(provider, Some(path)).unwrap());
         large.set_clock(frozen);
-        window.wire_at_price(at_price.clone());
-        window.wire_large_orders(large.clone());
+        window.shared.wire_at_price(at_price.clone());
+        window.shared.wire_large_orders(large.clone());
         *pane.instrument.borrow_mut() = Some(es());
         *pane.ladders.borrow_mut() = Some(crate::ui::pane::LadderSource {
             at_price: at_price.clone(),
@@ -957,8 +957,8 @@ fn a_chart_restored_draws_its_profile_and_large_orders_from_the_store_before_the
         at_price.set_clock(frozen);
         let large = Rc::new(crate::large_orders::LargeOrders::new(provider, Some(path)).unwrap());
         large.set_clock(frozen);
-        window.wire_at_price(at_price.clone());
-        window.wire_large_orders(large.clone());
+        window.shared.wire_at_price(at_price.clone());
+        window.shared.wire_large_orders(large.clone());
         *pane.instrument.borrow_mut() = Some(es());
         *pane.ladders.borrow_mut() = Some(crate::ui::pane::LadderSource {
             at_price: at_price.clone(),
@@ -994,14 +994,14 @@ fn a_footprint_pasted_onto_a_chart_with_one_takes_its_place() {
         if let Params::Footprint { profile, .. } = &mut copied.params {
             profile.on = true;
         }
-        *window.clipboard.borrow_mut() = super::Clipboard::Indicator(copied.clone());
+        *window.shared.clipboard.borrow_mut() = super::Clipboard::Indicator(copied.clone());
         assert!(window.paste());
         let after = window.indicators();
         assert_eq!(after.iter().map(|i| (i.id, i.kind)).collect::<Vec<_>>(), [(1, IndicatorKind::Footprint), (2, IndicatorKind::Sma)]);
         assert_eq!(after[0].params, copied.params, "the pasted settings, in the one there");
 
         // Anything else is added beside what is there, as before.
-        *window.clipboard.borrow_mut() = super::Clipboard::Indicator(Indicator::new(9, IndicatorKind::Sma));
+        *window.shared.clipboard.borrow_mut() = super::Clipboard::Indicator(Indicator::new(9, IndicatorKind::Sma));
         assert!(window.paste());
         assert_eq!(window.indicators().len(), 3);
     });

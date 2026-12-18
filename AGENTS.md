@@ -19,7 +19,7 @@ stored as content or structure**:
 - watchlists, their sections, and the symbols in them
 - chartbooks: creating, renaming, deleting, switching
 - chart layouts: splitting, closing, which chart holds what
-- a chart's symbol, resolution, indicators, bar style, session, link mode
+- a chart's symbol, resolution, indicators, bar style, session, whether it is linked
 - which watchlist a chartbook shows
 - settings that are real preferences
 - cache management
@@ -427,7 +427,7 @@ fail rather than leaving it to somebody remembering to read the list.
   cannot be parsed, or an argument the table describes and the arm never
   reads, fails here — which is exactly how `chart focus` shipped broken.
 - **The enumerated-value tests** — bar styles, sessions, indicators, anchors,
-  line styles, link modes — compare what the table offers against what the
+  line styles — compare what the table offers against what the
   engine defines. One caught the table offering four bar styles when there
   were two.
 - **The key-pinning test** — `the_scheme_this_remembers_is_the_one_the_dialog_remembers`

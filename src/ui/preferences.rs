@@ -1741,6 +1741,17 @@ fn build_data_page(context: &Rc<Context>) {
     trading.set_labels_moved(Rc::new(move || window.adopt_order_labels()));
     let window = context.window.clone();
     trading.set_pnl_changed(Rc::new(move || window.adopt_pnl_display()));
+    // Make default is for the window Preferences was opened from, and for
+    // the windows opened after it.
+    let (own, choosing) = (Rc::downgrade(&context.window), Rc::downgrade(&context.window));
+    trading.set_account_chooser(
+        Rc::new(move || own.upgrade().and_then(|window| window.trades_with())),
+        Rc::new(move |account: String| {
+            if let Some(window) = choosing.upgrade() {
+                window.choose_account_here(&account);
+            }
+        }),
+    );
     let adding = trading.clone();
     let redraw = crate::ui::feed_settings::build(
         &context.data_page,
@@ -2333,7 +2344,7 @@ mod tests {
             assert_eq!(right.group.title(), "Right");
             assert_eq!(left.parts(), vec![Part::Feed, Part::Symbol, Part::Resolution, Part::Change]);
             assert_eq!(center.parts(), vec![Part::Title]);
-            assert_eq!(right.parts(), vec![Part::Account, Part::DayPnl, Part::Trade, Part::Size, Part::OrderTemplate, Part::Position, Part::Total, Part::Settings, Part::Maximize, Part::Link]);
+            assert_eq!(right.parts(), vec![Part::Account, Part::DayPnl, Part::Trade, Part::Size, Part::OrderTemplate, Part::Position, Part::Total, Part::Settings, Part::Link, Part::Maximize]);
             assert_eq!(left.offered(), vec![Part::Template, Part::Stripe]);
             assert_eq!(center.offered(), vec![Part::Template, Part::Stripe]);
             assert_eq!(right.offered(), vec![Part::Template, Part::Stripe]);
@@ -2356,7 +2367,7 @@ mod tests {
                 Some(&Header {
                     left: vec![Part::Symbol, Part::Stripe],
                     center: Vec::new(),
-                    right: vec![Part::Account, Part::DayPnl, Part::Trade, Part::Size, Part::OrderTemplate, Part::Position, Part::Total, Part::Settings, Part::Maximize, Part::Link]
+                    right: vec![Part::Account, Part::DayPnl, Part::Trade, Part::Size, Part::OrderTemplate, Part::Position, Part::Total, Part::Settings, Part::Link, Part::Maximize]
                 })
             );
             // The corner's controls move like any other part: the gear out
@@ -2391,7 +2402,7 @@ mod tests {
             restore();
             assert_eq!(left.parts(), vec![Part::Feed, Part::Symbol, Part::Resolution, Part::Change]);
             assert_eq!(center.parts(), vec![Part::Title]);
-            assert_eq!(right.parts(), vec![Part::Account, Part::DayPnl, Part::Trade, Part::Size, Part::OrderTemplate, Part::Position, Part::Total, Part::Settings, Part::Maximize, Part::Link]);
+            assert_eq!(right.parts(), vec![Part::Account, Part::DayPnl, Part::Trade, Part::Size, Part::OrderTemplate, Part::Position, Part::Total, Part::Settings, Part::Link, Part::Maximize]);
             assert_eq!(left.offered(), vec![Part::Template, Part::Stripe]);
             assert_eq!(right.offered(), vec![Part::Template, Part::Stripe]);
             assert_eq!(saved.borrow().as_slice(), &[Header::standard()]);

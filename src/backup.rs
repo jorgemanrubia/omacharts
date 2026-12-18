@@ -469,23 +469,32 @@ fn put_back(store: &Store, kept: Vec<(String, String)>) {
     }
     // Each chartbook remembers how wide its sidebar was, on the screen it was
     // last on. Forgotten, a book takes this machine's own width, which is
-    // the local setting just put back.
-    let Some(mut workspace) =
-        store.setting(WORKSPACE).and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok())
-    else {
-        return;
-    };
+    // the local setting just put back. In every window's chartbooks, and in
+    // the one window's of a file from before there were several.
+    if let Some(mut workspace) = store
+        .setting(crate::windows::LEGACY)
+        .and_then(|json| serde_json::from_str::<serde_json::Value>(&json).ok())
+    {
+        forget_widths(&mut workspace);
+        store.set_setting(crate::windows::LEGACY, &workspace.to_string());
+    }
+    if store.setting(crate::windows::SETTING).is_some() {
+        let mut windows = crate::windows::entries(store);
+        for window in &mut windows {
+            forget_widths(&mut window["workspace"]);
+        }
+        crate::windows::save_entries(store, &windows);
+    }
+}
+
+/// Take the sidebar's width out of every chartbook of `workspace`.
+fn forget_widths(workspace: &mut serde_json::Value) {
     if let Some(books) = workspace["books"].as_array_mut() {
         for book in books {
             book["sidebar_width"] = serde_json::Value::Null;
         }
     }
-    store.set_setting(WORKSPACE, &workspace.to_string());
 }
-
-/// The arrangement's setting, which is where each chartbook keeps its
-/// sidebar width.
-const WORKSPACE: &str = "workspace";
 
 fn restore_backup(store: &Store, from: Backup) -> Result<Restored, Error> {
     let settings = store.path().ok_or(Error::NoFile)?.to_path_buf();
@@ -888,6 +897,13 @@ mod tests {
             serde_json::from_str(&store.setting("workspace").unwrap()).unwrap();
         // Forgotten, so each book opens at this machine's own width.
         assert!(workspace["books"][1]["sidebar_width"].is_null());
+        // And in every window's, now there are several.
+        let theirs = Store::open_at(&elsewhere).unwrap();
+        crate::windows::save_entries(&theirs, &[serde_json::json!({"id": 1, "workspace": serde_json::from_str::<serde_json::Value>(&book(500)).unwrap()})]);
+        drop(theirs);
+        restore_file(&store, &elsewhere).unwrap();
+        let window = crate::windows::entry(&store, 1).expect("their window");
+        assert!(window["workspace"]["books"][0]["sidebar_width"].is_null());
         cleanup(&elsewhere);
         cleanup(&settings);
     }

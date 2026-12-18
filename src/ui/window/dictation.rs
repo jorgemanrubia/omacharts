@@ -11,20 +11,26 @@ use gtk::{gio, glib};
 use omacharts_engine::log::Entry;
 
 use super::glow::Glow;
-use super::Window;
+use super::{Shared, Window};
 use crate::dictation::{superwhisper, Dispatcher, Event, Fresh, Settings, World};
 use crate::log_words;
 
-/// What the window keeps of dictation.
+/// What the app keeps of dictation: one agent, kept warm, for every
+/// window.
 #[derive(Default)]
-pub(super) struct Dictation {
+pub(super) struct Dispatching {
     /// The queue to the agent, started by the first dictation.
-    dispatcher: OnceCell<Dispatcher>,
+    pub dispatcher: OnceCell<Dispatcher>,
     /// Superwhisper's number for the last dictation sent, so that pasting
     /// the same words again is a paste.
     heard: Cell<Option<u64>>,
     /// Dictations sent and not yet done with, here on the main loop.
     outstanding: Cell<usize>,
+}
+
+/// What a window keeps of dictation.
+#[derive(Default)]
+pub(super) struct Dictation {
     /// The glow along the bottom of the window while the agent works.
     glow: Glow,
 }
@@ -54,9 +60,9 @@ impl Window {
                 }
                 None => None,
             };
-            match heard.filter(|heard| this.dictation.heard.get() != Some(heard.session)) {
+            match heard.filter(|heard| this.shared.dictation.heard.get() != Some(heard.session)) {
                 Some(heard) => {
-                    this.dictation.heard.set(Some(heard.session));
+                    this.shared.dictation.heard.set(Some(heard.session));
                     this.dictated(heard.text);
                 }
                 None => {
@@ -70,36 +76,12 @@ impl Window {
     /// they are now.
     pub(super) fn dictated(self: &Rc<Self>, said: String) {
         let settings = Settings::of(&self.store);
-        let dispatcher = self.dictation.dispatcher.get_or_init(|| self.start_dictation(World::omarchy()));
+        let dictation = &self.shared.dictation;
+        let dispatcher = dictation.dispatcher.get_or_init(|| start_dictation(&self.shared, World::omarchy()));
         let ahead = dispatcher.send(said.clone(), settings);
-        self.dictation.outstanding.set(self.dictation.outstanding.get() + 1);
+        dictation.outstanding.set(dictation.outstanding.get() + 1);
         if ahead > 0 {
             self.tell(log_words::dictation_queued(&said, ahead));
-        }
-    }
-
-    /// The queue to the agent, saying here what becomes of each dictation.
-    fn start_dictation(self: &Rc<Self>, world: World) -> Dispatcher {
-        let (sender, receiver) = async_channel::unbounded::<Event>();
-        let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
-            while let Ok(event) = receiver.recv().await {
-                let Some(this) = weak.upgrade() else { return };
-                this.glow_for(&event);
-                for entry in said_of(event) {
-                    this.tell(entry);
-                }
-            }
-        });
-        Dispatcher::start(world, move |event| {
-            let _ = sender.send_blocking(event);
-        })
-    }
-
-    /// Stop the agent kept warm for dictation, if one is.
-    pub(super) fn stop_dictation(&self) {
-        if let Some(dispatcher) = self.dictation.dispatcher.get() {
-            dispatcher.stop();
         }
     }
 
@@ -108,16 +90,12 @@ impl Window {
         overlay.add_overlay(&self.dictation.glow.widget);
     }
 
-    /// The glow, as `event` leaves the agent's work: showing from the
-    /// first turn started until the last dictation sent is done with.
-    fn glow_for(&self, event: &Event) {
+    /// This window's glow, as `event` leaves the agent's work with `left`
+    /// dictations still to be done with.
+    fn glow_for(&self, event: &Event, left: usize) {
         let glow = &self.dictation.glow;
-        if let Event::Started { .. } = event {
-            return glow.working();
-        }
-        let left = self.dictation.outstanding.get().saturating_sub(1);
-        self.dictation.outstanding.set(left);
         match event {
+            Event::Started { .. } => glow.working(),
             Event::Failed { .. } => glow.failed(left > 0),
             _ if left == 0 => glow.done(),
             _ => {}
@@ -134,9 +112,42 @@ impl Window {
 
     #[cfg(test)]
     pub(super) fn start_dictation_in(self: &Rc<Self>, world: World) {
-        let dispatcher = self.start_dictation(world);
-        let _ = self.dictation.dispatcher.set(dispatcher);
+        let dispatcher = start_dictation(&self.shared, world);
+        let _ = self.shared.dictation.dispatcher.set(dispatcher);
     }
+}
+
+/// The queue to the agent: every window glows while it works, and what
+/// becomes of each dictation is said in the window used last.
+fn start_dictation(shared: &Rc<Shared>, world: World) -> Dispatcher {
+    let (sender, receiver) = async_channel::unbounded::<Event>();
+    let weak = Rc::downgrade(shared);
+    glib::spawn_future_local(async move {
+        while let Ok(event) = receiver.recv().await {
+            let Some(shared) = weak.upgrade() else { return };
+            // Showing from the first turn started until the last dictation
+            // sent is done with.
+            let outstanding = &shared.dictation.outstanding;
+            let left = match event {
+                Event::Started { .. } => outstanding.get(),
+                _ => {
+                    let left = outstanding.get().saturating_sub(1);
+                    outstanding.set(left);
+                    left
+                }
+            };
+            for window in shared.windows() {
+                window.glow_for(&event, left);
+            }
+            let Some(window) = shared.last_used() else { continue };
+            for entry in said_of(event) {
+                window.tell(entry);
+            }
+        }
+    });
+    Dispatcher::start(world, move |event| {
+        let _ = sender.send_blocking(event);
+    })
 }
 
 /// How each thing that becomes of a dictation is said: in the Log, and in
@@ -278,7 +289,7 @@ mod tests {
             let log = crate::ui::window::log::tests::private(&window);
             window.paste_or_dictation_from(Some(std::env::temp_dir().join("omacharts-no-superwhisper.sock")));
             assert!(log.entries().is_empty());
-            assert!(window.dictation.dispatcher.get().is_none(), "nothing sent to an agent");
+            assert!(window.shared.dictation.dispatcher.get().is_none(), "nothing sent to an agent");
         });
     }
 

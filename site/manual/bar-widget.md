@@ -62,9 +62,9 @@ watchlist yet.* A long list scrolls.
 
 A click on a row selects the symbol as a click in the sidebar would, in the
 chartbook that shows the default watchlist. If none does, the open chartbook
-shows it. With no window open, it opens one. When the focused chart is pinned
-and no chart follows the watchlist, the symbol is not shown. See
-[Linking charts to the watchlist](/manual/watchlists/#linking-charts-to-the-watchlist).
+shows it. With no window open, it opens one. It becomes the symbol of the
+window used last, and every linked chart in that window changes to it. See
+[Linking](/manual/watchlists/#linking).
 
 ## Refreshing
 

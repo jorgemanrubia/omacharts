@@ -16,6 +16,7 @@ pub mod notice;
 pub mod order_entry;
 pub mod order_templates;
 pub mod feed_settings;
+pub mod link_dot;
 pub mod pane;
 pub mod part_list;
 pub mod preferences;
@@ -28,7 +29,7 @@ pub mod watchlist;
 pub mod window;
 
 pub use chart::ChartView;
-pub use window::Window;
+pub use window::{Shared, Window};
 
 /// Run a test that builds widgets on the one thread GTK is ever
 /// initialised on, and say whether it ran.

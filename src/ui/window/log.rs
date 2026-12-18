@@ -19,11 +19,65 @@ use omacharts_engine::log::{Entry, Level, Log};
 use super::Window;
 use crate::ui::notice::{surface, Notice, State, Surface};
 
-/// What the window keeps of the Log: where it last read up to, the notice
-/// and the dot, and the Log window while it is open.
-pub(super) struct Messages {
+/// What the app keeps of the Log: the log itself, the Log window while it
+/// is open, and what has been said once for every window.
+pub(super) struct Said {
     /// The app's log; a test's own, in a test.
     pub log: Cell<&'static Log>,
+    /// The Log window, while it is open: one for the app.
+    window: RefCell<Option<Rc<LogWindow>>>,
+    /// The log's revision the Log window has taken in up to.
+    revision: Cell<u64>,
+    /// The series whose stream was said to be lost, to say when it is back.
+    pub lost: RefCell<std::collections::HashSet<crate::live::Series>>,
+    /// Each login's trouble as last said, so that it is said once.
+    pub troubled: RefCell<std::collections::HashMap<String, String>>,
+    /// The version an update notice offers.
+    pub update_shown: Cell<Option<crate::update::Version>>,
+    /// The version whose notice was dismissed: not offered again this run.
+    pub update_dismissed: Cell<Option<crate::update::Version>>,
+    /// What is said while a command waits to hear it, besides the Log.
+    pub heard: RefCell<Option<Vec<Entry>>>,
+}
+
+impl Said {
+    pub fn new(log: &'static Log) -> Said {
+        Said {
+            log: Cell::new(log),
+            window: RefCell::new(None),
+            revision: Cell::new(0),
+            lost: RefCell::new(Default::default()),
+            troubled: RefCell::new(Default::default()),
+            update_shown: Cell::new(None),
+            update_dismissed: Cell::new(None),
+            heard: RefCell::new(None),
+        }
+    }
+
+    /// Put `entry` in the app's log.
+    pub fn say(&self, entry: Entry) {
+        if let Some(heard) = self.heard.borrow_mut().as_mut() {
+            heard.push(entry.clone());
+        }
+        self.log.get().add(entry);
+    }
+
+    /// Take into the Log window, if it is open, what was said since it last
+    /// looked.
+    pub(super) fn catch_up_window(&self) {
+        let open = self.window.borrow().clone();
+        let Some(open) = open else { return };
+        let (fresh, revision) = self.log.get().since(self.revision.get());
+        self.revision.set(revision);
+        if !fresh.is_empty() {
+            open.catch_up(&fresh);
+        }
+    }
+}
+
+/// What a window keeps of the Log: where it last read up to, the notice and
+/// the dot.
+pub(super) struct Messages {
     /// The log's revision this window has surfaced up to.
     revision: Cell<u64>,
     notice: RefCell<Option<Rc<Notice>>>,
@@ -32,36 +86,18 @@ pub(super) struct Messages {
     /// The main menu, which wears a dot while an error dismissed from the
     /// notice is unread.
     pub menu_button: RefCell<Option<gtk::MenuButton>>,
-    window: RefCell<Option<Rc<LogWindow>>>,
-    /// The series whose stream was said to be lost, to say when it is back.
-    pub lost: RefCell<std::collections::HashSet<crate::live::Series>>,
-    /// Each login's trouble as last said, so that it is said once.
-    pub troubled: RefCell<std::collections::HashMap<String, String>>,
     /// The notice that an update is ready, while it is showing.
     pub update: RefCell<Option<Rc<crate::ui::notice::UpdateNotice>>>,
-    /// The version it offers.
-    pub update_shown: Cell<Option<crate::update::Version>>,
-    /// The version whose notice was dismissed: not offered again this run.
-    pub update_dismissed: Cell<Option<crate::update::Version>>,
-    /// What is said while a command waits to hear it, besides the Log.
-    pub heard: RefCell<Option<Vec<Entry>>>,
 }
 
 impl Messages {
-    pub fn new(log: &'static Log) -> Messages {
+    pub fn new() -> Messages {
         Messages {
-            log: Cell::new(log),
             revision: Cell::new(0),
             notice: RefCell::new(None),
             unseen: RefCell::new(Vec::new()),
             menu_button: RefCell::new(None),
-            window: RefCell::new(None),
-            lost: RefCell::new(Default::default()),
-            troubled: RefCell::new(Default::default()),
             update: RefCell::new(None),
-            update_shown: Cell::new(None),
-            update_dismissed: Cell::new(None),
-            heard: RefCell::new(None),
         }
     }
 }
@@ -70,47 +106,27 @@ impl Messages {
 const UNREAD: &str = "unread";
 
 impl Window {
-    /// Put `entry` in this window's log.
+    /// Put `entry` in the app's log.
     pub(super) fn say(&self, entry: Entry) {
-        if let Some(heard) = self.messages.heard.borrow_mut().as_mut() {
-            heard.push(entry.clone());
-        }
-        self.messages.log.get().add(entry);
+        self.shared.said.say(entry);
     }
 
-    /// Catch up with the log whenever it is added to. Nothing runs while
-    /// nothing is said.
-    pub(super) fn watch_log(self: &Rc<Self>) {
-        let woken = self.messages.log.get().woken();
-        let weak = Rc::downgrade(self);
-        glib::spawn_future_local(async move {
-            while woken.recv().await.is_ok() {
-                let Some(this) = weak.upgrade() else { return };
-                this.catch_up_log();
-            }
-        });
-    }
-
-    /// Surface what was said since this last ran, and show it in the Log if
-    /// it is open.
+    /// Surface what was said since this window last looked, and show it in
+    /// the Log if it is open.
     pub(super) fn catch_up_log(self: &Rc<Self>) {
-        let (fresh, revision) = self.messages.log.get().since(self.messages.revision.get());
+        let (fresh, revision) = self.shared.said.log.get().since(self.messages.revision.get());
         self.messages.revision.set(revision);
-        if fresh.is_empty() {
-            return;
-        }
-        let open = self.messages.window.borrow().clone();
-        let state = State { log_open: open.is_some() };
-        for entry in &fresh {
-            match surface(entry, &state) {
-                Surface::Quiet => {}
-                Surface::Toast => self.toast(&entry.line()),
-                Surface::Notice => self.notice(entry),
+        if !fresh.is_empty() {
+            let state = State { log_open: self.shared.said.window.borrow().is_some() };
+            for entry in &fresh {
+                match surface(entry, &state) {
+                    Surface::Quiet => {}
+                    Surface::Toast => self.toast(&entry.line()),
+                    Surface::Notice => self.notice(entry),
+                }
             }
         }
-        if let Some(open) = open {
-            open.catch_up(&fresh);
-        }
+        self.shared.said.catch_up_window();
     }
 
     /// Say `entry` in the corner notice, building it the first time.
@@ -184,7 +200,7 @@ impl Window {
     /// Ctrl+Shift+M and the main menu's Log: open it, or close it if it is
     /// open.
     pub(super) fn toggle_log(self: &Rc<Self>) {
-        let open = self.messages.window.borrow().clone();
+        let open = self.shared.said.window.borrow().clone();
         match open {
             Some(log) => log.window.close(),
             None => self.open_log(),
@@ -199,20 +215,23 @@ impl Window {
         let first_unseen = self.messages.unseen.borrow().first().copied();
         self.messages.unseen.borrow_mut().clear();
 
-        let open = self.messages.window.borrow().clone();
+        let said = &self.shared.said;
+        let open = said.window.borrow().clone();
         let log = match open {
             Some(log) => log,
             None => {
                 // Built from everything the log holds, so anything said since
                 // the last wake is in the list rather than surfaced.
-                self.messages.revision.set(self.messages.log.get().revision());
-                let weak = Rc::downgrade(self);
-                let log = LogWindow::new(self.messages.log.get(), move || {
-                    if let Some(this) = weak.upgrade() {
-                        this.messages.window.borrow_mut().take();
+                let revision = said.log.get().revision();
+                self.messages.revision.set(revision);
+                said.revision.set(revision);
+                let weak = Rc::downgrade(&self.shared);
+                let log = LogWindow::new(said.log.get(), move || {
+                    if let Some(shared) = weak.upgrade() {
+                        shared.said.window.borrow_mut().take();
                     }
                 });
-                *self.messages.window.borrow_mut() = Some(log.clone());
+                *said.window.borrow_mut() = Some(log.clone());
                 log
             }
         };
@@ -224,7 +243,7 @@ impl Window {
 
     #[cfg(test)]
     pub(super) fn log_window(&self) -> Option<Rc<LogWindow>> {
-        self.messages.window.borrow().clone()
+        self.shared.said.window.borrow().clone()
     }
 
     #[cfg(test)]
@@ -237,21 +256,10 @@ impl Window {
         self.messages.menu_button.borrow().as_ref().is_some_and(|button| button.has_css_class(UNREAD))
     }
 
-    /// A stream lost for `why`, or back when there is none.
-    pub(super) fn say_of_stream(&self, series: &crate::live::Series, why: Option<omacharts_engine::FetchFailure>) {
-        let Some(feed) = self.feed_of(&series.key) else { return };
-        let feed = feed.provider.label();
-        let symbol = series.key.split_once(':').map_or(series.key.as_str(), |(_, symbol)| symbol);
-        self.say(match why {
-            Some(why) => crate::log_words::stream_lost(feed, symbol, series.native, why),
-            None => crate::log_words::stream_back(feed, symbol, series.native),
-        });
-    }
-
     /// Say a trading session's trouble once, when it starts.
     pub(super) fn say_session_trouble(&self) {
         let logins = self.trading.borrow().logins.clone();
-        let mut troubled = self.messages.troubled.borrow_mut();
+        let mut troubled = self.shared.said.troubled.borrow_mut();
         for login in &logins {
             let why = self.desk.session(&login.id).and_then(|session| session.trouble());
             match why {
@@ -559,7 +567,8 @@ pub(crate) mod tests {
     /// another test says reaches it.
     pub(crate) fn private(window: &Window) -> &'static Log {
         let log: &'static Log = Box::leak(Box::new(Log::new(omacharts_engine::log::CAPACITY)));
-        window.messages.log.set(log);
+        window.shared.said.log.set(log);
+        window.shared.said.revision.set(0);
         window.messages.revision.set(0);
         log
     }

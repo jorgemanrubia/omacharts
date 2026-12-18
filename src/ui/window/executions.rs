@@ -340,11 +340,11 @@ mod tests {
             assert_eq!(pane.view.executions().marks[2], last);
             assert_eq!(session.histories.load(std::sync::atomic::Ordering::Acquire), 1, "the history asked again");
 
-            let saved = store.setting(super::super::SETTING_WORKSPACE).expect("a workspace");
+            let saved = crate::windows::first_workspace(&store).expect("a workspace");
             assert!(saved.contains("\"shows_fills\":true"), "{saved}");
             window.set_shows_fills(pane.id, false);
             assert!(pane.view.executions().is_empty());
-            let saved = store.setting(super::super::SETTING_WORKSPACE).expect("a workspace");
+            let saved = crate::windows::first_workspace(&store).expect("a workspace");
             assert!(!saved.contains("shows_fills"), "off is written as nothing at all");
         });
     }

@@ -1,6 +1,6 @@
 ---
 title: "The window"
-description: "The chart, its header and legend, the corners, the sidebar, the drawing tools, the chartbook strip, the menus and the dialogs."
+description: "The chart, its header and legend, the corners, the sidebar, the drawing tools, the chartbook strip, the menus, the dialogs, and several windows."
 section: charting
 nav_order: 12
 ---
@@ -32,7 +32,7 @@ crop: none (resized to 2000 wide)
 | The header | Top-left of each chart | The chart's symbol and resolution, its chart title centred across the top, and optionally the day's change and its chart template. Click the chart title to [edit it](/manual/charts/#chart-titles); click the symbol to open the [symbol search](/manual/symbols/); click the resolution for the list of [resolutions](/manual/resolutions/). What it shows is [one setting for every chart](/manual/charts/#the-header). |
 | The indicator legend | Under the header, on the focused chart only | One row per indicator. See [Indicators](/manual/indicators/). |
 | The resolution strip | Left out unless the header puts it in. Shown on the focused chart only | The preset resolutions as buttons. Hidden when the chart is too narrow for it. The resolution in the header offers the same list. |
-| The chart's corner | Top-right of each chart, beside the price axis | The gear (**Chart settings**), the **Maximize** button and the link button. See [The corners](#the-corners). |
+| The chart's corner | Top-right of each chart, beside the price axis | The gear (**Chart settings**), the **Maximize** button and the infinity sign that links it to the window's symbol. See [The corners](#the-corners). |
 | The window's corner | Top-right of the window | The watchlist toggle and the main menu. |
 | The sidebar | Right edge | The open chartbook's watchlist. See [Watchlists](/manual/watchlists/). |
 | The drawing tools | Left edge | One column of tools. See [Drawings](/manual/drawings/). |
@@ -49,7 +49,6 @@ window: 2560x1440 @2, bin/headless-window (HOME sandboxed, theme seeded)
 state:
   (the anatomy state above, then)
   omacharts chart split horizontal
-  omacharts chart set --link focus
   move 950 250
 capture: bin/headless-window shot /tmp/corner.png
 crop: 1060,0,1500,170
@@ -60,7 +59,7 @@ crop: 1060,0,1500,170
 |---|---|---|
 | Gear | While the pointer is on the chart | Opens **Chart settings** for that chart. See [Chart settings](/manual/chart-settings/). |
 | **Maximize** (two diagonal arrows) | While the pointer is on the chart and the chartbook has two charts or more | Gives the chart the whole window, or puts it back. The arrows point inward while it is maximised. See [Maximising a chart](/manual/layouts/#maximising-a-chart). |
-| Link button | When the chartbook has two charts or more, or always on a Pinned chart | Opens the chart's link modes. One link on a Focus chart, only under the pointer; a chain on a Follow chart and a pin on a Pinned chart, always shown and in the accent colour. See [Linking charts to the watchlist](/manual/watchlists/#linking-charts-to-the-watchlist). |
+| Infinity sign | While the pointer is on the chart: bright when the chart is linked to the window's symbol, very dim when it is not | Links or unlinks the chart. See [Linking](/manual/watchlists/#linking). |
 | Watchlist toggle | Always, in the window's corner | Shows or hides the sidebar, like <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>B</kbd>. The key also puts the keyboard in the sidebar, and gives it back to the chart when hiding it. Lit while the sidebar is out. |
 | Main menu | Always, in the window's corner | Opens the [main menu](#the-main-menu). <kbd>F10</kbd> opens it too. |
 | Drawing tools' toggle | Always, in the window's bottom-left corner, level with the dates, and in the same place whether the tools are out or not: over the bottom-left chart, left of its first date, while they are hidden, and at their foot while they are out | Shows or hides the tools, like <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>D</kbd>. Faint while the tools are hidden. |
@@ -81,16 +80,18 @@ One chart at a time is the focused one. It has a thin ring in the accent colour 
 theme: tokyo-night
 window: 2560x1440 @2, bin/headless-window (HOME sandboxed, theme seeded)
 state:
-  (the corner state above, sidebar open)
+  (the corner state above, sidebar open, theme midnight)
+  move 950 250
   key F10
 capture: bin/headless-window shot /tmp/menu.png
-crop: 1052,0,1508,390   (from the focused chart's border; the menu sits against the window's right edge, so it ends there)
+crop: 1052,0,1508,436   (from the focused chart's border; the menu sits against the window's right edge, so it ends there)
 -->
-![The main menu open under the window's corner, with New chartbook, Preferences, Log and Keyboard Shortcuts, and About Omacharts below a line](/assets/manual/window/main-menu.png)
+![The main menu open under the window's corner, with New chartbook, Windows, Preferences, Log and Keyboard Shortcuts, and About Omacharts below a line](/assets/manual/window/main-menu.png)
 
 | Item | Key | Does |
 |---|---|---|
 | **New chartbook** | <kbd>Ctrl</kbd> + <kbd>N</kbd> | Opens the **New chartbook** dialog. See [Chartbooks](/manual/chartbooks/). |
+| **Windows** | | New window, Close window, Link all charts and Unlink all charts, and every window open. See [Several windows](#several-windows). |
 | **Preferences** | <kbd>Ctrl</kbd> + <kbd>,</kbd> | Opens Preferences. See [Preferences](/manual/preferences/). |
 | **Log** | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>M</kbd> | Opens the [Log](#the-log). |
 | **Keyboard Shortcuts** | <kbd>?</kbd> | Opens the Keyboard shortcuts sheet. |
@@ -123,12 +124,12 @@ After a dismissed notice, a red dot on the main menu's button says there are err
 
 ## The Keyboard shortcuts sheet
 
-<kbd>?</kbd> or <kbd>Ctrl</kbd> + <kbd>?</kbd> opens a sheet of the window's keys, grouped as Finding things, Chartbooks, Watchlist, Charts, Chart and Drawing. The search box at the top has the keyboard when the sheet opens.
+<kbd>?</kbd> or <kbd>Ctrl</kbd> + <kbd>?</kbd> opens a sheet of the window's keys, grouped as Finding things, Chartbooks, Windows, Watchlist, Charts, Chart and Drawing. The search box at the top has the keyboard when the sheet opens.
 
 Type a word or a key, in any order. `split` and `ctrl alt v` both find the split, `watchlist` finds the sidebar's keys, and arrows are `left`, `right`, `up` and `down`. When nothing matches, the sheet says **No shortcut matches that**.
 
 <!-- regenerate:
-theme: tokyo-night
+theme: midnight
 window: 2560x1440 @2, bin/headless-window (HOME sandboxed, theme seeded)
 state:
   (any chart, sidebar hidden, so no sidebar letters show beside the dialog)
@@ -151,10 +152,57 @@ crop: 490,68,1580,1304   (the whole dialog, 16px layout margin above and below, 
 | Typing | Goes to the search box. Every picker opens with the keyboard in its box. |
 | <kbd>Alt</kbd> + <kbd>←</kbd> <kbd>→</kbd> | Moves between the tabs of a dialog that has them (**Chart settings** and a drawing's **Properties**), wrapping at either end. |
 
-## Quitting
+## Several windows
 
-Close the window as you close any other in Omarchy, with <kbd>Super</kbd> + <kbd>W</kbd>. There is nothing to save, and the window opens again as it was left. The [Omarchy plugin](/manual/bar-widget/) stays in the bar.
+Omacharts can have several windows open at once. Each is a whole window, with its own chartbooks and strip, its own sidebar, drawing tools and Trading panel, its own data feeds and the account it trades in. Each window has its own symbol, which its linked charts show. Watchlists, drawings, chart templates, chartbook templates, preferences and the theme are shared by every window, and so are the logins: two windows on one login use one session.
+
+A window's symbol is its own: a click in its sidebar, or a symbol typed on one of its linked charts, moves its linked charts and never another window's ([Linking](/manual/watchlists/#linking)). Templates reach every window: a change to a chart template or a chartbook template reaches every chartbook on it, in every window.
+
+### The Windows menu
+
+<!-- regenerate:
+theme: midnight
+window: 2560x1440 @2, bin/headless-window (HOME and XDG_* sandboxed)
+state:
+  (the main menu's state above, then)
+  key Escape
+  omacharts windows new
+  omacharts windows symbol AMD
+  click 1261 24      # the new window's main menu, at the output's right edge
+  click 1025 80      # Windows
+capture: bin/headless-window shot /tmp/windows-menu.png
+crop: 1952,56,608,380   (the menu sits against the window's right edge, so it ends there)
+-->
+![The main menu's Windows submenu: New window and Close window, then Link all charts and Unlink all charts, then the two windows, NVDA and AMD, with AMD checked](/assets/manual/window/windows-menu.png)
+
+The main menu's **Windows** submenu:
+
+| Item | Key | Does |
+|---|---|---|
+| **New window** | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>N</kbd> | Opens a copy of this window: the same chartbooks on the same templates, the same symbols, the same window symbol and linked charts, the same sidebar, data feeds and account. |
+| **Close window** | Omarchy's own key for closing a window | Closes the window and forgets it. |
+| **Link all charts** | | Links every chart in every chartbook of the window, each taking the window's symbol. |
+| **Unlink all charts** | | Unlinks every chart in every chartbook of the window. Nothing moves. |
+| Each window, by its title | | Brings that window to the front. The window you are in is checked. |
+
+A copy starts on the same symbol, and from then on goes its own way: a click in its sidebar moves its linked charts and never those of the window it was copied from.
+
+Where a new window goes on screen is up to Omarchy.
+
+### Titles
+
+A window is named after its symbol, as a chart's header writes it: **ES**, not ESH7, and no resolution. A click in its sidebar, or a symbol typed on a linked chart, renames the window at once; an unlinked chart does not. With no chart in the window linked, the title is the focused chart's symbol. The title is the one Omarchy shows, so the window switcher, the bar and window rules read **ES**, **NQ** or **GC**. A window cannot be given any other title.
+
+### Closing and quitting
+
+Omacharts stays open until its last window closes.
+
+- Closing one of several windows, with **Close window** or Omarchy's own key (<kbd>Super</kbd> + <kbd>W</kbd>), forgets it. It does not come back next launch.
+- Quitting with <kbd>Ctrl</kbd> + <kbd>Q</kbd>, from any window, or closing the last window, keeps every window. The next launch opens all of them again, each with its chartbooks, the one it was showing, its symbol, which charts are linked and its sidebar as you left them.
+
+Omacharts cannot choose where its windows go, so they open where Omarchy puts them. A window rule on the title can put a window on its workspace again. There is nothing to save. The [Omarchy plugin](/manual/bar-widget/) stays in the bar.
 
 ## See also
 
 - [Which chart a command acts on](/manual/cli/#which-chart-a-command-acts-on)
+- [Managing windows with the CLI](/manual/cli/windows/)
