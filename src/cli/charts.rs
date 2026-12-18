@@ -68,14 +68,26 @@ pub struct Workspace {
 impl Workspace {
     /// Read what the window the command acts on last wrote, or an empty
     /// arrangement.
+    ///
+    /// The list of windows is read once, for which window and for what it
+    /// wrote: this is on the way to a launch's first chart, and on every
+    /// command's.
     pub fn load(store: &Store) -> Workspace {
-        Workspace::load_of(store, target(store))
+        let all = crate::windows::entries(store);
+        let window = TARGET.with(|target| target.get()).or_else(|| crate::windows::last_used_of(store, &all)).unwrap_or(1);
+        Workspace::read_from(all, window)
     }
 
     /// Read what window `window` last wrote, or an empty arrangement.
     pub fn load_of(store: &Store, window: crate::windows::Id) -> Workspace {
-        let mut value = crate::windows::workspace_json(store, window)
-            .and_then(|json| serde_json::from_str::<Value>(&json).ok())
+        Workspace::read_from(crate::windows::entries(store), window)
+    }
+
+    fn read_from(all: Vec<Value>, window: crate::windows::Id) -> Workspace {
+        let mut value = all
+            .into_iter()
+            .find(|entry| entry["id"].as_u64() == Some(window))
+            .map(|mut entry| entry["workspace"].take())
             .filter(|value| value.get("books").is_some_and(Value::is_array))
             .unwrap_or_else(|| json!({ "books": [], "active": 0 }));
         // A chart still written with the single link of the oldest layouts

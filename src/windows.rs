@@ -52,11 +52,11 @@ pub const UNTITLED: &str = "Omacharts";
 /// and that window's first save writes over it.
 pub fn entries(store: &Store) -> Vec<Value> {
     match store.setting(SETTING) {
-        Some(json) => serde_json::from_str::<Value>(&json)
-            .ok()
-            .and_then(|value| value.as_array().cloned())
-            .unwrap_or_default()
-            .into_iter()
+        Some(json) => match serde_json::from_str::<Value>(&json) {
+            Ok(Value::Array(all)) => all,
+            _ => Vec::new(),
+        }
+        .into_iter()
             .filter(|entry| entry["id"].as_u64().is_some())
             .collect(),
         None => legacy(store).into_iter().collect(),
@@ -130,9 +130,20 @@ fn last_used_stored(store: &Store) -> Option<Id> {
 /// The window used last, among those written down: the one remembered, or
 /// the last opened when that one has gone. `None` with no windows at all.
 pub fn last_used(store: &Store) -> Option<Id> {
-    let all = entries(store);
-    let ids: Vec<Id> = all.iter().filter_map(|entry| entry["id"].as_u64()).collect();
-    last_used_stored(store).filter(|id| ids.contains(id)).or_else(|| ids.last().copied())
+    last_used_of(store, &entries(store))
+}
+
+/// [`last_used`], among entries already read.
+pub fn last_used_of(store: &Store, all: &[Value]) -> Option<Id> {
+    let mut ids = all.iter().filter_map(|entry| entry["id"].as_u64());
+    // One window is the one used last without asking the store.
+    if all.len() < 2 {
+        return ids.next();
+    }
+    match last_used_stored(store) {
+        Some(id) if ids.clone().any(|known| known == id) => Some(id),
+        _ => ids.next_back(),
+    }
 }
 
 /// Remember `id` as the window used last.
