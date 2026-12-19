@@ -1,5 +1,5 @@
-//! `omacharts windows`: the windows, listed, opened, closed and raised, and
-//! each one's symbol and the charts linked to it.
+//! `omacharts windows`: the windows, listed, opened, renamed, closed and
+//! raised, and each one's symbol and the charts linked to it.
 //!
 //! With the app running, each verb is what its row in the Windows submenu
 //! does, or a click in the window's sidebar, done by the window. With
@@ -30,6 +30,7 @@ pub fn run(store: &Store, verb: &str, m: &clap::ArgMatches, as_json: bool, live:
         }
         "symbol" => symbol(store, m, as_json, live),
         "link" => link(store, m, as_json, live),
+        "rename" => rename(store, m, as_json, live),
         "close" => {
             let id = pick(store, live, required(m, "WINDOW")?)?;
             // The last window open closing is a quit, which keeps it.
@@ -97,6 +98,7 @@ fn listed(store: &Store, live: Option<&dyn Live>) -> Vec<WindowInfo> {
             Some(WindowInfo {
                 id,
                 title: windows::title(entry),
+                custom: windows::custom_title(entry).is_some(),
                 symbol: workspace.symbol.clone(),
                 linked: every.iter().filter(|chart| chart.linked()).count(),
                 charts: every.len(),
@@ -124,6 +126,7 @@ fn list(store: &Store, live: Option<&dyn Live>, as_json: bool) -> Result<String,
                 json!({
                     "id": window.id,
                     "title": window.title,
+                    "custom": window.custom,
                     "symbol": window.symbol.as_ref().map(|(symbol, _)| symbol),
                     "suffix": window.symbol.as_ref().and_then(|(_, suffix)| suffix.as_ref()),
                     "linked": window.linked,
@@ -193,6 +196,32 @@ fn symbol(store: &Store, m: &clap::ArgMatches, as_json: bool, live: Option<&dyn 
         json!({"window": window, "symbol": symbol, "suffix": suffix, "moved": moved}),
         format!("window {window} is on {spelled}; {moved} linked {} moved to it", if moved == 1 { "chart" } else { "charts" }),
     )
+}
+
+/// `windows rename [TITLE]`: the window's own title, as Rename window…
+/// gives it, which it is called whatever it charts; empty or left out, it
+/// is named after its symbol again.
+fn rename(store: &Store, m: &clap::ArgMatches, as_json: bool, live: Option<&dyn Live>) -> Result<String, Fault> {
+    let wanted = super::exec::arg(m, "TITLE").map(|title| title.trim()).filter(|title| !title.is_empty());
+    let (id, now) = match live {
+        Some(live) => {
+            let now = live.rename_window(wanted).ok_or_else(|| Fault::no_window("window"))?;
+            (live.window_id().unwrap_or_else(|| charts::target(store)), now)
+        }
+        None => {
+            let id = charts::target(store);
+            if windows::entry(store, id).is_none() {
+                return Err(Fault::not_found(format!("no window {id}; open the app once")));
+            }
+            windows::update(store, id, |entry| windows::set_custom_title(entry, wanted));
+            (id, windows::entry(store, id).map(|entry| windows::title(&entry)).unwrap_or_default())
+        }
+    };
+    let text = match wanted {
+        Some(_) => format!("window {id} is called {now:?}"),
+        None => format!("window {id} is called {now:?}, after its symbol"),
+    };
+    said(as_json, json!({"id": id, "title": now, "custom": wanted.is_some()}), text)
 }
 
 /// `windows link on|off`: every chart in every chartbook of the window

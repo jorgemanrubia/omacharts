@@ -660,8 +660,8 @@ pub const SURFACE: &[Noun] = &[
         verbs: &[
             Verb {
                 name: "list",
-                about: "Every window: its id, its title, which is its symbol, how many of its charts are \
-                        linked to that symbol, the chartbook it shows, the data feeds it charts from, the \
+                about: "Every window: its id, its title, which is its symbol unless it was given one \
+                        (custom), how many of its charts are linked to that symbol, the chartbook it shows, the data feeds it charts from, the \
                         account it trades in, and which was used last, which is the one a command acts \
                         on; `omacharts windows` alone does the same",
                 args: &[],
@@ -706,6 +706,18 @@ pub const SURFACE: &[Noun] = &[
                 args: &[Arg::req("STATE", "on to link every chart, off to unlink them").of(SWITCHES)],
                 flags: &[],
                 example: "omacharts windows link on",
+                json: true,
+                writes: true,
+                workspace: true,
+            },
+            Verb {
+                name: "rename",
+                about: "Give a window a title of its own, as Rename window… does: it is called that \
+                        whatever it charts. An empty or missing title takes it away, and the window is \
+                        named after its symbol again. Of the window used last, or the one --window names",
+                args: &[Arg::opt("TITLE", "the window's title; \"\" or nothing for its symbol")],
+                flags: &[],
+                example: "omacharts windows rename Metals",
                 json: true,
                 writes: true,
                 workspace: true,

@@ -91,7 +91,7 @@ crop: 1052,0,1508,436   (from the focused chart's border; the menu sits against 
 | Item | Key | Does |
 |---|---|---|
 | **New chartbook** | <kbd>Ctrl</kbd> + <kbd>N</kbd> | Opens the **New chartbook** dialog. See [Chartbooks](/manual/chartbooks/). |
-| **Windows** | | New window, Close window, Link all charts and Unlink all charts, and every window open. See [Several windows](#several-windows). |
+| **Windows** | | New window, Rename window, Close window, Link all charts and Unlink all charts, and every window open. See [Several windows](#several-windows). |
 | **Preferences** | <kbd>Ctrl</kbd> + <kbd>,</kbd> | Opens Preferences. See [Preferences](/manual/preferences/). |
 | **Log** | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>M</kbd> | Opens the [Log](#the-log). |
 | **Keyboard Shortcuts** | <kbd>?</kbd> | Opens the Keyboard shortcuts sheet. |
@@ -171,15 +171,16 @@ state:
   click 1261 24      # the new window's main menu, at the output's right edge
   click 1025 80      # Windows
 capture: bin/headless-window shot /tmp/windows-menu.png
-crop: 1952,56,608,380   (the menu sits against the window's right edge, so it ends there)
+crop: 2024,56,536,496   (the menu sits against the window's right edge, so it ends there)
 -->
-![The main menu's Windows submenu: New window and Close window, then Link all charts and Unlink all charts, then the two windows, NVDA and AMD, with AMD checked](/assets/manual/window/windows-menu.png)
+![The main menu's Windows submenu: New window, Rename window and Close window, then Link all charts and Unlink all charts, then the two windows, NVDA and AMD, with AMD checked](/assets/manual/window/windows-menu.png)
 
 The main menu's **Windows** submenu:
 
 | Item | Key | Does |
 |---|---|---|
 | **New window** | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>N</kbd> | Opens a copy of this window: the same chartbooks on the same templates, the same symbols, the same window symbol and linked charts, the same sidebar, data feeds and account. |
+| **Rename window…** | | Gives the window a title of its own. See [Titles](#titles). |
 | **Close window** | Omarchy's own key for closing a window | Closes the window and forgets it. |
 | **Link all charts** | | Links every chart in every chartbook of the window, each taking the window's symbol. |
 | **Unlink all charts** | | Unlinks every chart in every chartbook of the window. Nothing moves. |
@@ -191,7 +192,26 @@ Where a new window goes on screen is up to Omarchy.
 
 ### Titles
 
-A window is named after its symbol, as a chart's header writes it: **ES**, not ESH7, and no resolution. A click in its sidebar, or a symbol typed on a linked chart, renames the window at once; an unlinked chart does not. With no chart in the window linked, the title is the focused chart's symbol. The title is the one Omarchy shows, so the window switcher, the bar and window rules read **ES**, **NQ** or **GC**. A window cannot be given any other title.
+A window is named after its symbol, as a chart's header writes it: **ES**, not ESH7, and no resolution. A click in its sidebar, or a symbol typed on a linked chart, renames the window at once; an unlinked chart does not. With no chart in the window linked, the title is the focused chart's symbol. The title is the one Omarchy shows, so the window switcher, the bar and window rules read **ES**, **NQ** or **GC**.
+
+<!-- regenerate:
+theme: midnight
+window: 2560x1440 @2, bin/headless-window (HOME sandboxed, theme seeded)
+state:
+  omacharts chartbook rename "Chartbook 1" Desk
+  omacharts chart set --symbol NVDA --resolution 1D
+  omacharts chart split horizontal
+  omacharts windows new                     # the copy opens on the right, on NVDA
+  omacharts --window 1 windows symbol AMD   # the first, on the left, goes to AMD
+  click 1261 24      # the copy's main menu
+  click 1025 80      # Windows
+  click 1100 106     # Rename window…
+capture: bin/headless-window shot /tmp/rename-window.png
+crop: 1610,505,620,430
+-->
+![The Rename window dialog, its field empty and showing NVDA, the window's symbol, in grey, with Cancel and Rename below](/assets/manual/window/rename-window.png)
+
+**Windows › Rename window…** gives the window a title of its own, such as **Metals**. The field shows the symbol the window would be called while it is empty. Type a title and press <kbd>Enter</kbd> or **Rename**; <kbd>Esc</kbd> leaves it as it was. The window keeps that title whatever it charts, in the title bar, the **Windows** submenu and Omarchy, and has it again next launch. Empty the field and rename to go back to the symbol. **New window** does not copy the title.
 
 ### Closing and quitting
 

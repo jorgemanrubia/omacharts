@@ -1,6 +1,6 @@
 ---
 title: "Windows"
-description: "Listing, opening, closing and raising windows, setting a window's symbol, and choosing the window a command acts on."
+description: "Listing, opening, renaming, closing and raising windows, setting a window's symbol, and choosing the window a command acts on."
 section: agents
 parent: cli
 nav_order: 11.5
@@ -8,14 +8,16 @@ nav_order: 11.5
 
 Omacharts can have several windows open, each with its own chartbooks,
 sidebar, feeds, trading account and symbol ([Several windows](/manual/window/#several-windows)).
-A window is named by its title, which is its symbol, or by its id, which
-`windows list` gives and which never changes while the window exists.
+A window is named by its title, which is its symbol unless you renamed it,
+or by its id, which `windows list` gives and which never changes while the
+window exists.
 
 | Command | Does |
 |---|---|
-| `windows list` | Every window: its id, its title (its symbol), how many of its charts are linked, the chartbook it shows, the data feeds it charts from and the account it trades in. `*` marks the one used last. `--json` gives `symbol`, `suffix`, `linked`, `charts`, `feeds`, `account`, `lastUsed` and `open`. `omacharts windows` alone is the same. |
+| `windows list` | Every window: its id, its title, how many of its charts are linked, the chartbook it shows, the data feeds it charts from and the account it trades in. `*` marks the one used last. `--json` gives `custom`, true for a title of its own, `symbol`, `suffix`, `linked`, `charts`, `feeds`, `account`, `lastUsed` and `open`. `omacharts windows` alone is the same. |
 | `windows new` | Opens a copy of the window, as **New window** does. Needs a window open. |
 | `windows symbol SYMBOL [SUFFIX]` | Sets the window's symbol, as a click in its sidebar does ([Linking](/manual/cli/linking/)). |
+| `windows rename [TITLE]` | Gives the window a title of its own, as **Rename window…** does. An empty or missing title goes back to the symbol. |
 | `windows link on\|off` | Links or unlinks every chart in every chartbook of the window. |
 | `windows close WINDOW` | Closes the window and forgets it, as **Close window** does. The last window open closes as a quit, and opens again next launch. |
 | `windows focus WINDOW` | Raises the window, which makes it the one used last. Needs a window open. |
@@ -27,10 +29,18 @@ $ omacharts windows
   [exit 0]
 ```
 
-A window cannot be renamed: its title is always its symbol.
+```
+$ omacharts windows rename Metals
+window 2 is called "Metals"
+  [exit 0]
+$ omacharts windows rename
+window 2 is called "GC", after its symbol
+  [exit 0]
+```
 
 With no window open, `windows list` lists the windows the next launch opens,
-and `windows symbol`, `windows link` and `windows close` change them. The only window is
+and `windows symbol`, `windows link`, `windows rename` and `windows close`
+change them. The only window is
 never forgotten: closing it is refused with exit `5`.
 
 ## Choosing the window

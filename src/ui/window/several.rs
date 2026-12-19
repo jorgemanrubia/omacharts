@@ -1,5 +1,5 @@
-//! A window among several: its title, the Windows submenu, copying it,
-//! closing it and writing it down.
+//! A window among several: its title, the Windows submenu, renaming it,
+//! copying it, closing it and writing it down.
 //!
 //! What a window is written down as is [`crate::windows`]'s; what the app
 //! does with all of them, opening them at launch and keeping them on the
@@ -25,12 +25,24 @@ impl Window {
         self.id.get()
     }
 
-    /// What the window is called, as a chart's header writes a symbol: the
-    /// window's symbol while any chart in it is linked, which every linked
-    /// chart shows. With none linked, the window's symbol is on no chart, so
-    /// the title is the focused chart's symbol instead, the one in front of
-    /// you; with no chart to ask either, the window's symbol all the same.
+    /// What the window is called: the title somebody gave it, or else its
+    /// [`symbol_title`](Self::symbol_title).
     pub fn title(&self) -> String {
+        self.custom_title.borrow().clone().unwrap_or_else(|| self.symbol_title())
+    }
+
+    /// Whether the window was given a title of its own.
+    pub fn has_custom_title(&self) -> bool {
+        self.custom_title.borrow().is_some()
+    }
+
+    /// What the window is called with no title of its own, as a chart's
+    /// header writes a symbol: the window's symbol while any chart in it is
+    /// linked, which every linked chart shows. With none linked, the
+    /// window's symbol is on no chart, so the title is the focused chart's
+    /// symbol instead, the one in front of you; with no chart to ask either,
+    /// the window's symbol all the same.
+    pub fn symbol_title(&self) -> String {
         let shown = match self.linked_count().0 {
             0 => self
                 .panes
@@ -59,6 +71,31 @@ impl Window {
         }
     }
 
+    /// Give the window `title` as its own, or with `None` (or nothing but
+    /// spaces) go back to naming it after its symbol.
+    pub fn rename(&self, title: Option<&str>) {
+        let title = title.map(str::trim).filter(|title| !title.is_empty()).map(String::from);
+        if *self.custom_title.borrow() == title {
+            return;
+        }
+        *self.custom_title.borrow_mut() = title;
+        self.retitle();
+        self.save_workspace_quietly();
+    }
+
+    /// Rename window…: the window's own title, asked for in one field that
+    /// shows, while it is empty, the symbol the window is called without
+    /// one. Left empty, the symbol names it again.
+    pub fn ask_window_title(self: &Rc<Self>) {
+        let current = self.custom_title.borrow().clone().unwrap_or_default();
+        let this = Rc::downgrade(self);
+        crate::ui::preferences::ask_window_title(&self.window, &current, &self.symbol_title(), move |chosen| {
+            if let Some(this) = this.upgrade() {
+                this.rename(Some(&chosen));
+            }
+        });
+    }
+
     /// Bring this window to the front, which makes it the one used last.
     pub fn raise(&self) {
         self.window.present();
@@ -72,7 +109,8 @@ impl Window {
     }
 
     /// Write the window down: `workspace`, its chartbooks, when given, and
-    /// always what else it keeps of its own: its symbol, which of the rail,
+    /// always what else it keeps of its own: its symbol, its title when it
+    /// was given one, which of the rail,
     /// the drawing tools and the trading panel are out, its feeds and the
     /// account it trades in. Nothing once it has been closed for good.
     pub(super) fn write_down(&self, workspace: Option<Value>) {
@@ -86,10 +124,7 @@ impl Window {
                 entry["workspace"] = workspace;
             }
             windows::set_symbol(entry, self.symbol.borrow().as_ref());
-            // A title of its own, from the builds that had them, is no title.
-            if let Some(fields) = entry.as_object_mut() {
-                fields.remove("title");
-            }
+            windows::set_custom_title(entry, self.custom_title.borrow().as_deref());
             entry["feeds"] = json!(*self.feed_order.borrow());
             entry["trades_with"] = json!(*self.trades_with.borrow());
             if let Some(rail) = rail {
@@ -168,13 +203,15 @@ impl Window {
     /// chartbooks on the same templates, the same symbols, the same symbol
     /// of its own and the same rail, charting from the same feeds and
     /// trading in the same account. Change the copy's symbol and it goes its
-    /// own way: no window's symbol ever reaches another.
+    /// own way: no window's symbol ever reaches another. Never its title, so
+    /// two windows are not both called the same by name.
     pub fn new_window(self: &Rc<Self>) -> Option<Rc<Window>> {
         let app = self.window.application().and_downcast::<adw::Application>()?;
         self.save_workspace();
         let mut entry = windows::entry(&self.store, self.window_id())?;
         let id = self.shared.new_window_id();
         entry["id"] = json!(id);
+        windows::set_custom_title(&mut entry, None);
         // Each chart its own name among the drawings, as a copied chart is.
         fresh_names(&mut entry["workspace"]);
         let mut all = windows::entries(&self.store);
@@ -190,13 +227,14 @@ impl Window {
 
     // -- the menu ----------------------------------------------------------
 
-    /// The Windows submenu: New window and Close window; Link all charts
-    /// and Unlink all charts, for every chartbook of this window; then
-    /// every window open by its title, this one checked.
+    /// The Windows submenu: New window, Rename window… and Close window;
+    /// Link all charts and Unlink all charts, for every chartbook of this
+    /// window; then every window open by its title, this one checked.
     pub(super) fn windows_menu(&self) -> gio::Menu {
         let menu = gio::Menu::new();
         let acts = gio::Menu::new();
         shortcuts::append(&acts, "New window", "win.new-window");
+        shortcuts::append(&acts, "Rename window…", "win.rename-window");
         shortcuts::append(&acts, "Close window", "win.close-window");
         menu.append_section(None, &acts);
         let link = gio::Menu::new();
@@ -230,6 +268,15 @@ impl Window {
             }
         });
         self.window.add_action(&new);
+
+        let rename = gio::SimpleAction::new("rename-window", None);
+        let this = Rc::downgrade(self);
+        rename.connect_activate(move |_, _| {
+            if let Some(this) = this.upgrade() {
+                this.ask_window_title();
+            }
+        });
+        self.window.add_action(&rename);
 
         // Linking: every chart in the chartbook on screen, from its tab, or
         // in every chartbook of the window, from this submenu.
@@ -640,10 +687,10 @@ mod tests {
                 let section = menu.item_link(at, gio::MENU_LINK_SECTION).expect("a section");
                 (0..section.n_items()).map(|n| label(&section, n)).collect::<Vec<_>>()
             };
-            assert_eq!(rows(0), ["New window", "Close window"]);
+            assert_eq!(rows(0), ["New window", "Rename window…", "Close window"]);
             assert_eq!(rows(1), ["Link all charts", "Unlink all charts"]);
             assert_eq!(shortcuts::accel("win.new-window"), Some("<Ctrl><Alt><Shift>n"));
-            assert_eq!(shortcuts::accel("win.rename-window"), None, "no renaming a window");
+            assert_eq!(shortcuts::accel("win.rename-window"), None, "a menu item, with no key");
 
             let listed = menu.item_link(2, gio::MENU_LINK_SECTION).expect("the windows");
             let names: Vec<String> = (0..listed.n_items()).map(|at| label(&listed, at)).collect();
@@ -664,13 +711,60 @@ mod tests {
             first.show(find("GC"));
             let listed = second.windows_menu().item_link(2, gio::MENU_LINK_SECTION).expect("the windows");
             assert_eq!(label(&listed, 0), "GC");
+
+            // Renamed too.
+            first.rename(Some("Big_Metals"));
+            let listed = second.windows_menu().item_link(2, gio::MENU_LINK_SECTION).expect("the windows");
+            assert_eq!(label(&listed, 0), "Big__Metals", "an underscore is not a mnemonic");
         });
     }
 
-    /// The commands: the windows listed with their symbols; `--window` picks
-    /// one when none is open; a title two windows share is refused, naming
-    /// both; and with two windows, what a chart command did names the
-    /// window it did it in.
+    /// Rename window…: a title of its own, on the window and written down,
+    /// whatever it charts; blank, its symbol names it again, live. A copy
+    /// never takes the title, and a relaunch finds it.
+    #[test]
+    fn a_window_renamed_keeps_its_title_until_it_is_cleared() {
+        crate::ui::on_gtk(|| {
+            let store = Rc::new(Store::memory().expect("a store"));
+            let app = app();
+            let shared = Shared::new(store.clone());
+            let window = open(&app, &shared);
+            let find = |symbol: &str| window.index.find(symbol, None).expect(symbol);
+            window.show(find("ES"));
+            assert!(window.window.lookup_action("rename-window").is_some(), "the menu item has its action");
+
+            window.rename(Some("  Indices "));
+            assert_eq!(window.title(), "Indices");
+            assert_eq!(window.window.title().as_deref(), Some("Indices"));
+            assert!(window.show_from_rail(find("GC")));
+            assert_eq!(window.title(), "Indices", "whatever it charts");
+            assert_eq!(window.symbol_title(), "GC", "what the dialog shows while the field is empty");
+            let entry = windows::entry(&store, window.window_id()).expect("written down");
+            assert_eq!(entry["title"], "Indices");
+
+            let copy = window.new_window().expect("a copy");
+            assert_eq!(copy.title(), "GC", "never its title");
+            assert!(windows::entry(&store, copy.window_id()).expect("written down").get("title").is_none());
+
+            // The next launch finds it called so.
+            let next = Shared::new(store.clone());
+            next.open_windows_with(|shared, id| Window::build_for(&app, shared, vec![synthetic()], id));
+            let titles: Vec<String> = next.windows().iter().map(|window| window.title()).collect();
+            assert_eq!(titles, ["Indices", "GC"]);
+
+            window.rename(Some("   "));
+            assert_eq!(window.window.title().as_deref(), Some("GC"));
+            assert!(window.show_from_rail(find("NQ")));
+            assert_eq!(window.window.title().as_deref(), Some("NQ"), "the symbol names it again, as it changes");
+            let entry = windows::entry(&store, window.window_id()).expect("written down");
+            assert!(entry.get("title").is_none(), "only a title somebody gave is written: {entry}");
+        });
+    }
+
+    /// The commands: the windows listed with their symbols and renamed;
+    /// `--window` picks one when none is open; a title two windows share is
+    /// refused, naming both; and with two windows, what a chart command did
+    /// names the window it did it in.
     #[test]
     fn the_windows_are_listed_and_named_from_the_command_line() {
         crate::ui::on_gtk(|| {
@@ -709,8 +803,22 @@ mod tests {
             let both = command(&first, &["windows", "focus", "nq"]);
             assert_eq!(both.code, crate::cli::EXIT_AMBIGUOUS);
             assert!(both.err.contains(&format!("id {}", first.window_id())) && both.err.contains(&format!("id {}", second.window_id())), "{}", both.err);
-            let gone = command(&first, &["windows", "rename", "1", "Tech"]);
-            assert_ne!(gone.code, 0, "no renaming a window");
+
+            // Renamed, it is picked by its title, and the list says so.
+            let renamed = command(&second, &["windows", "rename", "Tech"]);
+            assert_eq!(renamed.code, 0, "{}", renamed.err);
+            assert_eq!(renamed.out.trim(), format!("window {} is called \"Tech\"", second.window_id()));
+            assert_eq!(second.window.title().as_deref(), Some("Tech"));
+            let listed = command(&first, &["windows", "list", "--json"]);
+            let listed: serde_json::Value = serde_json::from_str(&listed.out).expect("json");
+            assert_eq!((listed["windows"][1]["title"].as_str(), listed["windows"][1]["custom"].as_bool()), (Some("Tech"), Some(true)));
+            assert_eq!(listed["windows"][0]["custom"], false);
+            assert_eq!(command(&first, &["windows", "focus", "tech"]).code, 0);
+            let cleared = command(&second, &["windows", "rename", "", "--json"]);
+            let cleared: serde_json::Value = serde_json::from_str(&cleared.out).expect("json");
+            assert_eq!((cleared["title"].as_str(), cleared["custom"].as_bool()), (Some("NQ"), Some(false)));
+            assert_eq!(second.title(), "NQ");
+            second.rename(Some("Tech"));
 
             // With none open, `--window` picks among those written down.
             first.save_workspace();
@@ -720,6 +828,20 @@ mod tests {
             assert_eq!(picked.code, 0, "{}", picked.err);
             let nobody = crate::cli::run_for(&args, &store, None, &crate::cli::Here, Some("Metals"));
             assert_eq!(nobody.code, crate::cli::EXIT_NOT_FOUND);
+
+            // And renamed there as data, by its title; left out, cleared.
+            let rename = |words: &[&str], window: Option<&str>| {
+                let args: Vec<String> = std::iter::once("omacharts").chain(words.iter().copied()).map(String::from).collect();
+                crate::cli::run_for(&args, &store, None, &crate::cli::Here, window)
+            };
+            let metals = rename(&["windows", "rename", "Metals"], Some("Tech"));
+            assert_eq!(metals.code, 0, "{}", metals.err);
+            assert_eq!(metals.out.trim(), format!("window {} is called \"Metals\"", second.window_id()));
+            assert_eq!(windows::entry(&store, second.window_id()).expect("written")["title"], "Metals");
+            let cleared = rename(&["windows", "rename"], Some("Metals"));
+            assert_eq!(cleared.code, 0, "{}", cleared.err);
+            assert!(cleared.out.contains("is called \"NQ\", after its symbol"), "{}", cleared.out);
+            assert!(windows::entry(&store, second.window_id()).expect("written").get("title").is_none());
         });
     }
 

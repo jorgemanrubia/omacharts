@@ -306,6 +306,7 @@ impl Shared {
             .map(|window| crate::cli::WindowInfo {
                 id: window.window_id(),
                 title: window.title(),
+                custom: window.has_custom_title(),
                 symbol: window.window_symbol(),
                 linked: window.linked_count().0,
                 charts: window.linked_count().1,

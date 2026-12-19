@@ -171,8 +171,9 @@ From anywhere:
 
 Each window has one symbol, and each chart is **Linked** or **Unlinked**.
 Every linked chart shows the window's symbol, in every chartbook of the
-window, the ones not on screen too. The window is titled by it. An unlinked
-chart changes only when you change that chart.
+window, the ones not on screen too. The window is titled by it, unless you
+[renamed it](/manual/window/#titles). An unlinked chart changes only when you
+change that chart.
 
 <!-- regenerate:
 theme: tokyo-night
