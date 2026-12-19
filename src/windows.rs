@@ -3,17 +3,19 @@
 //! One setting, `windows`, holds every window that was open when the app
 //! last quit, in the order they were opened: each one's chartbooks, its
 //! symbol, which of the rail, the drawing tools and the trading panel it was
-//! showing, the feeds it charts from and the account it trades in.
+//! showing, the feeds it charts from, the account it trades in, and its
+//! title when somebody gave it one.
 //!
 //! ```text
 //! windows: [
 //!   { id: 1, symbol: "ES", suffix: null, workspace: { books: [...], active: 0 } },
-//!   { id: 2, symbol: "GC", suffix: null, workspace: { ... } }
+//!   { id: 2, symbol: "GC", suffix: null, title: "Metals", workspace: { ... } }
 //! ]
 //! ```
 //!
 //! The symbol is the window's: every linked chart in it shows it (see
-//! [`crate::links`]), and it is the window's title.
+//! [`crate::links`]), and it is the window's title unless the window was
+//! given one of its own.
 //!
 //! Edited as [`serde_json::Value`], by the window and by the command line
 //! alike, for the reason `crate::cli::charts` gives: a field this build does
@@ -205,9 +207,35 @@ pub fn spell(symbol: &str, suffix: Option<&str>) -> String {
     }
 }
 
-/// What a window is called, as a chart's header writes a symbol: its
-/// symbol, or with no chart in it linked, its focused chart's.
+/// The title somebody gave the window, if any.
+pub fn custom_title(entry: &Value) -> Option<String> {
+    entry["title"].as_str().map(str::trim).filter(|title| !title.is_empty()).map(String::from)
+}
+
+/// Give the window `title` as its own, or with `None` (or nothing but
+/// spaces) none: only a title somebody gave is written down, never the
+/// symbol one.
+pub fn set_custom_title(entry: &mut Value, title: Option<&str>) {
+    match title.map(str::trim).filter(|title| !title.is_empty()) {
+        Some(title) => entry["title"] = json!(title),
+        None => {
+            if let Some(fields) = entry.as_object_mut() {
+                fields.remove("title");
+            }
+        }
+    }
+}
+
+/// What a window is called: the title somebody gave it, or else its
+/// symbol as a chart's header writes it, or with no chart in it linked, its
+/// focused chart's.
 pub fn title(entry: &Value) -> String {
+    custom_title(entry).unwrap_or_else(|| symbol_title(entry))
+}
+
+/// What a window with no title of its own is called: its symbol, or with
+/// no chart in it linked, its focused chart's.
+fn symbol_title(entry: &Value) -> String {
     // As the open window titles itself: with nothing linked, the focused
     // chart's symbol.
     let workspace = &entry["workspace"];
@@ -381,9 +409,26 @@ mod tests {
         set_symbol(&mut entry, Some(&("GC".into(), None)));
         assert_eq!(title(&entry), "GC");
         assert_eq!(title(&json!({"id": 1, "workspace": null})), UNTITLED);
-        // A title somebody gave a window before is no title now.
-        entry["title"] = json!("Metals");
-        assert_eq!(title(&entry), "GC");
+    }
+
+    #[test]
+    fn a_title_of_its_own_wins_until_it_is_cleared() {
+        let mut entry = json!({"id": 1, "symbol": "GC", "workspace": {"books": [
+            {"focused": 1, "panes": [{"id": 1, "symbol": "GC", "linked": true}]}
+        ]}});
+        set_custom_title(&mut entry, Some("  Metals "));
+        assert_eq!(title(&entry), "Metals");
+        assert_eq!(custom_title(&entry).as_deref(), Some("Metals"));
+        assert_eq!(symbol_title(&entry), "GC");
+        set_symbol(&mut entry, Some(&("SI".into(), None)));
+        assert_eq!(title(&entry), "Metals", "whatever it charts");
+
+        set_custom_title(&mut entry, Some("   "));
+        assert_eq!(title(&entry), "SI");
+        assert!(entry.get("title").is_none(), "only a title somebody gave is written: {entry}");
+        set_custom_title(&mut entry, Some("Metals"));
+        set_custom_title(&mut entry, None);
+        assert!(entry.get("title").is_none());
     }
 
     #[test]

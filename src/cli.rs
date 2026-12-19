@@ -308,6 +308,11 @@ pub trait Live {
     fn focus_window(&self, _id: crate::windows::Id) -> Result<(), Fault> {
         Err(Fault::no_window("window"))
     }
+    /// Give this window `title` as its own, as Rename window… does, or with
+    /// `None` name it after its symbol again; what it is called now.
+    fn rename_window(&self, _title: Option<&str>) -> Option<String> {
+        None
+    }
     /// What is selected on chart `pane` of the chartbook on screen: held by
     /// the window and nowhere else, so nothing without one.
     fn selection(&self, _pane: u32) -> Option<Selection> {
@@ -579,7 +584,10 @@ pub trait Live {
 pub struct WindowInfo {
     pub id: crate::windows::Id,
     pub title: String,
-    /// The window's symbol, which is its title, and its venue suffix.
+    /// Whether the title is one somebody gave it, rather than its symbol.
+    pub custom: bool,
+    /// The window's symbol, which is its title unless it was given one, and
+    /// its venue suffix.
     pub symbol: Option<crate::links::Shown>,
     /// How many of its charts are linked to it, in every chartbook, of how
     /// many.
@@ -1659,6 +1667,11 @@ impl Live for Rc<crate::ui::Window> {
         let window = self.shared().window_by_id(id).ok_or_else(|| Fault::not_found(format!("no window {id} is open")))?;
         window.raise();
         Ok(())
+    }
+
+    fn rename_window(&self, title: Option<&str>) -> Option<String> {
+        crate::ui::Window::rename(self, title);
+        Some(crate::ui::Window::title(self))
     }
 
     fn reload_workspace(&self) {

@@ -362,7 +362,9 @@ pub fn dispatch(
 /// The verbs that tell the window what they changed themselves, as a click
 /// would, so nothing is rebuilt after them. Putting the sidebar away is one
 /// button; rebuilding every chart for it would flicker the whole window.
-const TELL_THE_WINDOW: &[(&str, &str)] = &[("chartbook", "sidebar"), ("chart", "drawing-tools")];
+/// Renaming a window changes its title and nothing on screen.
+const TELL_THE_WINDOW: &[(&str, &str)] =
+    &[("chartbook", "sidebar"), ("chart", "drawing-tools"), ("windows", "rename")];
 
 /// The verbs that change nothing in the arrangement but indicators, which
 /// the window draws again on the charts it already has. Rebuilding every

@@ -63,7 +63,8 @@ command acts on the window the user used last; `--window NAME` or `--window
 ID`, anywhere on the line, picks another, and `omacharts windows` lists them
 with `*` on the one used last. A title two windows share exits 4 with both
 ids. With two or more windows open, a reply ends `, window NQ`: read it back
-like the chart. A window is titled by its symbol and cannot be renamed. "The
+like the chart. A window is titled by its symbol, unless `windows rename
+Metals` gave it a title of its own; `windows rename` alone takes it away. "The
 same setup for NQ" is `windows new` (needs the app open), which copies the
 window, symbol and all; then `windows symbol NQ` in it, since the new window
 is the one used last. Each window's symbol is its own, so the original stays
@@ -278,7 +279,7 @@ omacharts watchlist add Spreads 'GC/SI' '(SPY+QQQ)/2' '3*CL - HO*42'
 **Each window has one symbol, and its linked charts show it.** A chart is
 linked or unlinked. Every linked chart, in every chartbook of the window,
 on screen or not, shows the window's symbol; the window's title is that
-symbol. A click in the window's sidebar, `omacharts SYMBOL` (the bar
+symbol, unless it was renamed. A click in the window's sidebar, `omacharts SYMBOL` (the bar
 widget's click, for the window used last), `windows symbol SYMBOL`, or
 `chart set --symbol` on a linked chart sets the window's symbol, and every
 linked chart in that window goes with it. No other window is ever touched.

@@ -5691,6 +5691,9 @@ pub struct Window {
     /// The window's symbol and its venue suffix: what every linked chart in
     /// it shows, in every chartbook, and its title. See [`crate::links`].
     symbol: RefCell<Option<crate::links::Shown>>,
+    /// The title somebody gave the window with Rename window…, which it is
+    /// called whatever it charts; `None` while its symbol names it.
+    custom_title: RefCell<Option<String>>,
     /// The feeds this window charts from, by id, top first, once it has an
     /// order of its own; `None` while it follows the stored one, which is
     /// what Preferences sets for every window that has not chosen.
@@ -5960,6 +5963,7 @@ impl Window {
             tag: shared.next_tag(),
             id: Cell::new(id),
             symbol: RefCell::new(entry.as_ref().and_then(crate::windows::symbol)),
+            custom_title: RefCell::new(entry.as_ref().and_then(crate::windows::custom_title)),
             feed_order: RefCell::new(entry.as_ref().and_then(|entry| {
                 serde_json::from_value::<Vec<String>>(entry["feeds"].clone()).ok().filter(|order| !order.is_empty())
             })),
@@ -8025,10 +8029,11 @@ impl Window {
             .filter(|(_, (ids, picked))| !ids.is_empty() || picked.is_some())
             .collect();
 
-        // The window's symbol as written down, which a command may have
-        // changed.
+        // The window's symbol and title as written down, which a command
+        // may have changed.
         if let Some(entry) = crate::windows::entry(&self.store, self.id.get()) {
             *self.symbol.borrow_mut() = crate::windows::symbol(&entry);
+            *self.custom_title.borrow_mut() = crate::windows::custom_title(&entry);
         }
         if !self.restore_workspace() {
             // An arrangement that cannot be rebuilt leaves the charts alone:

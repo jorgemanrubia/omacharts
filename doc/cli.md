@@ -98,14 +98,15 @@ $ omacharts windows
   [exit 0]
 ```
 
-A window's title is its symbol (see [Linking](#linking)), and cannot be
-changed any other way.
+A window's title is its symbol (see [Linking](#linking)), unless it was given
+one of its own with **Rename window…** or `windows rename`.
 
 | Command | Does |
 |---|---|
-| `windows list` | Every window: its id, its title, which is its symbol, how many of its charts are linked, the chartbook it shows, the data feeds it charts from and the account it trades in. `--json` gives `symbol`, `suffix`, `linked`, `charts`, `chartbook`, `feeds`, `account`, `lastUsed` and `open`. `omacharts windows` alone is the same. |
+| `windows list` | Every window: its id, its title, which is its symbol unless it was given one, how many of its charts are linked, the chartbook it shows, the data feeds it charts from and the account it trades in. `--json` gives `custom`, true for a title it was given, `symbol`, `suffix`, `linked`, `charts`, `chartbook`, `feeds`, `account`, `lastUsed` and `open`. `omacharts windows` alone is the same. |
 | `windows new` | Opens a copy of the window used last, or of the one `--window` names, as **New window** does. Needs a window open. |
 | `windows symbol SYMBOL [SUFFIX]` | Sets the window's symbol, as a click in its sidebar does: every linked chart in the window shows it. |
+| `windows rename [TITLE]` | Gives the window used last, or the one `--window` names, a title of its own, as **Rename window…** does. An empty or missing title takes it away, and the symbol names the window again. Works with no window open too. |
 | `windows link on\|off` | Links every chart in every chartbook of the window, or unlinks them, as **Link all charts** and **Unlink all charts** in the Windows menu do. |
 | `windows close WINDOW` | Closes the window and forgets it, as **Close window** does. The last window open is closed as a quit, and opens again next launch. With none open, forgets it from the next launch, unless it is the only one. |
 | `windows focus WINDOW` | Raises the window, which makes it the one used last. Needs a window open. |

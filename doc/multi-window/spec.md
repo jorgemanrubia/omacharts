@@ -21,7 +21,7 @@ What the windows share and what they keep to themselves is the whole design:
 | Studies on a template: add, remove or change one and every chart on it changes, in every window | Its symbol, which every linked chart in it shows, and the symbol, suffix and resolution of every chart |
 | Watchlists and their contents | Which watchlist each chartbook's rail shows |
 | Drawings, which belong to a symbol | Whether the rail, trading panel and drawing tools are showing |
-| | Its title, which is its symbol |
+| | Its title: its symbol, or one it was given |
 | Preferences and theme | Which data feeds it charts from, in what order |
 | Connections and logins to feeds and trading services, accounts and orders | Which trading service and account its order entry, trading panel and chart orders use |
 | The clipboard, so a drawing or study copies between windows | |
@@ -41,6 +41,8 @@ The main menu gets a Windows submenu:
   window symbol, and the same charts linked. Then you change what it charts:
   a click in the copy's sidebar moves the copy's linked charts and never the
   original's.
+- **Rename window…** — gives this window a title of its own (see
+  [Titles](#titles)).
 - **Close window** — closes this window and forgets it.
 
 Then, in a section of their own, **Link all charts** and **Unlink all
@@ -48,8 +50,6 @@ charts**, for every chartbook of the window (see [Linking](#linking-one-symbol-p
 
 Under them, every open window by its title, with the current one checked;
 picking one raises it.
-
-A window cannot be renamed: its title is always its symbol.
 
 Keys: **Ctrl+Alt+Shift+N** is New window, next to Ctrl+N for chartbooks. It
 is in the shortcuts sheet and shown in the menu. Ctrl+Q keeps quitting the whole app.
@@ -61,14 +61,25 @@ or Ctrl+Alt+Shift+N with the rail focused would add a section as well.
 ## Titles
 
 A window's title is its symbol, as a chart's header writes it (`ES`, not
-`ESH7`, and no resolution), and nothing else: there are no titles of a
-window's own. It follows the symbol: a click in the sidebar, or a symbol
-typed on a linked chart, retitles the window at once. An unlinked chart,
-focused or changed, does not.
+`ESH7`, and no resolution). It follows the symbol: a click in the sidebar, or
+a symbol typed on a linked chart, retitles the window at once. An unlinked
+chart, focused or changed, does not.
+
+**Rename window…** gives the window a title of its own instead. Its dialog
+has one field, empty while the window has no title of its own, showing the
+symbol title as its placeholder; it is filled with the title when there is
+one. Return or Rename applies what was typed, and Escape or Cancel leaves the
+title as it was. Whatever is typed is the window's title from then on,
+whatever it charts. Left empty, or only spaces, the title of its own goes and
+the symbol names the window again, following it as before. There is no key
+for it.
 
 The title is the window's title for Hyprland too, so the switcher, the bar and
-window rules all see "ES", "NQ", "GC". It is not written down as a title; the
-symbol is, and the title is worked out from it.
+window rules all see "ES", "NQ", "GC", or "Metals". The symbol title is not
+written down; the symbol is, and the title is worked out from it. A title of
+the window's own is written down with the window, as `title`, and comes back
+next launch. New window never copies it, so two windows are not called the
+same by name.
 
 ## Closing, quitting and coming back
 
@@ -92,7 +103,7 @@ Today one setting, `workspace`, holds the window's chartbooks
 ```
 windows: [
   { id: 1, symbol: "ES", suffix: null, workspace: { books: [...], active: 0 } },
-  { id: 2, symbol: "GC", suffix: null, workspace: { ... } }
+  { id: 2, symbol: "GC", suffix: null, title: "Metals", workspace: { ... } }
 ]
 ```
 
@@ -100,6 +111,7 @@ windows: [
   the CLI can name a window that shares its title with another.
 - `symbol` and `suffix` are the window's symbol, written the way a chart
   writes its own. Each chart says `"linked": true` or `false`.
+- `title` is there only when the window was given a title of its own.
 - The first launch on this version turns the old `workspace` into window 1.
   A window list nobody can read falls back the way a workspace nobody can
   read does today. A title written by an earlier build of this branch is
@@ -141,8 +153,9 @@ Focus / Follow / Pinned modes on main). Simple on purpose: two options.
   changing them directly.
 - Other windows are never touched: each has its own symbol. That is what
   keeps the ES, NQ and GC windows apart, with nothing to set up.
-- The window's title is the window's symbol. With no chart in the window
-  linked, it is the focused chart's symbol instead.
+- The window's title is the window's symbol, unless it was given one of its
+  own. With no chart in the window linked, it is the focused chart's symbol
+  instead.
 - A new chart starts Linked, on the window's symbol. Linking an existing
   chart gives the window that chart's symbol, and the other linked charts
   follow; Link all charts does the same with the focused chart.
@@ -173,8 +186,9 @@ become Unlinked on the way up without the sidebar going dead.
 
 Link groups and their colours, the group picker, rail groups, the Watchlist
 option, Ctrl+Shift+L, Alt+Shift+digit, New window's group remapping, `rail
-link`, `omacharts links`. Renaming a window goes too: Rename window…, its
-dialog, Ctrl+Alt+Shift+R, `windows rename` and `windows new --title`. The
+link`, `omacharts links`. Renaming a window went too, and came back later
+as Rename window… and `windows rename` alone: no key, and no `windows new
+--title`. The
 link sign's hover-only showing and the symmetric header corner stay; the
 sign itself became a plain infinity outline.
 
@@ -248,11 +262,13 @@ the window you used last, unless told otherwise:
 
 - `--window NAME|ID` on every chart, chartbook and rail command picks the
   window. A name two windows share is refused, listing both with their ids.
-- `omacharts windows` lists them: id, title (its symbol), how many charts
-  are linked, the chartbook showing, and which was used last.
+- `omacharts windows` lists them: id, title (its symbol, or the one it was
+  given, which `--json` marks `custom`), how many charts are linked, the
+  chartbook showing, and which was used last.
 - `omacharts windows new`, `omacharts windows symbol SYMBOL`, `omacharts
-  windows link on|off`, `omacharts windows close ID|NAME`, and `omacharts
-  windows focus ID|NAME`.
+  windows link on|off`, `omacharts windows rename [TITLE]`, `omacharts
+  windows close ID|NAME`, and `omacharts windows focus ID|NAME`. An empty or
+  missing title takes a window's own title away.
 - Output names the window as well as the chart, so an implicit target can be
   caught going to the wrong one: "added SMA(200) on pos:0 NQ 5m in Trading,
   window NQ".
