@@ -83,6 +83,7 @@ A listing outside the US is its ticker plus its venue's suffix. `SAP DE` and `SA
 | `T` | TSE, Tokyo |
 | `TO` | TSX, Toronto |
 | `HK` | HKEX, Hong Kong |
+| `CO` | Nasdaq Copenhagen |
 | `TW` | TWSE, Taiwan |
 | `TWO` | TPEx, Taiwan |
 
