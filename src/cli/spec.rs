@@ -435,6 +435,7 @@ const STYLES: &[&str] = &["candles", "heikin-ashi", "ohlc", "line", "none"];
 const SESSIONS: &[&str] = &["regular", "extended"];
 const CONTINUOUS: &[&str] = &["back-adjusted", "as-traded"];
 const SPLITS: &[&str] = &["horizontal", "vertical"];
+const CHART_SIDES: &[&str] = &["above", "below", "left", "right"];
 const KINDS: &[&str] = &[
     "volume", "sma", "ema", "vwap", "bollinger", "volume_profile", "market_profile", "rsi", "macd", "atr",
     "stochastic", "session_times", "cvd", "volume_delta", "footprint", "large_orders",
@@ -1309,6 +1310,35 @@ pub const SURFACE: &[Noun] = &[
                     Flag::valued("chart", "CHART", CHART_SELECTOR),
                 ],
                 example: "omacharts chart close --chart 2",
+                json: true,
+                writes: true,
+                workspace: true,
+            },
+            Verb {
+                name: "move",
+                about: "Put a chart on a side of another, dividing that one for it, or along a side of the whole layout, as dragging it by its symbol does",
+                args: &[
+                    Arg::req("SIDE", "which side of the target it goes on").of(CHART_SIDES),
+                    Arg::req("TARGET", "the chart it goes beside, `pos:N` or an id, or `layout` for a side of all the charts"),
+                ],
+                flags: &[
+                    Flag::valued("book", "BOOK", "which chartbook (default: the open one)"),
+                    Flag::valued("chart", "CHART", CHART_SELECTOR),
+                ],
+                example: "omacharts chart move below pos:0 --chart pos:1",
+                json: true,
+                writes: true,
+                workspace: true,
+            },
+            Verb {
+                name: "swap",
+                about: "Trade the places of two charts, as dropping one in the middle of the other does",
+                args: &[Arg::req("TARGET", "the chart it trades places with, `pos:N` or an id")],
+                flags: &[
+                    Flag::valued("book", "BOOK", "which chartbook (default: the open one)"),
+                    Flag::valued("chart", "CHART", CHART_SELECTOR),
+                ],
+                example: "omacharts chart swap pos:1 --chart pos:0",
                 json: true,
                 writes: true,
                 workspace: true,

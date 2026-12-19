@@ -2150,6 +2150,380 @@ impl Node {
             }
         }
     }
+
+    /// The same arrangement with the charts `a` and `b` in each other's
+    /// places. Nothing else moves, not even a divider.
+    pub fn swapped(&self, a: u32, b: u32) -> Node {
+        match self {
+            Node::Leaf(id) if *id == a => Node::Leaf(b),
+            Node::Leaf(id) if *id == b => Node::Leaf(a),
+            Node::Leaf(id) => Node::Leaf(*id),
+            Node::Split {
+                horizontal,
+                ratio,
+                first,
+                second,
+            } => Node::Split {
+                horizontal: *horizontal,
+                ratio: *ratio,
+                first: Box::new(first.swapped(a, b)),
+                second: Box::new(second.swapped(a, b)),
+            },
+        }
+    }
+
+    /// The chart `id` moved to `place`: out of where it is and in where it
+    /// was put, with nothing else in the window changing shape more than it
+    /// has to.
+    ///
+    /// Charts in a row (or a column) are a run, the way the eye reads them,
+    /// whatever splits wrote it down:
+    ///
+    /// - moved along its own run, a chart changes places and keeps its size;
+    /// - joining a run, it is given an equal share and the others give it
+    ///   room in proportion;
+    /// - leaving one, its share goes back to all of the rest in proportion,
+    ///   not to the one neighbour that closing it would give it to;
+    /// - beside a chart in a run the other way, that chart is divided in
+    ///   two for it.
+    ///
+    /// Along an edge of the whole arrangement it takes one track's worth of
+    /// it: a third beside two columns, a half beside one chart.
+    ///
+    /// `None` when there is no such move: a chart moved beside or swapped
+    /// with itself, a chart or a target not in the tree, or a chart on its
+    /// own, which has nowhere else to go. A move that changes nothing is
+    /// a move: [`Node::same_shape`] tells.
+    pub fn moved(&self, id: u32, place: Placement) -> Option<Node> {
+        let leaves = self.leaves();
+        if !leaves.contains(&id) || leaves.len() < 2 {
+            return None;
+        }
+        let target = place.target();
+        if target == Some(id) || target.is_some_and(|target| !leaves.contains(&target)) {
+            return None;
+        }
+        let side = match place {
+            Placement::Swap(with) => return Some(self.swapped(id, with)),
+            Placement::Beside(_, side) | Placement::Edge(side) => side,
+        };
+        let mut tile = Tile::of(self);
+        // Each chart keeps its size moving along its own run.
+        let sizes = target.and_then(|target| tile.pair_in_run(id, target, side.horizontal()));
+        tile.remove(id);
+        tile = Tile::of(&tile.node());
+        match place {
+            Placement::Beside(target, side) => {
+                tile.insert(target, id, side, sizes);
+            }
+            _ => tile.edge(id, side),
+        }
+        Some(tile.node())
+    }
+
+    /// Where each chart stands, as a share of the area: left, top, width
+    /// and height, each from 0 to 1.
+    pub fn rects(&self) -> HashMap<u32, (f64, f64, f64, f64)> {
+        fn fill(
+            node: &Node,
+            (x, y, w, h): (f64, f64, f64, f64),
+            out: &mut HashMap<u32, (f64, f64, f64, f64)>,
+        ) {
+            match node {
+                Node::Leaf(id) => {
+                    out.insert(*id, (x, y, w, h));
+                }
+                Node::Split {
+                    horizontal,
+                    ratio,
+                    first,
+                    second,
+                } => {
+                    let ratio = ratio.clamp(DIVIDER_MIN, DIVIDER_MAX);
+                    if *horizontal {
+                        fill(first, (x, y, w * ratio, h), out);
+                        fill(second, (x + w * ratio, y, w * (1.0 - ratio), h), out);
+                    } else {
+                        fill(first, (x, y, w, h * ratio), out);
+                        fill(second, (x, y + h * ratio, w, h * (1.0 - ratio)), out);
+                    }
+                }
+            }
+        }
+        let mut out = HashMap::new();
+        fill(self, (0.0, 0.0, 1.0, 1.0), &mut out);
+        out
+    }
+
+    /// Whether the two put every chart in the same place, whatever splits
+    /// wrote them down: a move that comes back to this changed nothing.
+    pub fn same_shape(&self, other: &Node) -> bool {
+        let (mine, theirs) = (self.rects(), other.rects());
+        mine.len() == theirs.len()
+            && mine.iter().all(|(id, a)| {
+                theirs.get(id).is_some_and(|b| {
+                    [(a.0, b.0), (a.1, b.1), (a.2, b.2), (a.3, b.3)]
+                        .iter()
+                        .all(|(a, b)| (a - b).abs() < 1e-6)
+                })
+            })
+    }
+}
+
+/// The arrangement as the eye reads it: runs of charts side by side or one
+/// above another, each with its share, rather than the pairs the splits
+/// write down. A run never holds a run the same way: that is one run.
+#[derive(Clone, PartialEq, Debug)]
+enum Tile {
+    Leaf(u32),
+    Run {
+        horizontal: bool,
+        items: Vec<(Tile, f64)>,
+    },
+}
+
+impl Tile {
+    fn of(node: &Node) -> Tile {
+        fn flatten(node: &Node, axis: bool, share: f64, out: &mut Vec<(Tile, f64)>) {
+            match node {
+                Node::Split {
+                    horizontal,
+                    ratio,
+                    first,
+                    second,
+                } if *horizontal == axis => {
+                    let ratio = ratio.clamp(DIVIDER_MIN, DIVIDER_MAX);
+                    flatten(first, axis, share * ratio, out);
+                    flatten(second, axis, share * (1.0 - ratio), out);
+                }
+                _ => out.push((Tile::of(node), share)),
+            }
+        }
+        match node {
+            Node::Leaf(id) => Tile::Leaf(*id),
+            Node::Split { horizontal, .. } => {
+                let mut items = Vec::new();
+                flatten(node, *horizontal, 1.0, &mut items);
+                Tile::Run {
+                    horizontal: *horizontal,
+                    items,
+                }
+            }
+        }
+    }
+
+    /// Back to splits: each run a chain of them, the first item against the
+    /// rest.
+    fn node(&self) -> Node {
+        fn chain(horizontal: bool, items: &[(Tile, f64)]) -> Node {
+            match items {
+                [] => Node::Leaf(0),
+                [(only, _)] => only.node(),
+                [(first, share), rest @ ..] => {
+                    let total: f64 = items.iter().map(|(_, share)| share).sum();
+                    Node::Split {
+                        horizontal,
+                        ratio: (share / total).clamp(DIVIDER_MIN, DIVIDER_MAX),
+                        first: Box::new(first.node()),
+                        second: Box::new(chain(horizontal, rest)),
+                    }
+                }
+            }
+        }
+        match self {
+            Tile::Leaf(id) => Node::Leaf(*id),
+            Tile::Run { horizontal, items } => chain(*horizontal, items),
+        }
+    }
+
+    /// The shares of `a` and `b` when both are in one run `horizontal`.
+    fn pair_in_run(&self, a: u32, b: u32, axis: bool) -> Option<(f64, f64)> {
+        let Tile::Run { horizontal, items } = self else {
+            return None;
+        };
+        let share = |id: u32| {
+            items
+                .iter()
+                .find(|(tile, _)| *tile == Tile::Leaf(id))
+                .map(|(_, share)| *share)
+        };
+        if *horizontal == axis
+            && let (Some(a), Some(b)) = (share(a), share(b))
+        {
+            return Some((a, b));
+        }
+        items
+            .iter()
+            .find_map(|(tile, _)| tile.pair_in_run(a, b, axis))
+    }
+
+    /// Take the chart `id` out, its share going to the rest of its run.
+    fn remove(&mut self, id: u32) {
+        let Tile::Run { items, .. } = self else {
+            return;
+        };
+        items.retain(|(tile, _)| *tile != Tile::Leaf(id));
+        for (tile, _) in items.iter_mut() {
+            tile.remove(id);
+        }
+        if items.len() == 1 {
+            *self = items.remove(0).0;
+        }
+    }
+
+    /// Put `id` on `side` of the chart `target`: into the run it stands in
+    /// when that run goes the same way, else dividing it in two. `sizes`
+    /// are the two's own shares when they come from one run.
+    fn insert(&mut self, target: u32, id: u32, side: Side, sizes: Option<(f64, f64)>) -> bool {
+        let axis = side.horizontal();
+        let pair = |own: f64, theirs: f64| {
+            let (moved, target) = ((Tile::Leaf(id), own), (Tile::Leaf(target), theirs));
+            Tile::Run {
+                horizontal: axis,
+                items: if side.first() {
+                    vec![moved, target]
+                } else {
+                    vec![target, moved]
+                },
+            }
+        };
+        match self {
+            Tile::Leaf(leaf) if *leaf == target => {
+                let (own, theirs) = sizes.unwrap_or((1.0, 1.0));
+                *self = pair(own, theirs);
+                true
+            }
+            Tile::Leaf(_) => false,
+            Tile::Run { horizontal, items } => {
+                if *horizontal == axis
+                    && let Some(at) = items
+                        .iter()
+                        .position(|(tile, _)| *tile == Tile::Leaf(target))
+                {
+                    // Its size measured against the target's, which taking
+                    // it out may have written down at another scale.
+                    let total: f64 = items.iter().map(|(_, share)| share).sum();
+                    let theirs_now = items[at].1;
+                    let share = sizes.map_or(total / items.len() as f64, |(own, theirs)| {
+                        own / theirs * theirs_now
+                    });
+                    items.insert(
+                        if side.first() { at } else { at + 1 },
+                        (Tile::Leaf(id), share),
+                    );
+                    return true;
+                }
+                items
+                    .iter_mut()
+                    .any(|(tile, _)| tile.insert(target, id, side, sizes))
+            }
+        }
+    }
+
+    /// How many charts stand in a line the way `axis` counts: columns for
+    /// side by side, rows for one above another.
+    fn tracks(&self, axis: bool) -> usize {
+        match self {
+            Tile::Leaf(_) => 1,
+            Tile::Run { horizontal, items } if *horizontal == axis => items.len(),
+            Tile::Run { items, .. } => items
+                .iter()
+                .map(|(tile, _)| tile.tracks(axis))
+                .max()
+                .unwrap_or(1),
+        }
+    }
+
+    /// Put `id` along `side` of everything: one more item of the outer run
+    /// when it goes that way, else a track's worth of a new one.
+    fn edge(&mut self, id: u32, side: Side) {
+        let axis = side.horizontal();
+        if let Tile::Run { horizontal, items } = self
+            && *horizontal == axis
+        {
+            let total: f64 = items.iter().map(|(_, share)| share).sum();
+            let item = (Tile::Leaf(id), total / items.len() as f64);
+            match side.first() {
+                true => items.insert(0, item),
+                false => items.push(item),
+            }
+            return;
+        }
+        let tracks = self.tracks(axis) as f64;
+        let rest = (std::mem::replace(self, Tile::Leaf(id)), tracks);
+        let moved = (Tile::Leaf(id), 1.0);
+        *self = Tile::Run {
+            horizontal: axis,
+            items: if side.first() {
+                vec![moved, rest]
+            } else {
+                vec![rest, moved]
+            },
+        };
+    }
+}
+
+/// A side of a chart, or of the whole arrangement.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Side {
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+impl Side {
+    /// Whether putting a chart on this side divides left from right.
+    pub fn horizontal(self) -> bool {
+        matches!(self, Side::Left | Side::Right)
+    }
+
+    /// Whether the chart put on this side comes first in the split: above,
+    /// or to the left.
+    pub fn first(self) -> bool {
+        matches!(self, Side::Top | Side::Left)
+    }
+
+    /// The word a command takes for it, and says it back with.
+    pub fn word(self) -> &'static str {
+        match self {
+            Side::Top => "above",
+            Side::Bottom => "below",
+            Side::Left => "left",
+            Side::Right => "right",
+        }
+    }
+
+    pub fn from_word(word: &str) -> Option<Side> {
+        match word {
+            "above" | "top" => Some(Side::Top),
+            "below" | "bottom" => Some(Side::Bottom),
+            "left" => Some(Side::Left),
+            "right" => Some(Side::Right),
+            _ => None,
+        }
+    }
+}
+
+/// Where a moved chart goes.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Placement {
+    /// On a side of another chart, which is divided in two for it.
+    Beside(u32, Side),
+    /// In another chart's place, which takes the moved chart's.
+    Swap(u32),
+    /// Along a side of the whole arrangement.
+    Edge(Side),
+}
+
+impl Placement {
+    /// The chart it is put against, if it is put against one.
+    pub fn target(self) -> Option<u32> {
+        match self {
+            Placement::Beside(target, _) | Placement::Swap(target) => Some(target),
+            Placement::Edge(_) => None,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -2741,6 +3115,197 @@ mod tests {
     #[test]
     fn the_last_pane_cannot_be_removed() {
         assert_eq!(Node::leaf(1).remove(1), None);
+    }
+
+    fn split(horizontal: bool, ratio: f64, first: Node, second: Node) -> Node {
+        Node::Split {
+            horizontal,
+            ratio,
+            first: Box::new(first),
+            second: Box::new(second),
+        }
+    }
+
+    fn close(a: &Node, b: &Node) -> bool {
+        a.same_shape(b)
+    }
+
+    /// Dropped on the lower part of another chart, a chart goes under it:
+    /// as if that chart had been divided top from bottom and the moved one
+    /// were the bottom half. Its old place goes to its neighbours.
+    #[test]
+    fn a_chart_moved_below_another_divides_that_one() {
+        // 1 | (2 over 3), with dividers that are not halves.
+        let layout = split(
+            true,
+            0.3,
+            Node::Leaf(1),
+            split(false, 0.7, Node::Leaf(2), Node::Leaf(3)),
+        );
+        let moved = layout.moved(3, Placement::Beside(1, Side::Bottom)).unwrap();
+        assert_eq!(
+            moved,
+            split(
+                true,
+                0.3,
+                split(false, 0.5, Node::Leaf(1), Node::Leaf(3)),
+                Node::Leaf(2)
+            )
+        );
+    }
+
+    /// Beside a chart in a row, a chart joins the row: an equal share, the
+    /// others making room in proportion. Above one in a column, the column.
+    #[test]
+    fn a_chart_joining_a_run_takes_an_equal_share() {
+        let layout = split(
+            true,
+            0.3,
+            Node::Leaf(1),
+            split(false, 0.7, Node::Leaf(2), Node::Leaf(3)),
+        );
+        let moved = layout.moved(3, Placement::Beside(1, Side::Left)).unwrap();
+        assert!(
+            close(
+                &moved,
+                &split(
+                    true,
+                    1.0 / 3.0,
+                    Node::Leaf(3),
+                    split(true, 0.3, Node::Leaf(1), Node::Leaf(2))
+                )
+            ),
+            "{moved:?}"
+        );
+        let moved = layout.moved(1, Placement::Beside(2, Side::Top)).unwrap();
+        assert!(
+            close(
+                &moved,
+                &split(
+                    false,
+                    1.0 / 3.0,
+                    Node::Leaf(1),
+                    split(false, 0.7, Node::Leaf(2), Node::Leaf(3))
+                )
+            ),
+            "{moved:?}"
+        );
+    }
+
+    /// Along its own row a chart changes places and keeps its size, and so
+    /// does every other: three thirds stay three thirds, however the
+    /// splits under them were written.
+    #[test]
+    fn a_chart_moved_along_its_row_keeps_every_size() {
+        let thirds = split(
+            true,
+            1.0 / 3.0,
+            Node::Leaf(1),
+            split(true, 0.5, Node::Leaf(2), Node::Leaf(3)),
+        );
+        let moved = thirds.moved(3, Placement::Beside(1, Side::Left)).unwrap();
+        let rects = moved.rects();
+        for (id, left) in [(3, 0.0), (1, 1.0 / 3.0), (2, 2.0 / 3.0)] {
+            let (x, _, w, _) = rects[&id];
+            assert!(
+                (x - left).abs() < 1e-9 && (w - 1.0 / 3.0).abs() < 1e-9,
+                "{id}: {:?}",
+                rects[&id]
+            );
+        }
+        let pair = split(true, 0.3, Node::Leaf(1), Node::Leaf(2));
+        assert_eq!(
+            pair.moved(1, Placement::Beside(2, Side::Right)),
+            Some(split(true, 0.7, Node::Leaf(2), Node::Leaf(1)))
+        );
+    }
+
+    /// Two side by side: moving one under the other stacks them.
+    #[test]
+    fn moving_beside_the_neighbour_turns_the_split() {
+        let layout = Node::leaf(1).split(1, 2, true);
+        assert_eq!(
+            layout.moved(1, Placement::Beside(2, Side::Bottom)),
+            Some(split(false, 0.5, Node::Leaf(2), Node::Leaf(1)))
+        );
+        // Where it already is changes nothing, and says so.
+        let same = layout.moved(1, Placement::Beside(2, Side::Left)).unwrap();
+        assert!(same.same_shape(&layout));
+    }
+
+    /// Along an edge of the whole arrangement, the chart spans it with one
+    /// track's worth: a half beside one, a third beside two.
+    #[test]
+    fn a_chart_moved_to_an_edge_of_the_window_spans_it() {
+        let layout = Node::leaf(1).split(1, 2, true).split(2, 3, false);
+        let moved = layout.moved(3, Placement::Edge(Side::Bottom)).unwrap();
+        assert_eq!(
+            moved,
+            split(false, 0.5, Node::leaf(1).split(1, 2, true), Node::Leaf(3))
+        );
+        // Already spanning the left edge: nothing changes.
+        assert!(
+            layout
+                .moved(1, Placement::Edge(Side::Left))
+                .unwrap()
+                .same_shape(&layout)
+        );
+        // Under the two rows of a two by two, the third row.
+        let grid = split(
+            false,
+            0.5,
+            Node::leaf(1).split(1, 2, true),
+            Node::leaf(3).split(3, 4, true),
+        );
+        let moved = grid.moved(4, Placement::Edge(Side::Bottom)).unwrap();
+        let (x, y, w, h) = moved.rects()[&4];
+        assert!(
+            x == 0.0
+                && (w - 1.0).abs() < 1e-9
+                && (y - 2.0 / 3.0).abs() < 1e-9
+                && (h - 1.0 / 3.0).abs() < 1e-9,
+            "{moved:?}"
+        );
+        // To the right of two columns, a third column.
+        let moved = grid.moved(4, Placement::Edge(Side::Right)).unwrap();
+        let (x, _, w, h) = moved.rects()[&4];
+        assert!(
+            (x - 2.0 / 3.0).abs() < 1e-9 && (w - 1.0 / 3.0).abs() < 1e-9 && (h - 1.0).abs() < 1e-9,
+            "{moved:?}"
+        );
+    }
+
+    /// In another chart's place, the two trade places and nothing else moves.
+    #[test]
+    fn swapping_trades_two_places_and_keeps_every_divider() {
+        let layout = split(
+            true,
+            0.3,
+            Node::Leaf(1),
+            split(false, 0.7, Node::Leaf(2), Node::Leaf(3)),
+        );
+        let swapped = layout.moved(1, Placement::Swap(3)).unwrap();
+        assert_eq!(
+            swapped,
+            split(
+                true,
+                0.3,
+                Node::Leaf(3),
+                split(false, 0.7, Node::Leaf(2), Node::Leaf(1))
+            )
+        );
+    }
+
+    /// Nothing to do: onto itself, onto a chart that is not there, or a
+    /// chart on its own.
+    #[test]
+    fn a_chart_cannot_be_moved_onto_itself_or_nowhere() {
+        let layout = Node::leaf(1).split(1, 2, true);
+        assert_eq!(layout.moved(1, Placement::Beside(1, Side::Bottom)), None);
+        assert_eq!(layout.moved(1, Placement::Swap(1)), None);
+        assert_eq!(layout.moved(1, Placement::Swap(9)), None);
+        assert_eq!(layout.moved(9, Placement::Swap(1)), None);
+        assert_eq!(Node::leaf(1).moved(1, Placement::Edge(Side::Top)), None);
     }
 
     /// Four panes from two splits of a split, the way tmux does it: every

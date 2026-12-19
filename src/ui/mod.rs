@@ -11,6 +11,7 @@ pub use omacharts_widgets::{
     range_card, resolution_kinds, search, shortcuts, strip,
 };
 pub mod book_templates;
+pub mod chart_drop;
 pub mod chart_settings;
 pub mod notice;
 pub mod order_entry;

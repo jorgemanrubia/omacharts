@@ -1026,6 +1026,26 @@ paned.chart-split > separator:active {{ background-color: @omacharts_gutter_hove
   border: {ring}px solid transparent;
 }}
 .chart-split .chart-pane.focused {{ border-color: @omacharts_focus; }}
+/* A chart picked up by its symbol or title fades where it stood, and gives
+   its ring to the placeholder, drawn in the same colour where it will land:
+   one ring on screen, and it is where the chart is going. */
+.chart-split .chart-pane.lifted {{ opacity: 0.4; border-color: transparent; }}
+.chart-drop {{ color: @omacharts_focus; }}
+/* GTK outlines whatever a drag is over; here the placeholder already says
+   where the chart is going, and a second ring round all of them says
+   nothing. */
+.chart-drop-host:drop(active) {{ box-shadow: none; outline: none; }}
+/* In the hand, the symbol and its resolution in the header's own type, on a
+   chip of the popover's ground, raised off the charts it is carried over. */
+.chart-drag-chip {{
+  padding: 4px 10px;
+  border-radius: 6px;
+  background-color: @popover_bg_color;
+  color: @popover_fg_color;
+  border: 1px solid alpha(@window_fg_color, 0.15);
+  box-shadow: 0 2px 8px alpha(black, 0.28);
+  font-weight: 600;
+}}
 /* While a picker is open every chart fades, and the one it will change
    wears the ring twice as wide: a second ring inside the border, as an
    outline, so nothing inside the pane moves. */

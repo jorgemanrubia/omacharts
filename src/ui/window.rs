@@ -5784,6 +5784,14 @@ pub struct Window {
     drawing_bar: RefCell<Option<Rc<crate::ui::drawing_bar::DrawingBar>>>,
     /// Where the tree of charts is mounted, rebuilt whenever it changes.
     chart_host: gtk::Box,
+    /// Where a chart dragged by its symbol or title would land, drawn over
+    /// the charts; the chart being dragged, while one is; and which of the
+    /// outer bands it may be dropped in yet.
+    placeholder: crate::ui::chart_drop::Placeholder,
+    dragging: Cell<Option<u32>>,
+    /// What it was picked up by, so that Escape can put it back.
+    drag_source: RefCell<Option<gtk::DragSource>>,
+    armed: Cell<crate::ui::chart_drop::Armed>,
     /// The row of chartbook tabs under the charts, empty and hidden until
     /// there is a second book to switch to.
     book_strip: gtk::Box,
@@ -6001,6 +6009,10 @@ impl Window {
             drawing_settings_action: RefCell::new(None),
             drawing_bar: RefCell::new(None),
             chart_host: chart_host.clone(),
+            placeholder: crate::ui::chart_drop::Placeholder::new(),
+            dragging: Cell::new(None),
+            drag_source: RefCell::new(None),
+            armed: Cell::new(crate::ui::chart_drop::Armed::default()),
             book_strip: book_strip.clone(),
             corner: RefCell::new(None),
             watchlist_toggle: RefCell::new(None),
@@ -6096,7 +6108,14 @@ impl Window {
         );
         let with_tools = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         with_tools.append(&bar.root);
-        with_tools.append(&chart_host);
+        // The charts, with where a dragged one would land drawn over them.
+        let charts = gtk::Overlay::new();
+        charts.add_css_class("chart-drop-host");
+        charts.set_child(Some(&chart_host));
+        charts.add_overlay(&this.placeholder.area);
+        charts.add_controller(this.chart_drop_target());
+        this.window.add_controller(this.chart_drag_escape());
+        with_tools.append(&charts);
         bar.toggle.add_css_class("tools-toggle");
         bar.toggle.set_halign(gtk::Align::Start);
         bar.toggle.set_valign(gtk::Align::End);
@@ -6263,6 +6282,12 @@ impl Window {
         pane.view.set_house_look(look.colouring, look.swapped);
         pane.view.set_bar_style(bar_style);
         pane.view.set_show_grid(show_grid);
+
+        // Picked up by its symbol or its title, to be put somewhere else in
+        // the arrangement.
+        pane.symbol_button
+            .add_controller(self.chart_drag_source(id));
+        pane.title_button.add_controller(self.chart_drag_source(id));
 
         let searcher = self.clone();
         pane.symbol_button.connect_clicked(move |_| {
@@ -6894,6 +6919,171 @@ impl Window {
         added.trading_pending.replace(from.trading_pending.borrow().clone());
         added.shows_fills.set(from.shows_fills.get());
         added.feed.replace(from.feed.borrow().clone());
+    }
+
+    /// Put the chart `id` at `place`, as a drop does: everything it shows
+    /// goes with it, it takes the focus, and the arrangement is kept.
+    /// `false` when that would change nothing.
+    pub fn move_chart(self: &Rc<Self>, id: u32, place: crate::ui::pane::Placement) -> bool {
+        let Some(next) = self.layout.borrow().moved(id, place) else {
+            return false;
+        };
+        if next.same_shape(&self.layout.borrow()) {
+            return false;
+        }
+        // Where it goes is somewhere to look at, as dividing a chart is.
+        self.maximized.set(None);
+        *self.layout.borrow_mut() = next;
+        self.rebuild_layout();
+        self.focus(id);
+        self.save_workspace();
+        true
+    }
+
+    /// What lets the chart `id` be picked up by `handle`, its symbol or
+    /// its title: past the drag threshold the press is a drag, and short of
+    /// it still the click it always was. Only while there is somewhere else
+    /// for it to go: not alone, and not filling the window.
+    fn chart_drag_source(self: &Rc<Self>, id: u32) -> gtk::DragSource {
+        use crate::ui::chart_drop::ChartDrag;
+        let source = gtk::DragSource::new();
+        source.set_actions(gtk::gdk::DragAction::MOVE);
+        let pressed = Rc::new(Cell::new((0.0, 0.0)));
+        let this = self.clone();
+        let at = pressed.clone();
+        source.connect_prepare(move |_, x, y| {
+            if this.layout.borrow().leaves().len() < 2 || this.filled().is_some() {
+                return None;
+            }
+            at.set((x, y));
+            let drag = ChartDrag {
+                window: this.tag,
+                chart: id,
+            };
+            Some(gtk::gdk::ContentProvider::for_value(&drag.to_value()))
+        });
+        let this = self.clone();
+        source.connect_drag_begin(move |source, drag| {
+            let Some(pane) = this.pane(id) else { return };
+            this.drag_source.replace(Some(source.clone()));
+            this.focus(id);
+            this.dragging.set(Some(id));
+            this.armed.set(crate::ui::chart_drop::Armed::default());
+            // Lifted: the chart it leaves fades, and loses the ring, which
+            // is the placeholder's to wear while it is in the hand.
+            pane.root.add_css_class("lifted");
+            // In the hand, the symbol and its resolution, as the header says
+            // them, held where they were picked up.
+            let chip = gtk::Label::new(Some(&format!(
+                "{}  {}",
+                pane.shown_symbol(),
+                pane.timeframe.get().label()
+            )));
+            chip.add_css_class("chart-drag-chip");
+            gtk::DragIcon::for_drag(drag).set_child(Some(&chip));
+            let (x, y) = pressed.get();
+            drag.set_hotspot(x.round() as i32, y.round() as i32);
+        });
+        let this = self.clone();
+        source.connect_drag_end(move |_, _, _| this.end_chart_drag());
+        source
+    }
+
+    /// The drag is over, dropped or not: the chart is set down, and the
+    /// placeholder goes.
+    fn end_chart_drag(self: &Rc<Self>) {
+        self.drag_source.take();
+        if let Some(pane) = self.dragging.take().and_then(|id| self.pane(id)) {
+            pane.root.remove_css_class("lifted");
+        }
+        self.placeholder.show(None);
+    }
+
+    /// Escape puts a chart in the hand back where it was. Not every
+    /// compositor cancels a drag on it, so the window does, while it has
+    /// the keyboard.
+    fn chart_drag_escape(self: &Rc<Self>) -> gtk::EventControllerKey {
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let this = Rc::downgrade(self);
+        keys.connect_key_pressed(move |_, key, _, _| {
+            let Some(this) = this.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            let source = this.drag_source.borrow().clone();
+            match (key, source) {
+                (gtk::gdk::Key::Escape, Some(source)) => {
+                    this.placeholder.clear();
+                    source.drag_cancel();
+                    this.end_chart_drag();
+                    glib::Propagation::Stop
+                }
+                _ => glib::Propagation::Proceed,
+            }
+        });
+        keys
+    }
+
+    /// Where on the charts a chart from this window may be dropped, and
+    /// where, worked out afresh as the pointer moves.
+    fn chart_drop_target(self: &Rc<Self>) -> gtk::DropTarget {
+        use crate::ui::chart_drop::{ChartDrag, Landing, landing};
+        let target = gtk::DropTarget::new(ChartDrag::static_type(), gtk::gdk::DragAction::MOVE);
+        let find = {
+            let this = Rc::downgrade(self);
+            move |x: f64, y: f64| -> Option<Landing> {
+                let this = this.upgrade()?;
+                let id = this.dragging.get()?;
+                let size = (
+                    this.chart_host.width().max(1) as f64,
+                    this.chart_host.height().max(1) as f64,
+                );
+                let mut armed = this.armed.get();
+                armed.update(size, (x, y));
+                this.armed.set(armed);
+                let layout = this.layout.borrow().clone();
+                landing(&layout, id, size, (x, y), armed, this.placeholder.shown())
+            }
+        };
+        let shown = {
+            let (this, find) = (Rc::downgrade(self), find.clone());
+            move |x: f64, y: f64| {
+                let found = find(x, y);
+                if let Some(this) = this.upgrade() {
+                    this.placeholder.show(found);
+                }
+                match found {
+                    Some(_) => gtk::gdk::DragAction::MOVE,
+                    None => gtk::gdk::DragAction::empty(),
+                }
+            }
+        };
+        let on_enter = shown.clone();
+        target.connect_enter(move |_, x, y| on_enter(x, y));
+        target.connect_motion(move |_, x, y| shown(x, y));
+        let this = Rc::downgrade(self);
+        target.connect_leave(move |_| {
+            if let Some(this) = this.upgrade() {
+                this.placeholder.show(None);
+            }
+        });
+        let this = Rc::downgrade(self);
+        target.connect_drop(move |_, value, x, y| {
+            let Some(this) = this.upgrade() else {
+                return false;
+            };
+            // From this window only: another one's chart is another
+            // window's to give up.
+            let ours = value
+                .get::<ChartDrag>()
+                .ok()
+                .filter(|drag| drag.window == this.tag && Some(drag.chart) == this.dragging.get());
+            let Some(drag) = ours else { return false };
+            let found = find(x, y);
+            this.placeholder.clear();
+            found.is_some_and(|landing| this.move_chart(drag.chart, landing.place))
+        });
+        target
     }
 
     /// Close the focused chart. The last one stays: a window with no chart in
@@ -16392,5 +16582,105 @@ impl crate::ui::drawing_settings::Host for Window {
 
     fn parent(&self) -> gtk::Widget {
         self.window.clone().upcast()
+    }
+}
+
+#[cfg(test)]
+mod chart_drag_tests {
+    use super::*;
+    use crate::ui::pane::{Placement, Side};
+    use crate::ui::window::trade::tests::bare_window;
+
+    fn shown(pane: &ChartPane) -> String {
+        pane.instrument
+            .borrow()
+            .as_ref()
+            .map(|i| i.symbol.clone())
+            .unwrap_or_default()
+    }
+
+    /// A chart dropped on the lower part of another goes under it, the very
+    /// chart it was, with what it shows, and takes the focus; maximizing
+    /// ends, as dividing a chart ends it; and the arrangement is kept.
+    /// Dropped where it already is, nothing happens.
+    #[test]
+    fn a_dropped_chart_moves_whole_and_takes_the_focus() {
+        crate::ui::on_gtk(|| {
+            let store = Rc::new(Store::memory().expect("a store"));
+            let window = bare_window(&store);
+            let find = |symbol: &str| window.index.find(symbol, None).expect(symbol);
+            window.show(find("SPY"));
+            let first = window.focused_pane();
+            window.split_focused(true);
+            let second = window.focused_pane();
+            window.set_linked(second.id, false);
+            window.show(find("QQQ"));
+            assert_eq!(window.layout.borrow().leaves(), vec![first.id, second.id]);
+
+            window.maximized.set(Some(second.id));
+            assert!(window.move_chart(first.id, Placement::Beside(second.id, Side::Bottom)));
+            assert!(matches!(
+                &*window.layout.borrow(),
+                Node::Split {
+                    horizontal: false,
+                    ..
+                }
+            ));
+            assert_eq!(window.layout.borrow().leaves(), vec![second.id, first.id]);
+            assert!(Rc::ptr_eq(
+                &window.pane(first.id).expect("still there"),
+                &first
+            ));
+            assert_eq!(
+                (shown(&first), shown(&second)),
+                ("SPY".into(), "QQQ".into())
+            );
+            assert_eq!(window.focused.get(), first.id);
+            assert_eq!(window.maximized.get(), None);
+            assert!(
+                first.root.is_ancestor(&window.chart_host)
+                    && second.root.is_ancestor(&window.chart_host)
+            );
+
+            // What is written down is the new arrangement.
+            let stored = window.capture_book("Day".into()).layout;
+            assert_eq!(stored.leaves(), vec![second.id, first.id]);
+            assert!(matches!(
+                stored,
+                Node::Split {
+                    horizontal: false,
+                    ..
+                }
+            ));
+
+            assert!(
+                !window.move_chart(first.id, Placement::Beside(second.id, Side::Bottom)),
+                "already there"
+            );
+            assert!(
+                !window.move_chart(first.id, Placement::Swap(first.id)),
+                "onto itself"
+            );
+            assert!(window.move_chart(first.id, Placement::Swap(second.id)));
+            assert_eq!(window.layout.borrow().leaves(), vec![first.id, second.id]);
+        });
+    }
+
+    /// Set down, the chart in the hand is itself again: no longer faded,
+    /// and the placeholder gone.
+    #[test]
+    fn a_chart_set_down_is_no_longer_lifted() {
+        crate::ui::on_gtk(|| {
+            let store = Rc::new(Store::memory().expect("a store"));
+            let window = bare_window(&store);
+            window.split_focused(true);
+            let pane = window.focused_pane();
+            window.dragging.set(Some(pane.id));
+            pane.root.add_css_class("lifted");
+            window.end_chart_drag();
+            assert!(!pane.root.has_css_class("lifted"));
+            assert_eq!(window.dragging.get(), None);
+            assert_eq!(window.placeholder.shown(), None);
+        });
     }
 }

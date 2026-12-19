@@ -1,12 +1,13 @@
 ---
 title: "Arranging charts"
-description: "Splitting, closing, focusing and listing the charts of a chartbook."
+description: "Splitting, closing, moving, focusing and listing the charts of a chartbook."
 section: agents
 parent: cli
 nav_order: 9
 ---
 
-`chart split`, `chart close`, `chart focus` and `chart list` arrange the
+`chart split`, `chart close`, `chart move`, `chart swap`, `chart focus` and
+`chart list` arrange the
 charts of a chartbook ([Splitting and arranging charts](/manual/layouts/)).
 `--book` and `--chart` pick the chartbook and chart ([Which chart a command
 acts on](/manual/cli/#which-chart-a-command-acts-on)). A chartbook that is not open can
@@ -52,6 +53,54 @@ omacharts: this is the only chart in the chartbook; there has to be one
 ```
 
 Takes `--chart`, `--book` and `--json`.
+
+## `chart move`
+
+Puts a chart on one side of another, as dragging it there does
+([Moving a chart](/manual/layouts/#moving-a-chart)). `layout` as the target
+puts it along that whole side of the charts. The reply says where the chart
+is now, since its position changes with it.
+
+```
+$ omacharts chart move below pos:0 --chart pos:2
+moved pos:2 GLD 1D below pos:0 SPY 1D; it is now pos:1 GLD 1D
+  [exit 0]
+
+$ omacharts chart move below layout --chart pos:0
+moved pos:0 QQQ 1D along the bottom edge of the layout; it is now pos:2 QQQ 1D
+  [exit 0]
+
+$ omacharts chart move right pos:0 --chart pos:1
+pos:1 GLD 1D is already there
+  [exit 0]
+```
+
+| Argument or flag | Takes |
+|---|---|
+| `SIDE` | `above`, `below`, `left` or `right` |
+| `TARGET` | The chart to put it beside: `pos:N` or a raw id from `chart list`; or `layout` for that side of all the charts |
+| `--chart CHART` | The chart to move; the focused one when not given |
+| `--book BOOK` | The chartbook; the open one when not given |
+| `--json` | The result as JSON |
+
+The moved chart takes the focus, and a maximised chart is restored.
+
+## `chart swap`
+
+Trades the places of two charts, as dropping one on the middle of the other
+does. Every divider stays where it was.
+
+```
+$ omacharts chart swap pos:0 --chart pos:2
+pos:2 QQQ 1D traded places with pos:0 SPY 1D; it is now pos:0 QQQ 1D
+  [exit 0]
+
+$ omacharts chart swap pos:1 --chart pos:1
+omacharts: pos:1 SPY 1D cannot go beside or trade places with itself
+  [exit 5]
+```
+
+Takes `TARGET`, `--chart`, `--book` and `--json`.
 
 ## `chart focus`
 

@@ -202,6 +202,17 @@ omacharts chart indicator add rsi --chart pos:2 --period 14
 omacharts chart indicator add rsi --chart pos:3 --period 14
 ```
 
+**Rearranging what is there.** "Put gold under the S&P" moves a chart rather
+than splitting again: `chart move` puts it on a side of another chart, or with
+`layout` along a whole side of the window; `chart swap` trades two places and
+keeps every divider. Positions change with a move, so read the new one from
+the reply before acting on it again:
+
+```
+omacharts chart move below pos:0 --chart pos:1
+omacharts chart swap pos:0 --chart pos:1
+```
+
 **Volume and range bars.** A resolution need not be time. `100v` is volume
 bars, each finished bar holding 100 of traded volume, and `8r` is range bars,
 none taller than 8 ticks; the reply names them `100V` and `8R`. They are built
