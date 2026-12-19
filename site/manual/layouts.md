@@ -1,11 +1,11 @@
 ---
 title: "Splitting and arranging charts"
-description: "Dividing the window between several charts, and resizing or maximising one of them."
+description: "Dividing the window between several charts, and moving, resizing or maximising one of them."
 section: charting
 nav_order: 18
 ---
 
-The charts in a chartbook are arranged by splitting. A split divides one chart into two halves, each a chart of its own. Closing a chart gives its space to the chart beside it. A half can be split again.
+The charts in a chartbook are arranged by splitting. A split divides one chart into two halves, each a chart of its own. Closing a chart gives its space to the chart beside it. A half can be split again, and any chart can be dragged to another place.
 
 <!-- regenerate:
 theme: tokyo-night
@@ -67,6 +67,21 @@ capture: bin/headless-window cli chartbook screenshot --output /tmp/bigleft.png
 crop: none (resized to 2000 wide)
 -->
 {% include figure.html src="/assets/manual/layouts/big-left.jpg" alt="Three NVDA charts: a daily chart filling the left half, an hourly chart top right and a 15-minute chart bottom right" caption="The daily on the left, the hourly and the 15-minute stacked on the right." %}
+
+## Moving a chart
+
+Drag a chart by its symbol or its title to put it somewhere else in the chartbook. The chart lifts as it fades, and a small tag with its symbol and resolution follows the pointer. A frame on the charts shows where it will land:
+
+| Over | It lands |
+|---|---|
+| The edge of another chart | On that side of it, sharing that chart's space. In a row or column of charts, it takes an equal share beside them |
+| The middle of another chart | In that chart's place, and that chart takes its old one |
+| The very edge of the charts | Along that whole side, the width or height of all the charts |
+| Itself, or where it already is | Nowhere. No frame shows and letting go changes nothing |
+
+The edges of a chart are bands about a fifth of its size, so the larger the chart, the larger the band. The band along the very edge of the charts is narrow, and it only shows once the pointer has been away from that edge, so a drag that starts beside it doesn't land there by accident. A chart that would be too small beside another trades places with it instead.
+
+Moving a chart along its own row or column only reorders it and keeps every size. Dividers stay where they are when two charts trade places. Let go anywhere else, or outside the window, and nothing moves. A maximised chart is restored first, and the moved chart has the focus. With a single chart, or while a chart is maximised, there is nothing to drag.
 
 ## Maximising a chart
 

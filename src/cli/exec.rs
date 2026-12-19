@@ -2431,6 +2431,90 @@ fn chart_verb(
             }
             format!("closed chart {pane}")
         }
+        "move" | "swap" => {
+            use crate::ui::pane::{Node, Placement, Side};
+            let wanted = required(m, "TARGET")?;
+            let target = match wanted.as_str() {
+                "layout" if verb == "move" => None,
+                _ => Some(charts::resolve_pane(&book, Some(wanted))?),
+            };
+            if target == Some(pane) {
+                return Err(Fault::refused(format!(
+                    "{} cannot go beside or trade places with itself",
+                    chart_label(&book, pane)
+                )));
+            }
+            let place = match (verb, target) {
+                ("swap", Some(with)) => Placement::Swap(with),
+                (_, target) => {
+                    let word = required(m, "SIDE")?;
+                    let side = Side::from_word(word).ok_or_else(|| {
+                        Fault::usage(format!(
+                            "{word:?} is not a side; use above, below, left or right"
+                        ))
+                    })?;
+                    match target {
+                        Some(target) => Placement::Beside(target, side),
+                        None => Placement::Edge(side),
+                    }
+                }
+            };
+            let layout: Node = serde_json::from_value(book["layout"].clone()).map_err(|e| {
+                Fault::refused(format!("the chartbook's layout cannot be read: {e}"))
+            })?;
+            if layout.leaves().len() < 2 {
+                return Err(Fault::refused(
+                    "this is the only chart in the chartbook; there is nowhere else to put it"
+                        .into(),
+                ));
+            }
+            let Some(moved) = layout.moved(pane, place) else {
+                return Err(Fault::refused(format!(
+                    "{} cannot be moved there",
+                    chart_label(&book, pane)
+                )));
+            };
+            let (before, against) = (
+                chart_label(&book, pane),
+                target.map(|target| chart_label(&book, target)),
+            );
+            let where_to = match (place, &against) {
+                (Placement::Swap(_), Some(other)) => format!("traded places with {other}"),
+                (Placement::Beside(_, side), Some(other)) => match side {
+                    Side::Top | Side::Bottom => format!("{} {other}", side.word()),
+                    Side::Left | Side::Right => format!("to the {} of {other}", side.word()),
+                },
+                (Placement::Edge(side), _) => format!(
+                    "along the {} edge of the layout",
+                    match side {
+                        Side::Top => "top",
+                        Side::Bottom => "bottom",
+                        Side::Left => "left",
+                        Side::Right => "right",
+                    }
+                ),
+                _ => String::new(),
+            };
+            if moved.same_shape(&layout) {
+                return said(
+                    as_json,
+                    json!({"message": format!("{before} is already there"), "chart": pane}),
+                    format!("{before} is already there"),
+                );
+            }
+            let target_book = workspace.book_mut(at)?;
+            target_book["layout"] =
+                serde_json::to_value(&moved).map_err(|e| Fault::refused(e.to_string()))?;
+            target_book["focused"] = json!(pane);
+            if !target_book["maximized"].is_null() {
+                target_book["maximized"] = Value::Null;
+            }
+            let after = chart_label(target_book, pane);
+            match place {
+                Placement::Swap(_) => format!("{before} {where_to}; it is now {after}"),
+                _ => format!("moved {before} {where_to}; it is now {after}"),
+            }
+        }
         "focus" => {
             // Through the same resolver as every other verb, so `pos:N` works
             // here too. It is the form worth using, and a verb that took only
@@ -10179,6 +10263,63 @@ mod tests {
         let listed = run("chart list --book Macro --json", &store);
         let parsed: serde_json::Value = serde_json::from_str(&listed.out).unwrap();
         assert_eq!(parsed["charts"].as_array().unwrap().len(), 2);
+    }
+
+    /// `chart move` and `chart swap` rearrange the charts as dragging one by
+    /// its symbol does: below another stacks them, a trade of places keeps
+    /// the shape, and a place it already has changes nothing and says so.
+    #[test]
+    fn a_chart_can_be_moved_beside_another_or_swapped() {
+        let store = bare();
+        ok("chartbook create Macro --symbol SPY --switch", &store);
+        ok("chart split horizontal --book Macro", &store);
+        let ids = |store: &Store| {
+            panes_of(store, "Macro")
+                .iter()
+                .map(|p| p["id"].as_u64().unwrap())
+                .collect::<Vec<_>>()
+        };
+        let layout = |store: &Store| {
+            let workspace = Workspace::load(store);
+            workspace.books()[workspace.find("Macro").unwrap()]["layout"].clone()
+        };
+        let [first, second] = ids(&store)[..] else {
+            panic!("two charts")
+        };
+
+        let moved = ok("chart move below pos:0 --chart pos:1 --book Macro", &store)
+            .trim()
+            .to_string();
+        assert!(
+            moved.starts_with("moved pos:1 SPY")
+                && moved.contains("below pos:0 SPY")
+                && moved.ends_with("now pos:1 SPY 1D"),
+            "{moved}"
+        );
+        assert_eq!(layout(&store)["split"]["horizontal"], json!(false));
+        assert_eq!(ids(&store), vec![first, second]);
+
+        let swapped = ok("chart swap pos:1 --chart pos:0 --book Macro", &store);
+        assert!(swapped.contains("traded places with pos:1"), "{swapped}");
+        assert_eq!(ids(&store), vec![second, first]);
+
+        // Along the left of the whole layout, beside the other: side by side.
+        ok("chart move left layout --chart pos:1 --book Macro", &store);
+        assert_eq!(layout(&store)["split"]["horizontal"], json!(true));
+        assert_eq!(ids(&store), vec![first, second]);
+
+        let already = ok("chart move left pos:1 --chart pos:0 --book Macro", &store)
+            .trim()
+            .to_string();
+        assert!(already.ends_with("is already there"), "{already}");
+        assert_eq!(
+            run("chart swap pos:0 --chart pos:0 --book Macro", &store).code,
+            super::super::EXIT_REFUSED
+        );
+        assert_eq!(
+            run("chart move above layout --book Macro --chart pos:9", &store).code,
+            super::super::EXIT_NOT_FOUND
+        );
     }
 
     /// `chart split` gives the new chart what the old one trades with, as
