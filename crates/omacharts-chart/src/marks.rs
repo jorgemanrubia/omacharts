@@ -63,6 +63,10 @@ pub struct PriceMark {
     /// fades on a slow period, while it is on screen, not faint and the
     /// desktop allows animation. One mark at a time — the first that asks.
     pub pulse: bool,
+    /// An order that does not exist yet, only planned: drawn as a ghost,
+    /// its line and label faint and its tag outlined, not filled, yet
+    /// taken hold of like any other.
+    pub ghost: bool,
 }
 
 impl PriceMark {
@@ -85,6 +89,7 @@ impl PriceMark {
             link: None,
             raised: false,
             pulse: false,
+            ghost: false,
         }
     }
 

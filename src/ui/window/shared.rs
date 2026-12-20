@@ -124,12 +124,14 @@ impl Shared {
             });
         });
 
+        let desk = Rc::new(crate::trading::Desk::new(crate::trading::registry()));
+        desk.planned.read(&store);
         let shared = Rc::new(Shared {
             store,
             index,
             theming,
             search,
-            desk: Rc::new(crate::trading::Desk::new(crate::trading::registry())),
+            desk,
             feeds: RefCell::new(Vec::new()),
             windows: RefCell::new(Vec::new()),
             last_used: RefCell::new(Weak::new()),

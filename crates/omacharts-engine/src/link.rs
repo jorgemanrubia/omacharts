@@ -51,7 +51,6 @@ fn truthy(link: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme::{builtin_themes, delta_e};
     use serde_json::json;
 
     #[test]

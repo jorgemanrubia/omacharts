@@ -294,6 +294,9 @@ pub struct Desk {
     /// for the Log: the trading service's, to draw while they stand, and the app's
     /// own, to keep — see [`Desk::keep_links`].
     links: RefCell<Vec<(String, String, Link)>>,
+    /// The exits each working entry was bracketed with, which the trading
+    /// service holds until it fills: drawn as ghosts in every window.
+    pub planned: brackets::Planned,
 }
 
 impl Desk {
@@ -311,6 +314,7 @@ impl Desk {
             woken,
             listeners: RefCell::new(Vec::new()),
             links: RefCell::new(Vec::new()),
+            planned: brackets::Planned::default(),
         }
     }
 

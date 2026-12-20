@@ -152,6 +152,95 @@ pub fn exits(side: Side, reference: f64, tick: f64, qty: u32, target: Option<Leg
     ))
 }
 
+/// What a working entry was bracketed with from here: the template, when
+/// it went with one as it is, and its exits.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Bracketed {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub exits: Exits,
+}
+
+/// Where the planned exits are kept between runs: a JSON object of entry
+/// baskets, each with its bracket and when it was planned.
+pub const PLANNED_EXITS: &str = "trading_planned_exits";
+
+/// How long a planned exit is kept with no word of its entry: a week,
+/// after which the entry is long gone whatever happened to it.
+const PLANNED_FOR: i64 = 7 * 24 * 60 * 60;
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+struct Kept {
+    #[serde(flatten)]
+    bracketed: Bracketed,
+    /// Unix seconds.
+    at: i64,
+}
+
+/// The exits each working entry was bracketed with, by its basket, for
+/// every window to draw as ghosts until the entry fills: the trading
+/// service holds them meanwhile, and says nothing of them, so the app
+/// keeps its own word of them, in the store as well so a restart keeps it.
+#[derive(Default)]
+pub struct Planned {
+    kept: std::cell::RefCell<std::collections::HashMap<String, Kept>>,
+}
+
+impl Planned {
+    /// Read them as stored, less any planned more than a week ago.
+    pub fn read(&self, store: &crate::store::Store) {
+        let now = now();
+        let kept: std::collections::HashMap<String, Kept> =
+            store.setting(PLANNED_EXITS).and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+        *self.kept.borrow_mut() = kept.into_iter().filter(|(_, kept)| now - kept.at < PLANNED_FOR).collect();
+    }
+
+    pub fn get(&self, basket: &str) -> Option<Bracketed> {
+        self.kept.borrow().get(basket).map(|kept| kept.bracketed.clone())
+    }
+
+    pub fn baskets(&self) -> Vec<String> {
+        self.kept.borrow().keys().cloned().collect()
+    }
+
+    pub fn insert(&self, store: &crate::store::Store, basket: String, bracketed: Bracketed) {
+        self.kept.borrow_mut().insert(basket, Kept { bracketed, at: now() });
+        self.save(store);
+    }
+
+    pub fn remove(&self, store: &crate::store::Store, basket: &str) {
+        if self.kept.borrow_mut().remove(basket).is_some() {
+            self.save(store);
+        }
+    }
+
+    /// Let go of every entry `done` says is over: filled, cancelled or
+    /// refused. One it knows nothing of is kept, its account perhaps not
+    /// signed in yet.
+    pub fn forget(&self, store: &crate::store::Store, done: impl Fn(&str) -> bool) {
+        let before = self.kept.borrow().len();
+        self.kept.borrow_mut().retain(|basket, _| !done(basket));
+        if self.kept.borrow().len() != before {
+            self.save(store);
+        }
+    }
+
+    fn save(&self, store: &crate::store::Store) {
+        match self.kept.borrow().is_empty() {
+            true => store.set_setting(PLANNED_EXITS, "{}"),
+            false => {
+                if let Ok(text) = serde_json::to_string(&*self.kept.borrow()) {
+                    store.set_setting(PLANNED_EXITS, &text);
+                }
+            }
+        }
+    }
+}
+
+fn now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs() as i64)
+}
+
 fn trim(price: f64) -> String {
     let text = format!("{price:.6}");
     text.trim_end_matches('0').trim_end_matches('.').to_string()
@@ -160,6 +249,32 @@ fn trim(price: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Planned exits are kept in the store as they change, read back as
+    /// they were, and let go once their entry is done; one planned more
+    /// than a week ago is not read back at all.
+    #[test]
+    fn planned_exits_are_kept_between_runs() {
+        let store = crate::store::Store::memory().unwrap();
+        let planned = Planned::default();
+        let scalp = Bracketed { name: Some("Scalp".into()), exits: Exits::single(1, Some(8), Some(4)) };
+        planned.insert(&store, "B1".into(), scalp.clone());
+        planned.insert(&store, "B2".into(), Bracketed { name: None, exits: Exits::single(2, None, Some(12)) });
+        let read = || {
+            let again = Planned::default();
+            again.read(&store);
+            again
+        };
+        assert_eq!(read().get("B1"), Some(scalp));
+        planned.forget(&store, |basket| basket == "B2");
+        assert_eq!(read().baskets(), ["B1"]);
+        planned.remove(&store, "B1");
+        assert!(read().baskets().is_empty());
+
+        let old = r#"{"B3":{"exits":{"stops":[{"qty":1,"ticks":4}]},"at":1}}"#;
+        store.set_setting(PLANNED_EXITS, old);
+        assert!(read().baskets().is_empty(), "a week old");
+    }
 
     #[test]
     fn a_leg_is_a_price_or_signed_points() {

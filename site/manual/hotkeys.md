@@ -192,12 +192,17 @@ While a box you are typing in has the keyboard, <kbd>Ctrl</kbd> + <kbd>C</kbd>,
 
 ## Trading
 
-Only once there is a trading login ([Trading from a chart](/manual/trading-on-a-chart/#keys)). The keys that trade act on the focused chart, and never while typing in a box. Nothing asks before an order is sent.
+Only once there is a trading login ([Trading from a chart](/manual/trading-on-a-chart/#keys)). The keys that trade act on the focused chart, or, those at the pointer, on the chart under it, and never while typing in a box. Nothing asks before an order is sent.
 
 | Key | Does | See |
 |---|---|---|
 | <kbd>Ctrl</kbd> + <kbd>B</kbd> | Buy the chart's quantity at the market | [Placing orders](/manual/trading-on-a-chart/#placing-orders) |
 | <kbd>Ctrl</kbd> + <kbd>S</kbd> | Sell the chart's quantity at the market | [Placing orders](/manual/trading-on-a-chart/#placing-orders) |
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>B</kbd> | Buy limit at the price under the pointer | [Placing orders](/manual/trading-on-a-chart/#placing-orders) |
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>S</kbd> | Sell limit at the price under the pointer | [Placing orders](/manual/trading-on-a-chart/#placing-orders) |
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>B</kbd> | Buy stop at the price under the pointer | [Placing orders](/manual/trading-on-a-chart/#placing-orders) |
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd> | Sell stop at the price under the pointer | [Placing orders](/manual/trading-on-a-chart/#placing-orders) |
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>T</kbd> | Set the quantity so a stop at the price under the pointer is 1R | [Sizing to a stop](/manual/trading-on-a-chart/#sizing-to-a-stop) |
 | <kbd>Ctrl</kbd> + <kbd>F</kbd> | Flatten the chart's contract and cancel its working orders | [Moving, cancelling and flattening](/manual/trading-on-a-chart/#moving-cancelling-and-flattening) |
 | <kbd>Ctrl</kbd> + <kbd>1</kbd> … <kbd>9</kbd> | Pick the quantity, first to ninth | [Quantities](/manual/trading-on-a-chart/#quantities) |
 | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>A</kbd> | Show or hide the accounts | [The Trading panel](/manual/trading-panel/) |

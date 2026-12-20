@@ -233,6 +233,8 @@ pub fn price_marks(
             link: None,
             raised: false,
             pulse: false,
+            // Nothing is working there yet: a ghost until the entry fills.
+            ghost: true,
         });
     }
     for order in orders {
@@ -259,6 +261,7 @@ pub fn price_marks(
             link: order.link.map(|link| MarkLink { dashed: link.holder == Holder::App, pending: link.pending }),
             raised: order.picked,
             pulse: order.picked && !order.dim,
+            ghost: false,
         });
     }
     // Only the chart's own position breathes, and not while it is faint.
@@ -278,6 +281,7 @@ pub fn price_marks(
         link: None,
         raised,
         pulse: raised && !held.dim,
+        ghost: false,
     };
     for held in held {
         marks.push(held_mark(held, format!("{HELD}{}", held.contract), true, false));

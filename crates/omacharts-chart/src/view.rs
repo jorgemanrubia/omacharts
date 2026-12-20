@@ -5465,6 +5465,14 @@ impl ChartView {
         *self.on_hover.borrow_mut() = Some(Box::new(handler));
     }
 
+    /// Put the pointer at `x`, `y` on the chart, as a motion there does,
+    /// without the crosshair's neighbours hearing of it: for a key that
+    /// acts where the pointer is, to be tried without a hand.
+    pub fn place_pointer(&self, x: f64, y: f64) {
+        self.state.borrow_mut().pointer = Some((x, y));
+        self.pointer.queue_draw();
+    }
+
     /// Take the crosshair off as though the pointer had left the chart.
     pub fn drop_pointer(&self) {
         if self.state.borrow_mut().pointer.take().is_none() {
@@ -6029,6 +6037,12 @@ impl ChartView {
 
     /// The price at height `y` of the chart, on the scale it is drawn at,
     /// while `y` is over the price plot.
+    /// The price the pointer is at, while it is over the price plot.
+    pub fn price_at_pointer(&self) -> Option<f64> {
+        let (_, y) = self.state.borrow().pointer?;
+        self.price_under(y)
+    }
+
     pub fn price_under(&self, y: f64) -> Option<f64> {
         let (width, height) = (self.area.width() as f64, self.area.height() as f64);
         let state = self.state.borrow();
@@ -9717,6 +9731,8 @@ struct Dragged<'a> {
     colour: &'a str,
     style: LineStyle,
     weight: f64,
+    /// A planned order's, which its copy in hand is too.
+    ghost: bool,
 }
 
 impl State {
@@ -9735,6 +9751,7 @@ impl State {
                     colour: &tab.colour,
                     style: tab.style,
                     weight: tab.weight,
+                    ghost: false,
                 })
             }
             Grab::Move(id) => {
@@ -9747,6 +9764,7 @@ impl State {
                     colour: &mark.colour,
                     style: mark.style,
                     weight: mark.line.unwrap_or(MARK_WEIGHT),
+                    ghost: mark.ghost,
                 })
             }
         }
@@ -9888,7 +9906,14 @@ struct Label<'a> {
     body: Option<(&'a str, Option<&'a str>)>,
     /// The × is under the pointer: filled solid.
     lit: bool,
+    /// A planned order's: its tag outlined in the line's colour, not
+    /// filled, the words in that colour.
+    ghost: bool,
 }
+
+/// How strong a planned order's line is drawn: under a working order's,
+/// over a faint one's.
+const GHOST_ALPHA: f64 = 0.55;
 
 /// A mark's label, in one piece along `row`, centred on `y`: one outline
 /// in the line's colour, the tag filled in it, the body open on the
@@ -9903,10 +9928,19 @@ fn draw_mark_label(cr: &cairo::Context, row: &MarkRow, y: f64, label: &Label, ba
     let _ = cr.fill_preserve();
     cr.save().ok();
     cr.clip();
-    if row.tag_w > 0.0 {
+    if row.tag_w > 0.0 && !label.ghost {
         cr.rectangle(row.tag_x, top, row.tag_w, MARK_H);
         colors::set_source(cr, &side.fill);
         let _ = cr.fill();
+    }
+    if row.tag_w > 0.0 && label.ghost && (row.body.is_some() || row.capped) {
+        // A divider after the tag, which has no fill to end it.
+        let x = (row.tag_x + row.tag_w).round() - 0.5;
+        cr.move_to(x, top);
+        cr.line_to(x, top + MARK_H);
+        cr.set_line_width(1.0);
+        colors::set_source(cr, label.colour);
+        let _ = cr.stroke();
     }
     if row.capped {
         if label.lit {
@@ -9928,7 +9962,7 @@ fn draw_mark_label(cr: &cairo::Context, row: &MarkRow, y: f64, label: &Label, ba
     let _ = cr.stroke();
     // The words: the tag's on its fill, the body's in its own colour.
     if row.tag_w > 0.0 {
-        colors::set_source(cr, &side.label);
+        colors::set_source(cr, if label.ghost { label.colour } else { side.label.as_str() });
         cr.move_to(row.tag_x + TAG_PAD, baseline(cr, y));
         let _ = cr.show_text(label.tag);
     }
@@ -10040,6 +10074,16 @@ fn draw_marks(
     let held = state.mark_held_off();
     let pulled_tab = state.tab_held_off();
     let faint_of = |mark: &PriceMark| mark.dim || held == Some(mark.id.as_str());
+    // A planned order's line, at part strength even when it is not faint.
+    let ghostly = |cr: &cairo::Context, mark: &PriceMark, paint: &dyn Fn(&cairo::Context)| match mark.ghost && !faint_of(mark) {
+        true => {
+            cr.push_group();
+            paint(cr);
+            let _ = cr.pop_group_to_source();
+            let _ = cr.paint_with_alpha(GHOST_ALPHA);
+        }
+        false => paint(cr),
+    };
     let ys = |price: f64| Some(to_y(price).round()).filter(|y| shown(*y));
     let marks: Vec<(&PriceMark, f64)> =
         state.marks.lines.iter().filter_map(|mark| Some((mark, ys(mark.price)?))).collect();
@@ -10050,7 +10094,7 @@ fn draw_marks(
     // same price, is drawn through words.
     for (mark, y) in &marks {
         if let Some(weight) = mark.line {
-            faint(cr, faint_of(mark), &|cr| line(cr, *y, &mark.colour, mark.style, weight));
+            faint(cr, faint_of(mark), &|cr| ghostly(cr, mark, &|cr| line(cr, *y, &mark.colour, mark.style, weight)));
         }
     }
     draw_last_price_line(cr, state, plot_x, plot_w, price_y, floor, to_y);
@@ -10069,7 +10113,7 @@ fn draw_marks(
         faint(cr, dim, &|cr| {
             let lit_cap = lit.is_some_and(|hit| matches!(hit, MarkHit::Close(id) if *id == mark.id));
             let body = mark.body.as_deref().map(|body| (body, None));
-            let label = Label { colour: &mark.colour, tag: &mark.tag, body, lit: lit_cap };
+            let label = Label { colour: &mark.colour, tag: &mark.tag, body, lit: lit_cap, ghost: mark.ghost };
             draw_mark_label(cr, &row, y, &label, background, ink);
             for (n, x, w) in &row.tabs {
                 let tab = &mark.tabs[*n];
@@ -10302,7 +10346,7 @@ fn draw_mark_preview(
     // The words in the ink, and in the muted colour with the rest where
     // the mark may not go.
     let body_colour = (!allowed).then_some(colour);
-    let label = Label { colour, tag: dragged.tag, body: Some((text, body_colour)), lit: false };
+    let label = Label { colour, tag: dragged.tag, body: Some((text, body_colour)), lit: false, ghost: dragged.ghost };
     draw_mark_label(cr, &row, line_y, &label, &state.theme.ui.background, &state.theme.ui.text);
     let axis_x = plan.plot_x + plan.plot_w;
     axis_font(cr);

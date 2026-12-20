@@ -41,6 +41,8 @@ const UNAVAILABLE: &str = "chart.order-unavailable";
 pub(super) const BUY_MARKET: &str = "buy-market";
 pub(super) const SELL_MARKET: &str = "sell-market";
 pub(super) const GO_FLAT: &str = "go-flat";
+/// The chart's quantity sized so a stop at the price it carries is 1R.
+pub(super) const SIZE_TO_STOP: &str = "size-to-stop";
 /// Entry N of the focused chart's size template, counting from 1.
 pub(super) const TRADING_SIZE: &str = "trading-size";
 
@@ -104,10 +106,6 @@ pub(super) struct Trade {
     /// The order templates, read when trading comes in and again whenever
     /// they are edited.
     pub order_templates: RefCell<Vec<trading::order_templates::OrderTemplate>>,
-    /// The working entries sent from here as brackets, by basket: the
-    /// template they went with, if one, and their exits, which are drawn
-    /// where they will rest.
-    pub bracketed: RefCell<HashMap<String, super::order_templates::Bracketed>>,
     /// Entries cancelled to be placed again with other exits, once the
     /// book has them cancelled.
     pub replacing: RefCell<Vec<super::order_templates::Replacing>>,
@@ -524,6 +522,14 @@ impl Window {
                 }
             });
             actions.add_action(&order);
+            let sized = gio::SimpleAction::new(SIZE_TO_STOP, Some(glib::VariantTy::DOUBLE));
+            let this = self.clone();
+            sized.connect_activate(move |_, value| {
+                if let Some(price) = value.and_then(|value| value.get::<f64>()) {
+                    this.size_to_stop(&this.focused_pane(), price);
+                }
+            });
+            actions.add_action(&sized);
             let cancel = gio::SimpleAction::new("cancel-order", Some(glib::VariantTy::STRING));
             let this = self.clone();
             cancel.connect_activate(move |_, value| {
@@ -564,7 +570,7 @@ impl Window {
             actions.remove_action("order");
             actions.remove_action("cancel-order");
             actions.remove_action("order-unavailable");
-            for name in [BUY_MARKET, SELL_MARKET, GO_FLAT, TRADING_SIZE] {
+            for name in [BUY_MARKET, SELL_MARKET, GO_FLAT, TRADING_SIZE, SIZE_TO_STOP] {
                 actions.remove_action(name);
             }
         }
@@ -1121,6 +1127,11 @@ impl Window {
         let limits = self.limits_of(&pane, &target);
         let size = self.size_of(&pane);
         let unpriced = self.unpriced(&pane, &target);
+        // The market orders, then what goes at the price under the pointer
+        // in a section of its own: the limit and the stop it allows, and
+        // the quantity sized to a stop there.
+        let market = gio::Menu::new();
+        let priced = gio::Menu::new();
         for (side, kind) in trading::menu_orders(&target.capabilities) {
             let price = (kind != OrderKind::Market).then_some(at).flatten();
             // One that could not go is left out, not greyed: the wrong side
@@ -1148,7 +1159,22 @@ impl Window {
             let item = gio::MenuItem::new(Some(&text), None);
             let value = order_target_value(side, kind, &key, price.map(|(price, _)| price));
             item.set_action_and_target_value(Some("chart.order"), Some(&value.to_variant()));
-            section.append_item(&item);
+            match kind {
+                OrderKind::Market => market.append_item(&item),
+                _ => priced.append_item(&item),
+            }
+        }
+        if let (Some((price, places)), Some(last)) = (at, last)
+            && price != last
+        {
+            let text = format!("Adjust position to stop at {}", omacharts_engine::grouped_decimals(price, places));
+            let item = gio::MenuItem::new(Some(&text), None);
+            item.set_action_and_target_value(Some(&format!("chart.{SIZE_TO_STOP}")), Some(&price.to_variant()));
+            priced.append_item(&item);
+        }
+        section.append_section(None, &market);
+        if priced.n_items() > 0 {
+            section.append_section(None, &priced);
         }
         // Its limits and stops are left out for want of a price to judge
         // them by: one greyed row says so.
@@ -1166,9 +1192,10 @@ impl Window {
             pane.view.y_of(price).unwrap_or(f64::INFINITY)
         });
         if let Some(order) = near {
+            let working = gio::Menu::new();
             let item = gio::MenuItem::new(Some(&cancel_words(order)), None);
             item.set_action_and_target_value(Some("chart.cancel-order"), Some(&order.basket_id.to_variant()));
-            section.append_item(&item);
+            working.append_item(&item);
             // And the template it goes with, while it is an entry nothing
             // of which has filled.
             let net = view.book.position(&key, &target.contract).map_or(0, |held| held.net);
@@ -1177,8 +1204,9 @@ impl Window {
                 && order.filled == 0
                 && !trading::is_exit(order.side, order.kind, net)
             {
-                section.append_submenu(Some("Order template"), &self.order_template_submenu(&order.basket_id));
+                working.append_submenu(Some("Order template"), &self.order_template_submenu(&order.basket_id));
             }
+            section.append_section(None, &working);
         }
         Some(section)
     }
@@ -1307,7 +1335,7 @@ impl Window {
                         .placed
                         .borrow_mut()
                         .insert(basket.clone(), Stage::Pending);
-                    this.trade.bracketed.borrow_mut().insert(basket, bracketed);
+                    this.desk.planned.insert(&this.store, basket, bracketed);
                     this.desk.tell();
                 }
             },
@@ -1854,6 +1882,91 @@ impl Window {
     /// A trading key, Ctrl held and nothing being typed: true when it
     /// reached one of trading's actions, which are there only with a
     /// trading account. See `trading_key` for which key is which.
+    /// Ctrl+Alt+B or S, with Shift for a stop: an order of `kind` on
+    /// `side` at the price under the pointer, on the chart it is over, as
+    /// the chart's right click places one there. False, the key left to
+    /// others, with no trading account; said in the Log when the pointer
+    /// is on no chart's prices.
+    pub(super) fn order_at_pointer(self: &Rc<Self>, side: Side, kind: OrderKind) -> bool {
+        if !self.trade.chart_actions.borrow().as_ref().is_some_and(|actions| actions.has_action("order")) {
+            return false;
+        }
+        let panes = self.panes.borrow().clone();
+        let Some((pane, price)) = panes.iter().find_map(|pane| Some((pane.clone(), pane.view.price_at_pointer()?))) else {
+            self.refuse("Not placed · the pointer is not over a chart's prices");
+            return true;
+        };
+        if pane.id != self.focused.get() {
+            self.focus(pane.id);
+        }
+        self.order_on(&pane, side, kind, None, Some(price), None);
+        true
+    }
+
+    /// Ctrl+Alt+T: [`Self::size_to_stop`] at the price under the pointer,
+    /// on the chart it is over. False with no trading account.
+    pub(super) fn size_at_pointer(self: &Rc<Self>) -> bool {
+        if !self.trade.chart_actions.borrow().as_ref().is_some_and(|actions| actions.has_action(SIZE_TO_STOP)) {
+            return false;
+        }
+        let panes = self.panes.borrow().clone();
+        let Some((pane, price)) = panes.iter().find_map(|pane| Some((pane.clone(), pane.view.price_at_pointer()?))) else {
+            self.refuse("Not adjusted · the pointer is not over a chart's prices");
+            return true;
+        };
+        if pane.id != self.focused.get() {
+            self.focus(pane.id);
+        }
+        self.size_to_stop(&pane, price);
+        true
+    }
+
+    /// "Adjust position to stop at": `pane`'s quantity set to the most a
+    /// stop at `stop` risks no more than 1R on, from the market — a long's
+    /// stop under it, a short's over it. Nothing is sent; the next order
+    /// from the chart goes for that many. Said in the Log either way.
+    pub(super) fn size_to_stop(self: &Rc<Self>, pane: &ChartPane, stop: f64) {
+        let target = match self.order_target(pane) {
+            Ok(target) => target,
+            Err(why) => return self.refuse(&format!("Not adjusted · {why}")),
+        };
+        let Some(last) = self.market_price(pane, &target) else {
+            return self.refuse_on(&target, "Not adjusted · there is no market price to count the stop from");
+        };
+        let stop = Self::traded_price(pane, &target, stop);
+        let worth = self.worth(pane, &target);
+        let Some(point) = worth.point else {
+            return self.refuse_on(&target, &format!("Not adjusted · what a point of {} is worth is not known", target.contract));
+        };
+        let places = Self::tick_of(pane, &target).map_or(2, |tick| omacharts_engine::on_tick(0.0, tick).1);
+        let at = omacharts_engine::grouped_decimals(stop, places);
+        if (last - stop).abs() < worth.tick.max(f64::EPSILON) {
+            return self.refuse_on(&target, &format!("Not adjusted · a stop at {at} is at the market"));
+        }
+        let currency = self.trading.borrow().accounts.iter().find(|a| a.key() == target.account.key()).and_then(|a| a.currency.clone());
+        let money = |value: f64| trading::money_text(value, currency.as_deref());
+        let Some(size) = trading::sizes::sized_to_risk(worth.r, point, last - stop) else {
+            let one = money(point * (last - stop).abs());
+            return self.refuse_on(&target, &format!("Not adjusted · one contract stopped at {at} risks {one}, over 1R of {}", money(worth.r)));
+        };
+        let picked = {
+            let templates = self.trade.sizes.borrow();
+            pane.traded().and_then(|instrument| {
+                let template = trading::sizes::template_for(&templates, &instrument)?;
+                Some(trading::sizes::Picked { template: template.name.clone(), size, contract: Some(instrument.root().to_string()) })
+            })
+        };
+        let Some(picked) = picked else {
+            return self.refuse_on(&target, &format!("Not adjusted · no quantities apply to {}", target.contract));
+        };
+        pane.trading_size.replace(Some(picked));
+        self.write_size_of(pane);
+        self.save_workspace();
+        let side = if stop < last { "a long" } else { "a short" };
+        let risk = money(point * (last - stop).abs() * f64::from(size.get()));
+        self.note_on(&target, &format!("Qty {size} · {side} stopped at {at} risks {risk} of 1R"));
+    }
+
     pub(super) fn on_trading_key(self: &Rc<Self>, key: gtk::gdk::Key, keycode: u32) -> bool {
         let Some((name, target)) = super::trading_key(key, keycode) else { return false };
         let actions = self.trade.chart_actions.borrow().clone();
@@ -2114,7 +2227,7 @@ impl Window {
                     .map(|asked| super::marks::LinkMark { holder: asked.holder, pending: true }),
             }
         };
-        let bracketed = self.trade.bracketed.borrow();
+        let planned = &self.desk.planned;
         let can_bracket = target.capabilities.brackets;
         let picked = self.trade.picked.borrow().as_ref().filter(|(id, _)| *id == pane.id).map(|(_, basket)| basket.clone());
         let mut orders: Vec<super::marks::OrderMark> = view
@@ -2135,9 +2248,9 @@ impl Window {
                 };
                 let (body, colour) = order_look(order.side, order.kind, at);
                 let entry = !trading::is_exit(order.side, order.kind, net);
-                let bracketed = bracketed.get(&order.basket_id);
+                let bracketed = planned.get(&order.basket_id);
                 // An entry says the template it went with.
-                let body = match bracketed.and_then(|bracketed| bracketed.name.clone()) {
+                let body = match bracketed.as_ref().and_then(|bracketed| bracketed.name.clone()) {
                     Some(name) if entry => Some(name),
                     _ => body,
                 };
@@ -2148,7 +2261,7 @@ impl Window {
                     true => [(OrderKind::Limit, look.limit, &look.profit), (OrderKind::Stop, look.stop, &look.loss)]
                         .into_iter()
                         .filter(|(kind, ..)| {
-                            bracketed.is_none_or(|bracketed| match kind {
+                            bracketed.as_ref().is_none_or(|bracketed| match kind {
                                 OrderKind::Stop => bracketed.exits.stops.is_empty(),
                                 _ => bracketed.exits.targets.is_empty(),
                             })
@@ -2282,7 +2395,7 @@ impl Window {
         });
         let brackets = self.bracket_marks(
             &view,
-            &bracketed,
+            planned,
             &key,
             &target,
             Self::tick_of(pane, &target),
@@ -2292,7 +2405,6 @@ impl Window {
         );
         drop(pending);
         drop(asked);
-        drop(bracketed);
         let rules = super::marks::TradeRules::new(position.as_ref(), &orders, self.limits_of(pane, &target))
             .judged_by(self.judged_by(pane, &target))
             .with_brackets(&brackets);
@@ -3134,6 +3246,92 @@ pub(super) mod tests {
             assert!(still, "a position breathes with animation off");
             assert!(settle_for(&window, 5, || pane.view.breathing()), "animation back on and still");
             window.window.close();
+        });
+    }
+
+    /// Ctrl+Alt+B and S place a limit, and with Shift a stop, at the price
+    /// under the pointer; one on the wrong side of the market is not sent,
+    /// and with the pointer off every chart nothing is.
+    #[test]
+    fn the_keys_place_a_limit_or_a_stop_under_the_pointer() {
+        crate::ui::on_gtk(|| {
+            let (window, pane, session, _) = long_es(trading::Linking::AfterTheFact);
+            settle(&window, || pane.view.last_price().is_some());
+            let last = pane.view.last_price().expect("a last price");
+            let working = |side: Side, kind: OrderKind| {
+                session.book().orders.iter().filter(|order| order.side == side && order.kind == kind && order.status.working()).count()
+            };
+            let point_at = |price: f64| pane.view.place_pointer(40.0, pane.view.y_of(price).expect("the price on screen"));
+            let below = (last / 0.25).round() * 0.25 - 4.0;
+            let above = below + 8.0;
+
+            pane.view.drop_pointer();
+            assert!(window.order_at_pointer(Side::Buy, OrderKind::Limit), "the key is taken with an account");
+            assert_eq!(working(Side::Buy, OrderKind::Limit), 0, "nothing under the pointer");
+
+            point_at(below);
+            assert!(window.order_at_pointer(Side::Buy, OrderKind::Limit));
+            assert!(settle(&window, || working(Side::Buy, OrderKind::Limit) == 1), "no buy limit placed");
+            let placed = session.book().orders.iter().find(|order| order.kind == OrderKind::Limit).and_then(|order| order.price);
+            assert!(placed.is_some_and(|price| (price - below).abs() <= 0.25), "{placed:?} for {below}");
+
+            // A sell limit below the market would fill at once: refused.
+            assert!(window.order_at_pointer(Side::Sell, OrderKind::Limit));
+            settle(&window, || false);
+            assert_eq!(working(Side::Sell, OrderKind::Limit), 0, "a sell limit under the market");
+
+            point_at(above);
+            assert!(window.order_at_pointer(Side::Buy, OrderKind::Stop));
+            assert!(settle(&window, || working(Side::Buy, OrderKind::Stop) == 1), "no buy stop placed");
+            assert!(window.order_at_pointer(Side::Sell, OrderKind::Stop));
+            settle(&window, || false);
+            assert_eq!(working(Side::Sell, OrderKind::Stop), 0, "a sell stop over the market");
+        });
+    }
+
+    /// "Adjust position to stop at", from the chart's menu or Ctrl+Alt+T:
+    /// the chart's quantity set to the most a stop there risks 1R on, a
+    /// long's under the market and a short's over it, and nothing sent;
+    /// a stop so far that one contract risks more is refused. In the
+    /// menu, the limit, the stop and it have a section of their own.
+    #[test]
+    fn the_quantity_is_sized_to_a_stop_at_1r() {
+        crate::ui::on_gtk(|| {
+            let (window, pane, session, _) = long_es(trading::Linking::AfterTheFact);
+            window.store.set_setting(trading::chart_pnl::R_AMOUNT, "500");
+            settle(&window, || pane.view.last_price().is_some());
+            let last = window.market_price(&pane, &window.order_target(&pane).unwrap()).expect("a market");
+            let orders = session.book().orders.len();
+            // ES at $50 a point: 2.5 points away is $125 a contract, 4 of them.
+            let stop = Window::traded_price(&pane, &window.order_target(&pane).unwrap(), last - 2.5);
+            let per = 50.0 * (last - stop).abs();
+            let want = (500.0 / per + 1e-9).floor() as u32;
+            pane.view.place_pointer(40.0, pane.view.y_of(stop).expect("on screen"));
+            assert!(window.size_at_pointer());
+            assert_eq!(window.size_of(&pane).get(), want, "a long stopped {per} a contract");
+
+            // A short's stop, over the market, from the menu.
+            let above = Window::traded_price(&pane, &window.order_target(&pane).unwrap(), last + 1.0);
+            let menu = window.order_section(pane.view.y_of(above).expect("on screen")).expect("the orders");
+            let sections: Vec<Vec<String>> = (0..menu.n_items())
+                .filter_map(|at| menu.item_link(at, "section"))
+                .map(|inner| labels(&inner).into_iter().map(|(label, _)| label).collect())
+                .collect();
+            assert!(sections.len() >= 2, "{sections:?}");
+            assert!(sections[0].iter().all(|label| label.ends_with("at market")), "{sections:?}");
+            assert!(sections[1].iter().any(|label| label.starts_with("Sell Limit")), "{sections:?}");
+            assert!(sections[1].last().is_some_and(|label| label.starts_with("Adjust position to stop at")), "{sections:?}");
+            let actions = window.trade.chart_actions.borrow().clone().unwrap();
+            actions.activate_action(SIZE_TO_STOP, Some(&above.to_variant()));
+            let per = 50.0 * (above - last).abs();
+            assert_eq!(window.size_of(&pane).get(), (500.0 / per + 1e-9).floor() as u32, "a short stopped {per} a contract");
+
+            // Too far for even one contract: the quantity stays.
+            let before = window.size_of(&pane).get();
+            actions.activate_action(SIZE_TO_STOP, Some(&(last - 40.0).to_variant()));
+            assert_eq!(window.size_of(&pane).get(), before);
+            settle(&window, || false);
+            assert_eq!(session.book().orders.len(), orders, "nothing sent");
         });
     }
 

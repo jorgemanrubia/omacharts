@@ -20,7 +20,7 @@ use gtk::{gio, glib};
 use super::Window;
 use crate::cli::trading::Bracket;
 use crate::log_words;
-use crate::trading::brackets::{ExitLeg, Exits};
+use crate::trading::brackets::ExitLeg;
 use crate::trading::order_templates::{self as templates, OrderTemplate, Worth};
 use crate::trading::{self, OrderKind, Pending, Request, Side, Stage};
 use crate::ui::pane::ChartPane;
@@ -30,13 +30,7 @@ pub(super) const EDIT_ORDER_TEMPLATES: &str = "edit-order-templates";
 /// The window's action that opens the New order dialog: Ctrl+Shift+E.
 pub(super) const ORDER_ENTRY: &str = "order-entry";
 
-/// What a working entry was bracketed with from here: the template, when
-/// it went with one as it is, and its exits.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Bracketed {
-    pub name: Option<String>,
-    pub exits: Exits,
-}
+pub use crate::trading::brackets::Bracketed;
 
 /// An entry cancelled to be placed again with other exits, or none.
 #[derive(Clone, Debug)]
@@ -167,7 +161,7 @@ impl Window {
     /// template, then each template, the one it goes with marked.
     pub(super) fn order_template_submenu(&self, basket: &str) -> gio::Menu {
         let menu = gio::Menu::new();
-        let current = self.trade.bracketed.borrow().get(basket).and_then(|bracketed| bracketed.name.clone());
+        let current = self.desk.planned.get(basket).and_then(|bracketed| bracketed.name);
         let mark = |name: &str, on: bool| if on { format!("{name} ✓") } else { name.to_string() };
         let none = gio::MenuItem::new(Some(&mark("No template", current.is_none())), None);
         none.set_action_and_target_value(Some("chart.order-template"), Some(&format!("{basket}\t0").to_variant()));
@@ -232,7 +226,7 @@ impl Window {
 
     /// What a tick of `target`'s contract is worth, and R, to turn money
     /// into ticks.
-    fn worth(&self, pane: &ChartPane, target: &trading::Target) -> Worth {
+    pub(super) fn worth(&self, pane: &ChartPane, target: &trading::Target) -> Worth {
         let spec = pane.traded().and_then(|instrument| instrument.spec()).and_then(|spec| spec.point);
         let point = omacharts_engine::specs::point(omacharts_engine::specs::root_of(&target.contract)).or(spec).or_else(|| {
             let view = self.trading.borrow();
@@ -326,7 +320,7 @@ impl Window {
             return self.refuse_on(&target, "Not changed · the contract's tick is not known");
         };
         let ticks = trading::ticks_between(entry, price, tick).unsigned_abs().max(1) as u32;
-        let mut exits = self.trade.bracketed.borrow().get(basket).map(|bracketed| bracketed.exits.clone()).unwrap_or_default();
+        let mut exits = self.desk.planned.get(basket).map(|bracketed| bracketed.exits).unwrap_or_default();
         let leg = ExitLeg { qty: order.qty, ticks };
         match kind {
             OrderKind::Stop => exits.stops = vec![leg],
@@ -343,7 +337,7 @@ impl Window {
             Err(why) => return self.refuse(&format!("Not changed · {why}")),
         };
         let Some(order) = self.entry(&target, basket) else { return };
-        let Some(mut exits) = self.trade.bracketed.borrow().get(basket).map(|bracketed| bracketed.exits.clone()) else {
+        let Some(mut exits) = self.desk.planned.get(basket).map(|bracketed| bracketed.exits) else {
             return;
         };
         let group = if stop { &mut exits.stops } else { &mut exits.targets };
@@ -471,11 +465,11 @@ impl Window {
             });
         }
         for replacing in filled {
-            self.trade.bracketed.borrow_mut().remove(&replacing.basket);
+            self.desk.planned.remove(&self.store, &replacing.basket);
             self.refuse_on(&replacing.target, "Not sent again · it filled first, with the exits it had");
         }
         for replacing in ready {
-            self.trade.bracketed.borrow_mut().remove(&replacing.basket);
+            self.desk.planned.remove(&self.store, &replacing.basket);
             match replacing.bracketed {
                 Some(bracketed) => self.place_bracket(replacing.target, replacing.order, bracketed),
                 None => self.place(replacing.target, replacing.order),
@@ -490,7 +484,7 @@ impl Window {
     pub(super) fn bracket_marks(
         &self,
         view: &trading::View,
-        bracketed: &HashMap<String, Bracketed>,
+        bracketed: &trading::brackets::Planned,
         key: &str,
         target: &trading::Target,
         tick: Option<f64>,
@@ -624,7 +618,7 @@ mod tests {
     }
 
     /// The bracket the session holds for the entry at `price`, as legs.
-    fn bracket_at(session: &crate::trading::fake::FakeSession, price: f64) -> Option<Exits> {
+    fn bracket_at(session: &crate::trading::fake::FakeSession, price: f64) -> Option<crate::trading::brackets::Exits> {
         let brackets = session.brackets.lock().unwrap();
         brackets.values().find(|(entry, _)| entry.price == Some(price)).map(|(_, exits)| exits.clone())
     }
@@ -850,7 +844,9 @@ mod tests {
             let basket = limit(&session, at, 1);
             window.desk.tell();
             let section = window.order_section(pane.view.y_of(at).expect("on screen")).unwrap();
-            let submenu = (0..section.n_items()).find_map(|at| section.item_link(at, "submenu"));
+            // In the last section, with the cancel of the order it is about.
+            let working = (0..section.n_items()).filter_map(|at| section.item_link(at, "section")).last().expect("its section");
+            let submenu = (0..working.n_items()).find_map(|at| working.item_link(at, "submenu"));
             assert!(submenu.is_some(), "no Order template on the order's right click");
 
             window.template_on_order(&pane, &basket, Some(scalp));
@@ -858,7 +854,7 @@ mod tests {
             assert_eq!(session.book().order(&basket).map(|order| order.status.stage), Some(Stage::Cancelled));
             let exits = bracket_at(&session, at).unwrap();
             assert_eq!((exits.targets[0].ticks, exits.stops[0].ticks), (8, 4));
-            wait(&window, || window.trade.bracketed.borrow().len() == 1);
+            wait(&window, || window.desk.planned.baskets().len() == 1);
             let words = pane.view.marks().1;
             assert!(words.iter().any(|w| w.contains("Scalp")), "the name beside it: {words:?}");
             // Its exits drawn where they will rest: 8 ticks up, 4 down.
@@ -867,7 +863,7 @@ mod tests {
             assert!(prices.contains(&(at + 2.0)) && prices.contains(&(at - 1.0)), "{prices:?}");
 
             // Picked out by a click, and a key: Scalp off, by 0.
-            let new = window.trade.bracketed.borrow().keys().next().cloned().unwrap();
+            let new = window.desk.planned.baskets().into_iter().next().unwrap();
             pane.view.drop_mark(TradeEvent::Pick(new.clone()));
             assert_eq!(window.trade.picked.borrow().clone(), Some((pane.id, new.clone())));
             session.brackets.lock().unwrap().clear();
@@ -877,6 +873,39 @@ mod tests {
             assert!(wait(&window, || session.book().orders.len() > before), "not sent again");
             assert!(session.brackets.lock().unwrap().is_empty(), "sent again with exits");
             assert_eq!(session.book().order(&new).map(|order| order.status.stage), Some(Stage::Cancelled));
+        });
+    }
+
+    /// A limit placed from the keys with a template picked: its exits drawn
+    /// as ghosts where they will rest, kept in the store so that another
+    /// window and the next run draw them too, and let go once it fills.
+    #[test]
+    fn a_template_s_exits_are_ghosts_until_the_entry_fills() {
+        crate::ui::on_gtk(|| {
+            let (window, pane, session, _) = long_es(trading::Linking::AfterTheFact);
+            let (scalp, _) = templates_in(&window);
+            window.pick_order_template(pane.id, Some(scalp));
+            wait(&window, || pane.view.last_price().is_some());
+            let at = (pane.view.last_price().expect("a last price") / 0.25).round() * 0.25 - 2.0;
+            pane.view.place_pointer(40.0, pane.view.y_of(at).expect("on screen"));
+            assert!(window.order_at_pointer(Side::Buy, OrderKind::Limit));
+            assert!(wait(&window, || window.desk.planned.baskets().len() == 1), "never bracketed");
+            let exits: Vec<_> = pane.view.price_marks().into_iter().filter(|mark| mark.id.starts_with("exit:")).collect();
+            assert_eq!(exits.len(), 2, "{exits:?}");
+            assert!(exits.iter().all(|mark| mark.ghost && mark.draggable && mark.closable), "{exits:?}");
+            assert!(pane.view.price_marks().iter().filter(|mark| !mark.id.starts_with("exit:")).all(|mark| !mark.ghost));
+
+            let basket = window.desk.planned.baskets().remove(0);
+            let again = trading::brackets::Planned::default();
+            again.read(&window.store);
+            assert_eq!(again.get(&basket), window.desk.planned.get(&basket), "not kept for the next run");
+
+            session.fill(&basket);
+            window.desk.tell();
+            assert!(wait(&window, || window.desk.planned.baskets().is_empty()), "still planned once filled");
+            let again = trading::brackets::Planned::default();
+            again.read(&window.store);
+            assert!(again.baskets().is_empty());
         });
     }
 
@@ -897,7 +926,7 @@ mod tests {
             let basket = limit(&session, at, 1);
             window.desk.tell();
             window.template_on_order(&pane, &basket, Some(scalp));
-            assert!(wait(&window, || window.trade.bracketed.borrow().len() == 1), "never bracketed");
+            assert!(wait(&window, || window.desk.planned.baskets().len() == 1), "never bracketed");
             let words = pane.view.marks().1;
             assert!(words.iter().any(|w| w.ends_with("· Scalp")), "{words:?}");
             assert!(!words.iter().any(|w| w.contains("Omacharts")), "{words:?}");
@@ -924,9 +953,9 @@ mod tests {
             let exits = bracket_at(&session, 7_600.0).unwrap();
             assert_eq!(exits.stops, [ExitLeg { qty: 2, ticks: 12 }]);
             assert!(exits.targets.is_empty());
-            wait(&window, || window.trade.bracketed.borrow().len() == 1);
+            wait(&window, || window.desk.planned.baskets().len() == 1);
 
-            let new = window.trade.bracketed.borrow().keys().next().cloned().unwrap();
+            let new = window.desk.planned.baskets().into_iter().next().unwrap();
             session.brackets.lock().unwrap().clear();
             pane.view.drop_mark(TradeEvent::BracketAt { basket: new, kind: OrderKind::Limit, price: 7_605.0 });
             assert!(wait(&window, || bracket_at(&session, 7_600.0).is_some()));
