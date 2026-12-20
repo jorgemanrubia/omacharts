@@ -308,6 +308,11 @@ const TRADING_SHORTCUTS: (&str, &[(&str, &str)]) = (
     &[
         ("Ctrl+B", "Buy the chart's quantity at market"),
         ("Ctrl+S", "Sell the chart's quantity at market"),
+        ("Ctrl+Alt+B", "Buy limit at the price under the pointer"),
+        ("Ctrl+Alt+S", "Sell limit at the price under the pointer"),
+        ("Ctrl+Alt+Shift+B", "Buy stop at the price under the pointer"),
+        ("Ctrl+Alt+Shift+S", "Sell stop at the price under the pointer"),
+        ("Ctrl+Alt+T", "Set the quantity so a stop at the price under the pointer is 1R"),
         ("Ctrl+F", "Flatten the chart's contract and cancel its orders"),
         ("Ctrl+1 … 9", "Pick the quantity, 1st to 9th"),
         ("Ctrl+Shift+A", "Show or hide the accounts"),
@@ -10081,6 +10086,28 @@ impl Window {
             // with Shift held the row types "!" and "\"" on one layout, "!"
             // and "@" on another and digits only on a third — the trap the
             // note on chart settings in `shortcuts` describes.
+            // Ctrl+Alt and B or S, a buy or a sell limit at the price under
+            // the pointer; with Shift as well, a stop there. Only with a
+            // trading account, and never while something is being typed.
+            if ctrl && alt && !this.is_typing() {
+                let side = match key {
+                    Key::b | Key::B => Some(crate::trading::Side::Buy),
+                    Key::s | Key::S => Some(crate::trading::Side::Sell),
+                    _ => None,
+                };
+                let kind = if shift { crate::trading::OrderKind::Stop } else { crate::trading::OrderKind::Limit };
+                if let Some(side) = side
+                    && this.order_at_pointer(side, kind)
+                {
+                    return glib::Propagation::Stop;
+                }
+                // Ctrl+Alt+T: the chart's quantity sized so a stop at the
+                // price under the pointer is 1R.
+                if !shift && matches!(key, Key::t | Key::T) && this.size_at_pointer() {
+                    return glib::Propagation::Stop;
+                }
+            }
+
             if ctrl && alt && shift {
                 if let Some(n) = shifted_number(key, keycode) {
                     this.pick_template(n);
@@ -12309,6 +12336,9 @@ impl Window {
             view.default = Some(own);
         }
         view.book = self.marked_book(&view.logins);
+        // An entry that filled has its exits working now, and one that
+        // went took them with it: either way they are planned no more.
+        self.desk.planned.forget(&self.store, |basket| view.book.order(basket).is_some_and(|order| !order.status.working()));
         *self.trading.borrow_mut() = view;
         // A chart whose account's feed changed with the default is shown
         // again.

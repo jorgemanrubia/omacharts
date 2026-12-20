@@ -231,6 +231,20 @@ pub fn pick(templates: &[SizeTemplate], instrument: &Instrument, n: usize) -> Op
     Some(Picked { template: template.name.clone(), size, contract: Some(instrument.root().to_string()) })
 }
 
+/// The most contracts worth `point` a point each that a stop `distance`
+/// points from the entry risks no more than `r` on, all of them together:
+/// what "Adjust position to stop at" sets the chart's quantity to. `None`
+/// when not even one fits, or the figures cannot be counted.
+pub fn sized_to_risk(r: f64, point: f64, distance: f64) -> Option<Quantity> {
+    let one = point * distance.abs();
+    if !(r.is_finite() && r > 0.0 && one.is_finite() && one > 0.0) {
+        return None;
+    }
+    // A hair over, so that $500 over $250 a contract is 2, not 1.
+    let n = (r / one + 1e-9).floor();
+    Quantity::new(n.min(u32::MAX as f64) as u32)
+}
+
 /// A size in words, with its unit when the instrument has one: "2
 /// contracts", "100 shares".
 pub fn size_text(size: Quantity, kind: InstrumentKind) -> String {
@@ -281,6 +295,18 @@ pub fn parse_roots(text: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_size_risks_no_more_than_r_at_its_stop() {
+        // ES at $50 a point: a stop 4 points away risks $200 a contract.
+        assert_eq!(sized_to_risk(500.0, 50.0, 4.0), Quantity::new(2));
+        assert_eq!(sized_to_risk(500.0, 50.0, -4.0), Quantity::new(2), "a short's stop, above");
+        assert_eq!(sized_to_risk(500.0, 50.0, 5.0), Quantity::new(2), "exactly 1R");
+        assert_eq!(sized_to_risk(500.0, 5.0, 4.0), Quantity::new(25), "MES");
+        assert_eq!(sized_to_risk(500.0, 50.0, 12.0), None, "one contract risks more than 1R");
+        assert_eq!(sized_to_risk(500.0, 50.0, 0.0), None, "a stop at the market");
+        assert_eq!(sized_to_risk(0.0, 50.0, 4.0), None);
+    }
 
     fn instrument(symbol: &str, kind: InstrumentKind) -> Instrument {
         Instrument {

@@ -59,11 +59,17 @@ A chart can trade the other size of what it charts: MES on an ES chart, so the c
 |---|---|
 | **Buy** or **Sell** in the header | The chart's quantity at the market |
 | <kbd>Ctrl</kbd> + <kbd>B</kbd>, <kbd>Ctrl</kbd> + <kbd>S</kbd> | The same, from the keyboard |
-| Right-click the chart at a price | The menu offers a buy and a sell at the market, then the limit and the stop orders that price allows, such as **Sell Limit 2 ESZ6 at 6,840.00** above the market and **Sell Stop 2 ESZ6 at 6,800.00** below it |
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>B</kbd>, <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>S</kbd> | A buy or a sell limit at the price under the pointer |
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>B</kbd>, <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd> | A buy or a sell stop at the price under the pointer |
+| Right-click the chart at a price | The menu offers a buy and a sell at the market, then, in a section of their own, the limit and the stop orders that price allows, such as **Sell Limit 2 ESZ6 at 6,840.00** above the market and **Sell Stop 2 ESZ6 at 6,800.00** below it, and **Adjust position to stop at** that price ([Sizing to a stop](#sizing-to-a-stop)) |
 
 A market order on its way shows beside the last price, such as *Buying 2…*, and a limit or a stop faint at its own price. What happens next is a short notice over the window and a line in the [Log](/manual/window/#the-log): *Working · Sell Limit 2 ESZ6 at 6,840.00*, *Filled 1 ESZ6 at 6,824.25*, or a rejection, which is an error.
 
-The menu leaves out an order that could not go at that price, such as a buy limit above the market or past the day's price limit. On a chart that cannot trade it has one greyed row that says why. One request per account is on its way at a time: another is refused with *Not sent · the last order is still on its way*.
+The menu leaves out an order that could not go at that price, such as a buy limit above the market or past the day's price limit, and the keys refuse it in the Log. The keys act on the chart under the pointer, and do nothing but say so when the pointer is off the chart's prices. On a chart that cannot trade it has one greyed row that says why. One request per account is on its way at a time: another is refused with *Not sent · the last order is still on its way*.
+
+### Sizing to a stop
+
+**Adjust position to stop at**, in the right-click menu, or <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>T</kbd> with the pointer at a price, sets the chart's **Qty** so that a stop at that price risks 1R, the **Value of 1R** in Preferences › Trading. Under the market it sizes a long, over it a short: with 1R at $500 and ES at $50 a point, a stop 2.50 points away sets Qty to 4. The quantity rounds down, so the stop never risks more than 1R, and a stop so far that one contract risks more leaves Qty as it was. Nothing is sent: the next order from the chart goes for that quantity, and the Log says what it risks.
 
 ## Exits
 
@@ -98,6 +104,8 @@ crop: 2236x1800+0+0
 
 Order templates are **Beta**. A template is a set of exits that go in with an order: any number of targets and of stops, or none of either. With one picked, every order the chart sends goes as a bracket, a market order too, and the exits are placed by the trading service as the entry fills. An order that closes some or all of the position goes without them, and the Log says so. On Sierra Chart, Omacharts places the exits itself as the entry fills, each target and stop as a pair Sierra Chart then holds, so the exits go in only while Omacharts runs. The template's tooltip in the chart's header says so.
 
+While a limit or a stop entry waits to fill, its exits are drawn as ghosts where they will rest once it does: faint lines, their tags outlined rather than filled. Drag one to move it, or click its × to take it off. Every window draws them, and they outlast a restart, until the entry fills, when the trading service places them for real, or goes.
+
 **Edit order templates…**, on the header's template menu or in Preferences › Trading › **Order entry**, opens **Order templates**. **Add a template** starts one as **Target and stop**, **Half off**, **Runner** or **Stop only**, named after it; click one to change its **Name** and its exits, drag the handle to put the templates in order, and the bin removes one. Each exit says how far it goes, in one of three ways:
 
 | Mode | How far |
@@ -122,11 +130,11 @@ The template part of the header, at its right, shows the chart's template, or on
 
 ### On a working order
 
-A limit or stop entry that has not begun to fill can be given a template three ways: the **Order template** submenu in the right-click menu on its line, the **Template** in the New order dialog, or by clicking the order to pick it out (it is drawn raised) and pressing <kbd>Ctrl</kbd> + <kbd>Shift</kbd> and the template's digit. Its exits are drawn faint where they will rest, and the template's name beside it. **No template**, or <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>0</kbd>, takes them off.
+A limit or stop entry that has not begun to fill can be given a template three ways: the **Order template** submenu in the right-click menu on its line, the **Template** in the New order dialog, or by clicking the order to pick it out (it is drawn raised) and pressing <kbd>Ctrl</kbd> + <kbd>Shift</kbd> and the template's digit. Its exits are drawn as ghosts where they will rest, and the template's name beside it. **No template**, or <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>0</kbd>, takes them off.
 
 An entry with no target or no stop wears the missing tabs, as a position does: drag **L** or **STP** off it to a price, and that exit goes in with it for the whole order. Dragging an exit already drawn moves it.
 
-Giving an entry exits, or changing them, cancels it and sends it again as one bracket, so it loses its place in the queue. If it fills before the cancel lands, nothing is sent again, and the Log says so. Omacharts remembers which template an entry was sent with only while it runs.
+Giving an entry exits, or changing them, cancels it and sends it again as one bracket, so it loses its place in the queue. If it fills before the cancel lands, nothing is sent again, and the Log says so.
 
 ## The New order dialog
 
@@ -152,6 +160,9 @@ Turn on the chart's settings › **Trading** › **Show fills** to mark the acco
 |---|---|
 | <kbd>Ctrl</kbd> + <kbd>B</kbd> | Buy the chart's quantity at the market |
 | <kbd>Ctrl</kbd> + <kbd>S</kbd> | Sell the chart's quantity at the market |
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>B</kbd>, <kbd>S</kbd> | A buy or a sell limit at the price under the pointer |
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>B</kbd>, <kbd>S</kbd> | A buy or a sell stop at the price under the pointer |
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>T</kbd> | Set the quantity so a stop at the price under the pointer is 1R ([Sizing to a stop](#sizing-to-a-stop)) |
 | <kbd>Ctrl</kbd> + <kbd>F</kbd> | Flatten the chart's contract and cancel its working orders |
 | <kbd>Ctrl</kbd> + <kbd>1</kbd> … <kbd>9</kbd> | Pick the quantity, first to ninth |
 | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>A</kbd>, <kbd>P</kbd>, <kbd>O</kbd> | Show or hide the accounts, positions or orders ([The Trading panel](/manual/trading-panel/)) |
@@ -159,7 +170,7 @@ Turn on the chart's settings › **Trading** › **Show fills** to mark the acco
 | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>1</kbd> … <kbd>9</kbd> | Pick the order template, first to ninth; with a working order picked out, give it that template ([Order templates](#order-templates)) |
 | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>0</kbd> | No order template, on the chart or the picked order |
 
-The first four act on the focused chart, and never while you are typing in a box. Until there is a trading login, none of these keys does anything.
+The keys that act at the pointer act on the chart under it; the others on the focused chart. None acts while you are typing in a box. Until there is a trading login, none of these keys does anything.
 
 ## From the CLI
 

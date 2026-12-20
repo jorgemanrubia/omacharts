@@ -47,6 +47,9 @@ const KEYS: &[(&str, Kind)] = &[
     // machine's settings as they always were.
     ("trading_limits", Kind::Local),
     ("trading_limit_hits", Kind::Bookkeeping),
+    // The exits each working entry was bracketed with, drawn as ghosts
+    // until it fills: the app's note of orders on this machine's sessions.
+    (crate::trading::brackets::PLANNED_EXITS, Kind::Bookkeeping),
     // Which experiments are switched on: a machine's, switched on there
     // from its command line, never carried to another by a restore.
     (crate::features::PREFIX, Kind::Local),

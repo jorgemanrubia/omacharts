@@ -19,7 +19,6 @@ use omacharts_engine::theme::{
     contrast_ratio, delta_e, hue_gap, theme_bars, theme_mono_bars, Direction, Oklch,
     COMPANION_GAP, MONO_CONTRAST, SWATCH_SEQUENCE,
 };
-use omacharts_engine::link;
 use omacharts_engine::{omarchy, palette, Theme};
 
 fn fixtures() -> Vec<(String, Theme)> {
