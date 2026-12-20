@@ -309,7 +309,7 @@ Around the window:
 | Click a tab | Opens that chartbook | [Chartbooks](/manual/chartbooks/) |
 | Double-click a tab | Renames it | [Chartbooks](/manual/chartbooks/) |
 | Drag a tab | Moves it along the strip | [Chartbooks](/manual/chartbooks/) |
-| Right-click a tab | **Rename**, **Duplicate**, **Remove**, **Take screenshot**, **Template**, **Link all charts**, **Unlink all charts** | [Chartbooks](/manual/chartbooks/) |
+| Right-click a tab | **Rename**, **Duplicate**, **Take screenshot**, **Link all charts**, **Template**, **Remove** | [Chartbooks](/manual/chartbooks/) |
 | Click a symbol in the sidebar | Makes it the window's symbol, on every linked chart in the window | [Linking](/manual/watchlists/#linking) |
 | Drag a symbol or a section's name | Moves it, within a section or into another | [Watchlists](/manual/watchlists/) |
 | Click a column's title | Sorts by it, low to high, then high to low, then the list's own order | [Watchlists](/manual/watchlists/) |

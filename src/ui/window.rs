@@ -9483,19 +9483,19 @@ impl Window {
             let book = gio::Menu::new();
             shortcuts::append(&book, "Rename", "win.rename-chartbook");
             shortcuts::append(&book, "Duplicate", "win.duplicate-chartbook");
-            shortcuts::append(&book, "Remove", "win.close-chartbook");
             shortcuts::append(&book, "Take screenshot", "win.screenshot");
+            // Every chart in the book linked to the window's symbol, which
+            // is how a chartbook becomes one market's in a step. Unlinking
+            // them all is left to the Windows menu and the command.
+            shortcuts::append(&book, "Link all charts", "win.link-book");
             model.append_section(None, &book);
             let template = gio::Menu::new();
             template.append_submenu(Some("Template"), &this.book_template_menu());
             model.append_section(None, &template);
-            // Every chart in the book linked to the window's symbol, which
-            // is how a chartbook becomes one market's in a step, or each
-            // keeping its own.
-            let link = gio::Menu::new();
-            shortcuts::append(&link, "Link all charts", "win.link-book");
-            shortcuts::append(&link, "Unlink all charts", "win.unlink-book");
-            model.append_section(None, &link);
+            // Last and on its own, away from the rows used every day.
+            let remove = gio::Menu::new();
+            shortcuts::append(&remove, "Remove", "win.close-chartbook");
+            model.append_section(None, &remove);
             popup_menu(&model, &tab, x, y);
         });
         tab.add_controller(menu);
