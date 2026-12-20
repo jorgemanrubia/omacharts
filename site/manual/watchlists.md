@@ -229,7 +229,7 @@ crop: 0,0,1120,370
 | The infinity sign | Click it to link or unlink the chart. |
 | The chart menu | Right-click the chart › **Linked** ([Charts](/manual/charts/)). |
 | <kbd>Ctrl</kbd> + <kbd>L</kbd> | Links or unlinks the focused chart. |
-| The chartbook's tab | Right-click › **Link all charts** or **Unlink all charts** in the chartbook ([Chartbooks](/manual/chartbooks/#linking-every-chart-in-a-chartbook)). |
+| The chartbook's tab | Right-click › **Link all charts** in the chartbook ([Chartbooks](/manual/chartbooks/#linking-every-chart-in-a-chartbook)). |
 | The main menu | **Windows** › **Link all charts** or **Unlink all charts**, in every chartbook of the window ([The window](/manual/window/#several-windows)). |
 
 ### New charts and new chartbooks

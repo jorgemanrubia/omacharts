@@ -60,9 +60,9 @@ every chart in window 1 is unlinked and keeps what it shows; 5 changed
 ```
 
 Linking gives the window the focused chart's symbol; unlinking moves nothing. They are **Link
-all charts** and **Unlink all charts** on the chartbook tab's menu
-([Chartbooks](/manual/chartbooks/#linking-every-chart-in-a-chartbook)) and
-in the main menu's **Windows** submenu.
+all charts** and **Unlink all charts** in the main menu's **Windows**
+submenu, and **Link all charts** is on the chartbook tab's menu too
+([Chartbooks](/manual/chartbooks/#linking-every-chart-in-a-chartbook)).
 
 ## The window's symbol
 
