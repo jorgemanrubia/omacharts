@@ -140,6 +140,11 @@ pub struct WorkingOrder {
     /// When Rithmic last said anything of it, in unix seconds.
     pub at: i64,
     pub tag: Option<String>,
+    /// The parent basket id when Rithmic spawned this order from another
+    /// (for instance, a bracket's target or stop leg).
+    pub original_basket_id: Option<String>,
+    /// Other basket ids linked to this order on Rithmic's servers (OCO).
+    pub linked_basket_ids: Option<String>,
     /// What Rithmic last said of it in words, when it said anything.
     pub said: Option<String>,
     /// Each fill, oldest first, from the fill history and the exchange's
@@ -449,6 +454,8 @@ impl State {
             fill_price: None,
             at,
             tag: Some(order.tag.clone()),
+            original_basket_id: None,
+            linked_basket_ids: None,
             said: None,
             fills: Vec::new(),
         });
@@ -518,6 +525,8 @@ impl State {
                 fill_price: None,
                 at,
                 tag: None,
+                original_basket_id: None,
+                linked_basket_ids: None,
                 said: None,
                 fills: Vec::new(),
             });
@@ -569,6 +578,8 @@ impl State {
             fill_price: None,
             at: 0,
             tag: None,
+            original_basket_id: None,
+            linked_basket_ids: None,
             said: None,
             fills: Vec::new(),
         });
@@ -608,8 +619,20 @@ impl State {
         if let Some(said) = reason([update.report_text.as_ref(), update.text.as_ref()]) {
             order.said = Some(said);
         }
+        if let Some(original) = update.original_basket_id.as_ref().filter(|text| !text.is_empty()) {
+            order.original_basket_id = Some(original.clone());
+        }
+        if let Some(linked) = update.linked_basket_ids.as_ref().filter(|text| !text.is_empty()) {
+            order.linked_basket_ids = Some(linked.clone());
+        }
         if let Some(tag) = given(&update.user_tag) {
             order.tag = Some(tag);
+        }
+        if let Some(original) = given(&update.original_basket_id) {
+            order.original_basket_id = Some(original);
+        }
+        if let Some(linked) = given(&update.linked_basket_ids) {
+            order.linked_basket_ids = Some(linked);
         }
         if let Some(done) = update.total_fill_size.and_then(|size| u32::try_from(size).ok()).filter(|size| *size > 0) {
             order.filled = done;
@@ -684,6 +707,12 @@ impl State {
         let mut fill = None;
         if let Some(said) = reason([update.report_text.as_ref(), update.text.as_ref()]) {
             order.said = Some(said);
+        }
+        if let Some(original) = update.original_basket_id.as_ref().filter(|text| !text.is_empty()) {
+            order.original_basket_id = Some(original.clone());
+        }
+        if let Some(linked) = update.linked_basket_ids.as_ref().filter(|text| !text.is_empty()) {
+            order.linked_basket_ids = Some(linked.clone());
         }
         match update.report_type.as_deref().map(str::to_ascii_lowercase).as_deref() {
             Some("fill") => {
@@ -872,11 +901,34 @@ pub(crate) enum Standing {
 pub struct Trading {
     inner: Arc<Inner>,
     generation: u64,
+    automated: bool,
 }
 
 impl Trading {
     pub(crate) fn of(inner: Arc<Inner>, generation: u64) -> Trading {
-        Trading { inner, generation }
+        Trading { inner, generation, automated: false }
+    }
+
+    /// Mark every order placed, moved, cancelled or flattened through this
+    /// handle as automated (`ManualOrAutoEntry::Auto`), as CME Rule 576 and
+    /// Rithmic require for algorithmic trading. Cloned handles keep the mode
+    /// they were cloned from; the default is manual.
+    pub fn automated(mut self) -> Self {
+        self.automated = true;
+        self
+    }
+
+    /// Whether this handle tags orders as automated (`ManualOrAutoEntry::Auto`).
+    pub fn is_automated(&self) -> bool {
+        self.automated
+    }
+
+    fn entry_mode(&self) -> ManualOrAutoEntry {
+        if self.automated {
+            ManualOrAutoEntry::Auto
+        } else {
+            ManualOrAutoEntry::Manual
+        }
     }
 
     /// The login's accounts, as the order plant listed them at the last
@@ -1006,7 +1058,7 @@ impl Trading {
             .quantity(i32::try_from(order.qty).unwrap_or(1))
             .transaction_type(side)
             .duration(TimeInForce::Day)
-            .manual_or_auto(ManualOrAutoEntry::Manual)
+            .manual_or_auto(self.entry_mode())
             .user_tag(&order.tag);
         let built = match (order.kind, order.price) {
             (Kind::Market, _) => built.price_type(OrderType::Market),
@@ -1054,7 +1106,7 @@ impl Trading {
             .quantity(i32::try_from(order.qty).unwrap_or(1))
             .action(side)
             .duration(TimeInForce::Day)
-            .manual_or_auto(ManualOrAutoEntry::Manual)
+            .manual_or_auto(self.entry_mode())
             .localid(&order.tag);
         built = match (order.kind, order.price) {
             (Kind::Market, _) => built.price_type(OrderType::Market),
@@ -1102,7 +1154,7 @@ impl Trading {
     /// on the book.
     pub fn cancel(&self, account: &str, basket: &str) -> Result<(), Error> {
         let cancel =
-            RithmicCancelOrder::new().id(basket).manual_or_auto(ManualOrAutoEntry::Manual).build().map_err(error_of)?;
+            RithmicCancelOrder::new().id(basket).manual_or_auto(self.entry_mode()).build().map_err(error_of)?;
         let replies = self.on_desk(account, async |desk| within(REQUEST, desk.cancel_order(cancel)).await)?;
         match replies.iter().find_map(|reply| reply.error.clone()) {
             Some(error) => Err(error_of(error)),
@@ -1125,7 +1177,7 @@ impl Trading {
             .symbol(&order.contract)
             .exchange(&order.exchange)
             .quantity(i32::try_from(order.qty).unwrap_or(1))
-            .manual_or_auto(ManualOrAutoEntry::Manual);
+            .manual_or_auto(self.entry_mode());
         let modify = match order.kind {
             Kind::Limit => modify.price_type(OrderType::Limit).price(price),
             Kind::Stop => modify.price_type(OrderType::StopMarket).trigger_price(price),
@@ -1154,7 +1206,7 @@ impl Trading {
 
     /// Cancel every working order on `account`.
     pub fn cancel_all(&self, account: &str) -> Result<(), Error> {
-        let cancel = RithmicCancelAllOrders::new().manual_or_auto(ManualOrAutoEntry::Manual).build().map_err(error_of)?;
+        let cancel = RithmicCancelAllOrders::new().manual_or_auto(self.entry_mode()).build().map_err(error_of)?;
         self.on_desk(account, async |desk| within(REQUEST, desk.cancel_all_orders(cancel)).await).map(|_| ())
     }
 
@@ -1164,7 +1216,7 @@ impl Trading {
         let exit = RithmicExitPosition::new()
             .symbol(contract)
             .exchange(exchange)
-            .manual_or_auto(ManualOrAutoEntry::Manual)
+            .manual_or_auto(self.entry_mode())
             .build()
             .map_err(error_of)?;
         let replies = self.on_desk(account, async |desk| within(REQUEST, desk.exit_position(exit)).await)?;
@@ -1554,6 +1606,8 @@ fn told_of(basket: &str, update: &ExchangeOrderNotification) -> Option<WorkingOr
         fill_price: None,
         at: update.ssboe.map(i64::from).unwrap_or_else(now),
         tag: given(&update.user_tag),
+        original_basket_id: given(&update.original_basket_id),
+        linked_basket_ids: given(&update.linked_basket_ids),
         said: None,
         fills: Vec::new(),
     })
@@ -2343,5 +2397,25 @@ mod tests {
         assert_eq!(date_of(at), "20261104");
         assert_eq!(at % 86_400, 14 * 3_600 + 3 * 60 + 7);
         assert_eq!(moment_of("2026", "1"), None);
+    }
+
+    #[test]
+    fn bracket_linkage_is_kept_from_order_notifications() {
+        let mut state = State::default();
+        let child = step("C1", "open", |n| {
+            n.account_id = Some("951".into());
+            n.symbol = Some("NQH7".into());
+            n.exchange = Some("CME".into());
+            n.transaction_type = Some(2);
+            n.price_type = Some(1);
+            n.quantity = Some(1);
+            n.price = Some(22_000.0);
+            n.original_basket_id = Some("P1".into());
+            n.linked_basket_ids = Some("C2".into());
+        });
+        assert!(state.apply(&child));
+        let order = &state.book().orders[0];
+        assert_eq!(order.original_basket_id.as_deref(), Some("P1"));
+        assert_eq!(order.linked_basket_ids.as_deref(), Some("C2"));
     }
 }
