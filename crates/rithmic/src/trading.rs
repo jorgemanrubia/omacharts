@@ -140,6 +140,14 @@ pub struct WorkingOrder {
     /// When Rithmic last said anything of it, in unix seconds.
     pub at: i64,
     pub tag: Option<String>,
+    /// The parent basket id when Rithmic spawned this order from another
+    /// (for instance, a bracket's target or stop leg). Keeps the last
+    /// non-empty value reported by Rithmic or exchange notifications.
+    pub original_basket_id: Option<String>,
+    /// Other basket ids linked to this order on Rithmic's servers (OCO).
+    /// Keeps the last non-empty value reported by Rithmic or exchange
+    /// notifications.
+    pub linked_basket_ids: Option<String>,
     /// What Rithmic last said of it in words, when it said anything.
     pub said: Option<String>,
     /// Each fill, oldest first, from the fill history and the exchange's
@@ -449,6 +457,8 @@ impl State {
             fill_price: None,
             at,
             tag: Some(order.tag.clone()),
+            original_basket_id: None,
+            linked_basket_ids: None,
             said: None,
             fills: Vec::new(),
         });
@@ -518,6 +528,8 @@ impl State {
                 fill_price: None,
                 at,
                 tag: None,
+                original_basket_id: None,
+                linked_basket_ids: None,
                 said: None,
                 fills: Vec::new(),
             });
@@ -569,6 +581,8 @@ impl State {
             fill_price: None,
             at: 0,
             tag: None,
+            original_basket_id: None,
+            linked_basket_ids: None,
             said: None,
             fills: Vec::new(),
         });
@@ -610,6 +624,12 @@ impl State {
         }
         if let Some(tag) = given(&update.user_tag) {
             order.tag = Some(tag);
+        }
+        if let Some(original) = given(&update.original_basket_id) {
+            order.original_basket_id = Some(original);
+        }
+        if let Some(linked) = given(&update.linked_basket_ids) {
+            order.linked_basket_ids = Some(linked);
         }
         if let Some(done) = update.total_fill_size.and_then(|size| u32::try_from(size).ok()).filter(|size| *size > 0) {
             order.filled = done;
@@ -684,6 +704,12 @@ impl State {
         let mut fill = None;
         if let Some(said) = reason([update.report_text.as_ref(), update.text.as_ref()]) {
             order.said = Some(said);
+        }
+        if let Some(original) = non_empty(&update.original_basket_id) {
+            order.original_basket_id = Some(original);
+        }
+        if let Some(linked) = non_empty(&update.linked_basket_ids) {
+            order.linked_basket_ids = Some(linked);
         }
         match update.report_type.as_deref().map(str::to_ascii_lowercase).as_deref() {
             Some("fill") => {
@@ -872,11 +898,30 @@ pub(crate) enum Standing {
 pub struct Trading {
     inner: Arc<Inner>,
     generation: u64,
+    automated: bool,
 }
 
 impl Trading {
     pub(crate) fn of(inner: Arc<Inner>, generation: u64) -> Trading {
-        Trading { inner, generation }
+        Trading { inner, generation, automated: false }
+    }
+
+    /// Mark every order placed, moved, cancelled or flattened through this
+    /// handle as automated (`ManualOrAutoEntry::Auto`), as CME Rule 576 and
+    /// Rithmic require for algorithmic trading. Cloned handles keep the mode
+    /// they were cloned from; the default is manual.
+    pub fn automated(mut self) -> Self {
+        self.automated = true;
+        self
+    }
+
+    /// Whether this handle tags orders as automated (`ManualOrAutoEntry::Auto`).
+    pub fn is_automated(&self) -> bool {
+        self.automated
+    }
+
+    fn entry_mode(&self) -> ManualOrAutoEntry {
+        entry_mode_of(self.automated)
     }
 
     /// The login's accounts, as the order plant listed them at the last
@@ -1006,7 +1051,7 @@ impl Trading {
             .quantity(i32::try_from(order.qty).unwrap_or(1))
             .transaction_type(side)
             .duration(TimeInForce::Day)
-            .manual_or_auto(ManualOrAutoEntry::Manual)
+            .manual_or_auto(self.entry_mode())
             .user_tag(&order.tag);
         let built = match (order.kind, order.price) {
             (Kind::Market, _) => built.price_type(OrderType::Market),
@@ -1054,7 +1099,7 @@ impl Trading {
             .quantity(i32::try_from(order.qty).unwrap_or(1))
             .action(side)
             .duration(TimeInForce::Day)
-            .manual_or_auto(ManualOrAutoEntry::Manual)
+            .manual_or_auto(self.entry_mode())
             .localid(&order.tag);
         built = match (order.kind, order.price) {
             (Kind::Market, _) => built.price_type(OrderType::Market),
@@ -1102,7 +1147,7 @@ impl Trading {
     /// on the book.
     pub fn cancel(&self, account: &str, basket: &str) -> Result<(), Error> {
         let cancel =
-            RithmicCancelOrder::new().id(basket).manual_or_auto(ManualOrAutoEntry::Manual).build().map_err(error_of)?;
+            RithmicCancelOrder::new().id(basket).manual_or_auto(self.entry_mode()).build().map_err(error_of)?;
         let replies = self.on_desk(account, async |desk| within(REQUEST, desk.cancel_order(cancel)).await)?;
         match replies.iter().find_map(|reply| reply.error.clone()) {
             Some(error) => Err(error_of(error)),
@@ -1125,7 +1170,7 @@ impl Trading {
             .symbol(&order.contract)
             .exchange(&order.exchange)
             .quantity(i32::try_from(order.qty).unwrap_or(1))
-            .manual_or_auto(ManualOrAutoEntry::Manual);
+            .manual_or_auto(self.entry_mode());
         let modify = match order.kind {
             Kind::Limit => modify.price_type(OrderType::Limit).price(price),
             Kind::Stop => modify.price_type(OrderType::StopMarket).trigger_price(price),
@@ -1154,7 +1199,7 @@ impl Trading {
 
     /// Cancel every working order on `account`.
     pub fn cancel_all(&self, account: &str) -> Result<(), Error> {
-        let cancel = RithmicCancelAllOrders::new().manual_or_auto(ManualOrAutoEntry::Manual).build().map_err(error_of)?;
+        let cancel = RithmicCancelAllOrders::new().manual_or_auto(self.entry_mode()).build().map_err(error_of)?;
         self.on_desk(account, async |desk| within(REQUEST, desk.cancel_all_orders(cancel)).await).map(|_| ())
     }
 
@@ -1164,7 +1209,7 @@ impl Trading {
         let exit = RithmicExitPosition::new()
             .symbol(contract)
             .exchange(exchange)
-            .manual_or_auto(ManualOrAutoEntry::Manual)
+            .manual_or_auto(self.entry_mode())
             .build()
             .map_err(error_of)?;
         let replies = self.on_desk(account, async |desk| within(REQUEST, desk.exit_position(exit)).await)?;
@@ -1527,14 +1572,25 @@ fn fill_of(basket: &str, update: &ExchangeOrderNotification) -> Option<Fill> {
     })
 }
 
+fn non_empty(text: &Option<String>) -> Option<String> {
+    text.as_ref().filter(|text| !text.is_empty()).cloned()
+}
+
+fn entry_mode_of(automated: bool) -> ManualOrAutoEntry {
+    if automated {
+        ManualOrAutoEntry::Auto
+    } else {
+        ManualOrAutoEntry::Manual
+    }
+}
+
 fn told_of(basket: &str, update: &ExchangeOrderNotification) -> Option<WorkingOrder> {
-    let given = |text: &Option<String>| text.as_ref().filter(|text| !text.is_empty()).cloned();
     let kind = kind_of(update.price_type)?;
     Some(WorkingOrder {
-        account: given(&update.account_id)?,
+        account: non_empty(&update.account_id)?,
         basket_id: basket.to_string(),
-        contract: given(&update.symbol)?,
-        exchange: given(&update.exchange).unwrap_or_default(),
+        contract: non_empty(&update.symbol)?,
+        exchange: non_empty(&update.exchange).unwrap_or_default(),
         side: side_of(update.transaction_type)?,
         qty: update
             .quantity
@@ -1553,7 +1609,9 @@ fn told_of(basket: &str, update: &ExchangeOrderNotification) -> Option<WorkingOr
         status: Status::Working,
         fill_price: None,
         at: update.ssboe.map(i64::from).unwrap_or_else(now),
-        tag: given(&update.user_tag),
+        tag: non_empty(&update.user_tag),
+        original_basket_id: non_empty(&update.original_basket_id),
+        linked_basket_ids: non_empty(&update.linked_basket_ids),
         said: None,
         fills: Vec::new(),
     })
@@ -2343,5 +2401,68 @@ mod tests {
         assert_eq!(date_of(at), "20261104");
         assert_eq!(at % 86_400, 14 * 3_600 + 3 * 60 + 7);
         assert_eq!(moment_of("2026", "1"), None);
+    }
+
+    #[test]
+    fn bracket_linkage_is_kept_from_order_notifications() {
+        let mut state = State::default();
+        let child = step("C1", "open", |n| {
+            n.account_id = Some("951".into());
+            n.symbol = Some("NQH7".into());
+            n.exchange = Some("CME".into());
+            n.transaction_type = Some(2);
+            n.price_type = Some(1);
+            n.quantity = Some(1);
+            n.price = Some(22_000.0);
+            n.original_basket_id = Some("P1".into());
+            n.linked_basket_ids = Some("C2".into());
+        });
+        assert!(state.apply(&child));
+        let order = &state.book().orders[0];
+        assert_eq!(order.original_basket_id.as_deref(), Some("P1"));
+        assert_eq!(order.linked_basket_ids.as_deref(), Some("C2"));
+
+        // A later notification that omits the link fields keeps what was already recorded.
+        let later = step("C1", "open", |n| {
+            n.price = Some(22_005.0);
+        });
+        assert!(state.apply(&later));
+        let order = &state.book().orders[0];
+        assert_eq!(order.price, Some(22_005.0));
+        assert_eq!(order.original_basket_id.as_deref(), Some("P1"));
+        assert_eq!(order.linked_basket_ids.as_deref(), Some("C2"));
+
+        // Exchange notification path (told_of + exchange_order update) preserves link fields too.
+        let mut ex = ExchangeOrderNotification::default();
+        ex.basket_id = Some("E1".into());
+        ex.account_id = Some("951".into());
+        ex.symbol = Some("NQH7".into());
+        ex.exchange = Some("CME".into());
+        ex.transaction_type = Some(2);
+        ex.price_type = Some(3);
+        ex.quantity = Some(1);
+        ex.trigger_price = Some(21_900.0);
+        ex.original_basket_id = Some("P2".into());
+        ex.linked_basket_ids = Some("E2".into());
+        ex.report_type = Some("status".into());
+        let _ = state.apply(&RithmicMessage::ExchangeOrderNotification(ex));
+        let ex_ord = state.book().orders.iter().find(|o| o.basket_id == "E1").unwrap().clone();
+        assert_eq!(ex_ord.original_basket_id.as_deref(), Some("P2"));
+        assert_eq!(ex_ord.linked_basket_ids.as_deref(), Some("E2"));
+
+        // Follow-up exchange notification can attach a new linked_basket_ids on an existing order.
+        let mut ex_upd = ExchangeOrderNotification::default();
+        ex_upd.basket_id = Some("E1".into());
+        ex_upd.linked_basket_ids = Some("E2,E3".into());
+        assert!(state.apply(&RithmicMessage::ExchangeOrderNotification(ex_upd)));
+        let ex_ord = state.book().orders.iter().find(|o| o.basket_id == "E1").unwrap().clone();
+        assert_eq!(ex_ord.original_basket_id.as_deref(), Some("P2"));
+        assert_eq!(ex_ord.linked_basket_ids.as_deref(), Some("E2,E3"));
+    }
+
+    #[test]
+    fn entry_mode_tracks_automated_flag() {
+        assert_eq!(entry_mode_of(false), ManualOrAutoEntry::Manual);
+        assert_eq!(entry_mode_of(true), ManualOrAutoEntry::Auto);
     }
 }

@@ -1118,6 +1118,19 @@ mod tests {
         heard.recv_timeout(Duration::from_secs(10)).expect("heard in time")
     }
 
+    #[test]
+    fn automated_trading_handle_leaves_manual_handles_manual() {
+        let gateway = Arc::new(Gateway::default());
+        let (connection, _) = faked(&gateway);
+        let manual = connection.trading(|_| {}).expect("signed in");
+        assert!(!manual.is_automated());
+
+        let auto = manual.clone().automated();
+        assert!(auto.is_automated());
+        assert!(!manual.is_automated(), "cloning into automated leaves the manual handle manual");
+        connection.close();
+    }
+
     /// Trading opens without the data plants, and data without the trading
     /// ones. A drop takes both down; they come back together, on one read
     /// of the login: the data half subscribes again to what is watched, and
