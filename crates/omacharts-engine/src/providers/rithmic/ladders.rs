@@ -10,10 +10,10 @@
 //! is asked for the contract's trades once.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex};
 
 use crate::exchanges::registry;
-use crate::ladders::{to_tick, Ladder, Minute, Side};
+use crate::ladders::{to_tick, Forming, Ladder, Minute, Side};
 use crate::provider::{LadderSink, LadderUpdate, Ladders, PrintSink, ProviderError, Subscription};
 use crate::studies::orders::{Aggressor, Print};
 use crate::ticks::{Tape, Trade, DEFAULT_CAPACITY};
@@ -143,6 +143,152 @@ fn fold(events: &mpsc::Receiver<Event>, mut tape: Tape, say: &dyn Fn(LadderUpdat
     }
 }
 
+/// One event on a live Rithmic minute/trade stream opened with [`stream_minutes`].
+///
+/// Folded by the same [`Forming`] and [`Minute`] ladder machinery charts use, on a
+/// single underlying Rithmic subscription with no duplicate watches.
+#[derive(Clone, Debug, PartialEq)]
+pub enum StreamEvent {
+    /// Subscription active (or re-established / rolled) on `contract`.
+    Watching { contract: String },
+    /// One raw print as it arrived (24-byte [`Trade`]).
+    Trade(Trade),
+    /// A one-minute bar just sealed on the arrival of the first print in a
+    /// newer minute: its exact volume-at-price [`Minute`] ladder paired with
+    /// the exact prints that were folded into it (whose sizes sum to
+    /// `minute.volume`). `covered` is the contiguous span `[from, to)` of
+    /// complete minutes covered since the stream connected (`None` until a
+    /// minute starting on the dot has sealed, as on a mid-minute join).
+    Sealed { minute: Minute, trades: Vec<Trade>, covered: Option<(i64, i64)> },
+    /// The stream restarted or rolled while a minute was open; carries any
+    /// partial minute that was forming before the reset.
+    Dropped(Option<Minute>),
+    /// The underlying Rithmic watch reported a loss; always emitted (even
+    /// before the first trade), carrying both the error and any partial minute
+    /// that was forming.
+    Lost { error: rithmic::Error, partial: Option<Minute> },
+}
+
+/// Historical volume-at-price minute ladders for `symbol` over `from..to`
+/// (unix seconds), stitched across contract rolls the same way charts read
+/// them, using a caller-supplied [`rithmic::Client`].
+pub fn history_minutes(
+    client: &rithmic::Client,
+    symbol: &str,
+    tick_size: f64,
+    from: i64,
+    to: i64,
+) -> Result<Vec<Minute>, rithmic::Error> {
+    let exchange = exchange_of(symbol);
+    let mut minutes = Vec::new();
+    for (contract, from, to) in contracts_of(symbol, chrono::Utc::now().timestamp(), from, to) {
+        let contract = match contract {
+            Some(contract) => contract,
+            None => client.front_month(symbol, exchange)?,
+        };
+        let found = client.ladders(&contract, exchange, from, to)?;
+        // Each plant minute let go as it is turned into a ladder: ninety
+        // days is some 74,000 of them, and holding both at once doubles it.
+        minutes.extend(found.into_iter().map(|m| minute_of(&m, tick_size)));
+    }
+    Ok(minutes)
+}
+
+struct StreamState {
+    forming: Forming,
+    trades: Vec<Trade>,
+}
+
+impl StreamState {
+    fn new(tick_size: f64) -> Self {
+        Self { forming: Forming::new(tick_size), trades: Vec::new() }
+    }
+}
+
+/// Subscribe to live trades on `symbol` through `client`, folding them into a
+/// [`Forming`] minute ladder inline and delivering synchronized [`StreamEvent`]s
+/// (raw prints, sealed one-minute ladders paired with the exact prints folded
+/// into them, and watch/drop/loss notifications).
+///
+/// **Threading and delivery contract:**
+/// - `sink` runs on Rithmic's shared connection callback thread (after the
+///   internal fold lock is released). Keep `sink` fast and non-panicking
+///   (e.g. send to a channel) so it never stalls other listeners on the same
+///   connection.
+/// - On a closed client, `sink` may be invoked synchronously with
+///   [`StreamEvent::Lost`] before `stream_minutes` returns.
+/// - Dropping the returned [`rithmic::Watch`] unsubscribes asynchronously; a
+///   few already-queued events may still reach `sink` afterwards.
+/// - A minute seals when the first print of a newer minute arrives; in a quiet
+///   market with no prints, [`StreamEvent::Sealed`] does not fire until the
+///   next trade arrives.
+pub fn stream_minutes(
+    client: &rithmic::Client,
+    symbol: &str,
+    tick_size: f64,
+    sink: impl Fn(StreamEvent) + Send + Sync + 'static,
+) -> rithmic::Watch {
+    let state = Mutex::new(StreamState::new(tick_size));
+    let hear = move |live: rithmic::Live| {
+        let mut emitted = Vec::with_capacity(2);
+        {
+            let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+            fold_stream(&mut st, live, &mut emitted);
+        }
+        for event in emitted {
+            sink(event);
+        }
+    };
+    if crate::specs::root_of(symbol) == symbol {
+        client.watch(symbol, exchange_of(symbol), hear)
+    } else {
+        client.watch_contract(&super::spelled(symbol), exchange_of(symbol), hear)
+    }
+}
+
+fn fold_stream(state: &mut StreamState, live: rithmic::Live, out: &mut Vec<StreamEvent>) {
+    let tick_size = state.forming.tick_size();
+    match live {
+        rithmic::Live::Watching { contract } => {
+            if state.forming.is_connected() || state.forming.current().is_some() {
+                state.trades.clear();
+                out.push(StreamEvent::Dropped(state.forming.disconnect()));
+            }
+            out.push(StreamEvent::Watching { contract });
+        }
+        rithmic::Live::Trade(trade) => {
+            let print = Trade {
+                ts_nanos: trade.at_nanos,
+                price_tick: to_tick(trade.price, tick_size),
+                size: trade.size,
+                side: side_of(&trade),
+            };
+            if let Some(sealed) =
+                state.forming.push(print.ts_nanos, print.price_tick, print.size, print.side)
+            {
+                let trades = std::mem::take(&mut state.trades);
+                out.push(StreamEvent::Sealed {
+                    minute: sealed,
+                    trades,
+                    covered: state.forming.covered(),
+                });
+            }
+            state.trades.push(print);
+            out.push(StreamEvent::Trade(print));
+        }
+        rithmic::Live::Last(_) => {}
+        rithmic::Live::Lost(error) => {
+            state.trades.clear();
+            let partial = if state.forming.is_connected() || state.forming.current().is_some() {
+                state.forming.disconnect()
+            } else {
+                None
+            };
+            out.push(StreamEvent::Lost { error, partial });
+        }
+    }
+}
+
 /// What `symbol` is read from over `from..to` at unix time `now`, oldest
 /// first, each contract as Rithmic spells it: a root's months still
 /// trading, each over its own span, and `None` for the front one, which
@@ -199,19 +345,7 @@ impl Ladders for Rithmic {
         }
         let login = self.login();
         let client = session::client(login).map_err(|error| map_err(login, error))?;
-        let exchange = exchange_of(symbol);
-        let mut minutes = Vec::new();
-        for (contract, from, to) in contracts_of(symbol, chrono::Utc::now().timestamp(), from, to) {
-            let contract = match contract {
-                Some(contract) => contract,
-                None => client.front_month(symbol, exchange).map_err(|error| map_err(login, error))?,
-            };
-            let found = client.ladders(&contract, exchange, from, to).map_err(|error| map_err(login, error))?;
-            // Each plant minute let go as it is turned into a ladder: ninety
-            // days is some 74,000 of them, and holding both at once doubles it.
-            minutes.extend(found.into_iter().map(|m| minute_of(&m, tick_size)));
-        }
-        Ok(minutes)
+        history_minutes(&client, symbol, tick_size, from, to).map_err(|error| map_err(login, error))
     }
 
     fn watch(&self, symbol: &str, tick_size: f64, sink: LadderSink) -> Result<Box<dyn Subscription>, ProviderError> {
@@ -480,5 +614,97 @@ mod tests {
             panic!("{heard:?}")
         };
         assert_eq!(partial.ts, 600);
+    }
+
+    #[test]
+    fn stream_minutes_emits_synchronized_sealed_ladder_and_trades() {
+        let mut st = StreamState::new(0.25);
+        let mut events = Vec::new();
+        let t = |sec: i64, price: f64, size: u64, aggressor: Option<rithmic::Side>| {
+            rithmic::Live::Trade(rithmic::Trade { price, size, aggressor, at_nanos: sec * 1_000_000_000 })
+        };
+
+        // 1. Ordered happy path + mid-minute join coverage tracking.
+        fold_stream(&mut st, rithmic::Live::Watching { contract: "NQH7".into() }, &mut events);
+        fold_stream(&mut st, t(610, 20_000.0, 3, Some(rithmic::Side::Buy)), &mut events);
+        fold_stream(&mut st, t(615, 20_000.25, 5, Some(rithmic::Side::Sell)), &mut events);
+        // Crossing into minute 660 seals partial minute 600 (joined mid-minute -> covered = None).
+        fold_stream(&mut st, t(660, 20_001.0, 2, Some(rithmic::Side::Buy)), &mut events);
+        // Crossing into minute 720 seals complete minute 660 (covered = Some((660, 720))).
+        fold_stream(&mut st, t(720, 20_002.0, 4, Some(rithmic::Side::Buy)), &mut events);
+
+        let sealed: Vec<_> = events
+            .iter()
+            .filter_map(|e| match e {
+                StreamEvent::Sealed { minute, trades, covered } => Some((minute, trades, *covered)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sealed.len(), 2);
+        assert_eq!((sealed[0].0.ts, sealed[0].0.volume, sealed[0].2), (600, 8, None));
+        assert_eq!(sealed[0].1.iter().map(|p| p.size).sum::<u64>(), sealed[0].0.volume);
+        assert_eq!((sealed[1].0.ts, sealed[1].0.volume, sealed[1].2), (660, 2, Some((660, 720))));
+        assert_eq!(sealed[1].1.iter().map(|p| p.size).sum::<u64>(), sealed[1].0.volume);
+
+        // 2. Same-minute reconnect discards old prints so Sealed.trades matches Sealed.minute exactly.
+        events.clear();
+        fold_stream(&mut st, rithmic::Live::Lost(rithmic::Error::Connection("cut".into())), &mut events);
+        assert!(matches!(
+            &events[0],
+            StreamEvent::Lost { error: rithmic::Error::Connection(_), partial: Some(m) } if m.ts == 720 && m.volume == 4
+        ));
+        fold_stream(&mut st, rithmic::Live::Watching { contract: "NQH7".into() }, &mut events);
+        fold_stream(&mut st, t(730, 20_003.0, 5, Some(rithmic::Side::Buy)), &mut events);
+        fold_stream(&mut st, t(780, 20_004.0, 1, Some(rithmic::Side::Sell)), &mut events);
+        let sealed = events
+            .iter()
+            .find_map(|e| match e {
+                StreamEvent::Sealed { minute, trades, covered } => Some((minute, trades, *covered)),
+                _ => None,
+            })
+            .expect("sealed after same-minute reconnect");
+        assert_eq!((sealed.0.ts, sealed.0.volume, sealed.2), (720, 5, None));
+        assert_eq!(sealed.1.iter().map(|p| p.size).sum::<u64>(), sealed.0.volume);
+
+        // 3. Same-minute roll drops old contract's prints before watching new contract.
+        events.clear();
+        fold_stream(&mut st, rithmic::Live::Watching { contract: "NQM7".into() }, &mut events);
+        assert!(matches!(&events[0], StreamEvent::Dropped(Some(m)) if m.ts == 780 && m.volume == 1));
+        assert!(matches!(&events[1], StreamEvent::Watching { contract } if contract == "NQM7"));
+        fold_stream(&mut st, t(790, 20_100.0, 6, Some(rithmic::Side::Buy)), &mut events);
+        fold_stream(&mut st, t(840, 20_101.0, 2, Some(rithmic::Side::Buy)), &mut events);
+        let sealed = events
+            .iter()
+            .find_map(|e| match e {
+                StreamEvent::Sealed { minute, trades, covered } => Some((minute, trades, *covered)),
+                _ => None,
+            })
+            .expect("sealed after roll");
+        assert_eq!((sealed.0.ts, sealed.0.volume, sealed.2), (780, 6, None));
+        assert_eq!(sealed.1.iter().map(|p| p.size).sum::<u64>(), sealed.0.volume);
+
+        // 4. Late print stays paired with the forming minute it was folded into.
+        events.clear();
+        fold_stream(&mut st, t(839, 20_100.5, 7, Some(rithmic::Side::Sell)), &mut events);
+        fold_stream(&mut st, t(842, 20_101.5, 11, Some(rithmic::Side::Buy)), &mut events);
+        fold_stream(&mut st, t(900, 20_102.0, 1, Some(rithmic::Side::Buy)), &mut events);
+        let sealed = events
+            .iter()
+            .find_map(|e| match e {
+                StreamEvent::Sealed { minute, trades, .. } => Some((minute, trades)),
+                _ => None,
+            })
+            .expect("sealed with late print");
+        assert_eq!((sealed.0.ts, sealed.0.volume), (840, 2 + 7 + 11));
+        assert_eq!(sealed.1.iter().map(|p| p.size).sum::<u64>(), sealed.0.volume);
+
+        // 5. Lost before any trade still emits StreamEvent::Lost with the error.
+        let mut fresh = StreamState::new(0.25);
+        let mut fresh_events = Vec::new();
+        fold_stream(&mut fresh, rithmic::Live::Lost(rithmic::Error::Refused("denied".into())), &mut fresh_events);
+        assert_eq!(
+            fresh_events,
+            vec![StreamEvent::Lost { error: rithmic::Error::Refused("denied".into()), partial: None }]
+        );
     }
 }
