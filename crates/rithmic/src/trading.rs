@@ -141,9 +141,12 @@ pub struct WorkingOrder {
     pub at: i64,
     pub tag: Option<String>,
     /// The parent basket id when Rithmic spawned this order from another
-    /// (for instance, a bracket's target or stop leg).
+    /// (for instance, a bracket's target or stop leg). Keeps the last
+    /// non-empty value reported by Rithmic or exchange notifications.
     pub original_basket_id: Option<String>,
     /// Other basket ids linked to this order on Rithmic's servers (OCO).
+    /// Keeps the last non-empty value reported by Rithmic or exchange
+    /// notifications.
     pub linked_basket_ids: Option<String>,
     /// What Rithmic last said of it in words, when it said anything.
     pub said: Option<String>,
@@ -619,12 +622,6 @@ impl State {
         if let Some(said) = reason([update.report_text.as_ref(), update.text.as_ref()]) {
             order.said = Some(said);
         }
-        if let Some(original) = update.original_basket_id.as_ref().filter(|text| !text.is_empty()) {
-            order.original_basket_id = Some(original.clone());
-        }
-        if let Some(linked) = update.linked_basket_ids.as_ref().filter(|text| !text.is_empty()) {
-            order.linked_basket_ids = Some(linked.clone());
-        }
         if let Some(tag) = given(&update.user_tag) {
             order.tag = Some(tag);
         }
@@ -708,11 +705,11 @@ impl State {
         if let Some(said) = reason([update.report_text.as_ref(), update.text.as_ref()]) {
             order.said = Some(said);
         }
-        if let Some(original) = update.original_basket_id.as_ref().filter(|text| !text.is_empty()) {
-            order.original_basket_id = Some(original.clone());
+        if let Some(original) = non_empty(&update.original_basket_id) {
+            order.original_basket_id = Some(original);
         }
-        if let Some(linked) = update.linked_basket_ids.as_ref().filter(|text| !text.is_empty()) {
-            order.linked_basket_ids = Some(linked.clone());
+        if let Some(linked) = non_empty(&update.linked_basket_ids) {
+            order.linked_basket_ids = Some(linked);
         }
         match update.report_type.as_deref().map(str::to_ascii_lowercase).as_deref() {
             Some("fill") => {
@@ -924,11 +921,7 @@ impl Trading {
     }
 
     fn entry_mode(&self) -> ManualOrAutoEntry {
-        if self.automated {
-            ManualOrAutoEntry::Auto
-        } else {
-            ManualOrAutoEntry::Manual
-        }
+        entry_mode_of(self.automated)
     }
 
     /// The login's accounts, as the order plant listed them at the last
@@ -1579,14 +1572,25 @@ fn fill_of(basket: &str, update: &ExchangeOrderNotification) -> Option<Fill> {
     })
 }
 
+fn non_empty(text: &Option<String>) -> Option<String> {
+    text.as_ref().filter(|text| !text.is_empty()).cloned()
+}
+
+fn entry_mode_of(automated: bool) -> ManualOrAutoEntry {
+    if automated {
+        ManualOrAutoEntry::Auto
+    } else {
+        ManualOrAutoEntry::Manual
+    }
+}
+
 fn told_of(basket: &str, update: &ExchangeOrderNotification) -> Option<WorkingOrder> {
-    let given = |text: &Option<String>| text.as_ref().filter(|text| !text.is_empty()).cloned();
     let kind = kind_of(update.price_type)?;
     Some(WorkingOrder {
-        account: given(&update.account_id)?,
+        account: non_empty(&update.account_id)?,
         basket_id: basket.to_string(),
-        contract: given(&update.symbol)?,
-        exchange: given(&update.exchange).unwrap_or_default(),
+        contract: non_empty(&update.symbol)?,
+        exchange: non_empty(&update.exchange).unwrap_or_default(),
         side: side_of(update.transaction_type)?,
         qty: update
             .quantity
@@ -1605,9 +1609,9 @@ fn told_of(basket: &str, update: &ExchangeOrderNotification) -> Option<WorkingOr
         status: Status::Working,
         fill_price: None,
         at: update.ssboe.map(i64::from).unwrap_or_else(now),
-        tag: given(&update.user_tag),
-        original_basket_id: given(&update.original_basket_id),
-        linked_basket_ids: given(&update.linked_basket_ids),
+        tag: non_empty(&update.user_tag),
+        original_basket_id: non_empty(&update.original_basket_id),
+        linked_basket_ids: non_empty(&update.linked_basket_ids),
         said: None,
         fills: Vec::new(),
     })
@@ -2417,5 +2421,48 @@ mod tests {
         let order = &state.book().orders[0];
         assert_eq!(order.original_basket_id.as_deref(), Some("P1"));
         assert_eq!(order.linked_basket_ids.as_deref(), Some("C2"));
+
+        // A later notification that omits the link fields keeps what was already recorded.
+        let later = step("C1", "open", |n| {
+            n.price = Some(22_005.0);
+        });
+        assert!(state.apply(&later));
+        let order = &state.book().orders[0];
+        assert_eq!(order.price, Some(22_005.0));
+        assert_eq!(order.original_basket_id.as_deref(), Some("P1"));
+        assert_eq!(order.linked_basket_ids.as_deref(), Some("C2"));
+
+        // Exchange notification path (told_of + exchange_order update) preserves link fields too.
+        let mut ex = ExchangeOrderNotification::default();
+        ex.basket_id = Some("E1".into());
+        ex.account_id = Some("951".into());
+        ex.symbol = Some("NQH7".into());
+        ex.exchange = Some("CME".into());
+        ex.transaction_type = Some(2);
+        ex.price_type = Some(3);
+        ex.quantity = Some(1);
+        ex.trigger_price = Some(21_900.0);
+        ex.original_basket_id = Some("P2".into());
+        ex.linked_basket_ids = Some("E2".into());
+        ex.report_type = Some("status".into());
+        let _ = state.apply(&RithmicMessage::ExchangeOrderNotification(ex));
+        let ex_ord = state.book().orders.iter().find(|o| o.basket_id == "E1").unwrap().clone();
+        assert_eq!(ex_ord.original_basket_id.as_deref(), Some("P2"));
+        assert_eq!(ex_ord.linked_basket_ids.as_deref(), Some("E2"));
+
+        // Follow-up exchange notification can attach a new linked_basket_ids on an existing order.
+        let mut ex_upd = ExchangeOrderNotification::default();
+        ex_upd.basket_id = Some("E1".into());
+        ex_upd.linked_basket_ids = Some("E2,E3".into());
+        assert!(state.apply(&RithmicMessage::ExchangeOrderNotification(ex_upd)));
+        let ex_ord = state.book().orders.iter().find(|o| o.basket_id == "E1").unwrap().clone();
+        assert_eq!(ex_ord.original_basket_id.as_deref(), Some("P2"));
+        assert_eq!(ex_ord.linked_basket_ids.as_deref(), Some("E2,E3"));
+    }
+
+    #[test]
+    fn entry_mode_tracks_automated_flag() {
+        assert_eq!(entry_mode_of(false), ManualOrAutoEntry::Manual);
+        assert_eq!(entry_mode_of(true), ManualOrAutoEntry::Auto);
     }
 }
