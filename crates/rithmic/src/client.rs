@@ -22,9 +22,11 @@ use rithmic_rs::{
     RithmicHistoryPlantHandle, RithmicResponse, RithmicTickerPlant, RithmicTickerPlantHandle,
     TickBarReplayRequest, TimeBarType, VolumeProfileMinuteBarsRequest,
 };
-use tokio::sync::{broadcast, mpsc, watch};
+use serde::{Deserialize, Serialize};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
-use crate::connection::{Command, Inner, Phase};
+use crate::connection::{Command, Inner, Owner, Phase};
+use crate::share::{PeerDataNotice, RemoteData, RemoteDataEvent};
 use crate::{Bar, Error, LadderMinute, Live, Period, Side, Trade, App, Credentials};
 
 /// How long a call waits for the data half to be signed in before it gives
@@ -61,6 +63,17 @@ pub(crate) struct Handles {
     history: RithmicHistoryPlantHandle,
 }
 
+/// Where the data half's RPCs execute: directly on Rithmic's plants, over the
+/// local sharing socket, or on a test's fake plant.
+#[derive(Clone)]
+pub(crate) enum DataBackend {
+    Rithmic(Arc<Handles>),
+    #[cfg(unix)]
+    Remote(Arc<RemoteData>),
+    #[cfg(test)]
+    Fake(tests::Fake),
+}
+
 /// Where the data half stands, under the generation it is open as.
 pub(crate) type Told = (u64, State);
 
@@ -68,8 +81,8 @@ pub(crate) type Told = (u64, State);
 pub(crate) enum State {
     /// Signing in for the first time.
     Connecting,
-    /// Signed in. No handles only in a test, whose plants are fakes.
-    Up(Option<Arc<Handles>>),
+    /// Signed in.
+    Up(DataBackend),
     /// Lost, and reconnecting by itself.
     Down(Error),
     /// Will not try again by itself: refused, nothing to sign in with, or
@@ -90,7 +103,7 @@ impl Fronts {
 
     /// Remembered here, and in [`FOUND`] for the trading half; and said to
     /// whoever listens, when it is news.
-    fn put(&self, root: &str, exchange: &str, contract: &str) {
+    pub(crate) fn put(&self, root: &str, exchange: &str, contract: &str) {
         let key = (root.to_string(), exchange.to_string());
         self.0.lock().unwrap_or_else(|e| e.into_inner()).insert(key, (contract.to_string(), Instant::now()));
         found(root, exchange, contract);
@@ -102,7 +115,7 @@ impl Fronts {
         fronts.keys().filter(|(_, on)| on == exchange).map(|(root, _)| root.clone()).collect()
     }
 
-    fn forget(&self, root: &str, exchange: &str) {
+    pub(crate) fn forget(&self, root: &str, exchange: &str) {
         let key = (root.to_string(), exchange.to_string());
         self.0.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
         if let Some(found) = FOUND.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
@@ -198,15 +211,18 @@ static LIMITS: Mutex<Option<Limits>> = Mutex::new(None);
 type Limits = HashMap<(String, String), (Option<f64>, Option<f64>)>;
 
 /// Price limits pushed for a contract: what is present replaces what was,
-/// what is cleared is no longer known.
-pub(crate) fn heard_limits(heard: &OrderPriceLimits) {
-    let (Some(symbol), Some(exchange)) = (heard.symbol.clone(), heard.exchange.clone()) else { return };
+/// what is cleared is no longer known. Returns `(contract, exchange, low, high)`
+/// when updated so a host can forward them to attached peers.
+pub(crate) fn heard_limits(heard: &OrderPriceLimits) -> Option<(String, String, Option<f64>, Option<f64>)> {
+    let (Some(symbol), Some(exchange)) = (heard.symbol.clone(), heard.exchange.clone()) else {
+        return None;
+    };
     const HIGH: u32 = 1;
     const LOW: u32 = 2;
     let present = heard.presence_bits.unwrap_or(0);
     let cleared = heard.clear_bits.unwrap_or(0);
     let mut limits = LIMITS.lock().unwrap_or_else(|e| e.into_inner());
-    let (low, high) = limits.get_or_insert_with(HashMap::new).entry((symbol, exchange)).or_default();
+    let (low, high) = limits.get_or_insert_with(HashMap::new).entry((symbol.clone(), exchange.clone())).or_default();
     let pick = |bit: u32, now: Option<f64>, was: &mut Option<f64>| {
         if cleared & bit != 0 {
             *was = None;
@@ -216,11 +232,20 @@ pub(crate) fn heard_limits(heard: &OrderPriceLimits) {
     };
     pick(HIGH, heard.high_price_limit, high);
     pick(LOW, heard.low_price_limit, low);
+    Some((symbol, exchange, *low, *high))
+}
+
+/// Apply price limits forwarded from a sharing host.
+pub(crate) fn heard_limits_values(contract: &str, exchange: &str, low: Option<f64>, high: Option<f64>) {
+    let mut limits = LIMITS.lock().unwrap_or_else(|e| e.into_inner());
+    limits
+        .get_or_insert_with(HashMap::new)
+        .insert((contract.to_string(), exchange.to_string()), (low, high));
 }
 
 /// What Rithmic says a contract is: the step its price moves in, what a
 /// point of it is worth, and in which currency.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Reference {
     pub tick: Option<f64>,
     pub point: Option<f64>,
@@ -253,6 +278,11 @@ pub fn on_reference(listener: impl Fn(&str, &str, &Reference) + Send + Sync + 's
 fn referenced(contract: &str, exchange: &str) -> bool {
     let all = REFERENCES.lock().unwrap_or_else(|e| e.into_inner());
     all.as_ref().is_some_and(|all| all.contains_key(&(contract.to_string(), exchange.to_string())))
+}
+
+pub(crate) fn reference_cached(contract: &str, exchange: &str) -> Option<Reference> {
+    let all = REFERENCES.lock().unwrap_or_else(|e| e.into_inner());
+    all.as_ref()?.get(&(contract.to_string(), exchange.to_string())).cloned()
 }
 
 pub(crate) fn heard_reference(contract: &str, exchange: &str, reference: Reference) {
@@ -298,7 +328,7 @@ pub(crate) fn forget_entitlements(login: Option<&str>) {
     }
 }
 
-fn entitle(login: &str, exchanges: Vec<String>) {
+pub(crate) fn entitle(login: &str, exchanges: Vec<String>) {
     let changed = {
         let mut held = ENTITLED.lock().unwrap_or_else(|e| e.into_inner());
         let all = held.get_or_insert_with(HashMap::new);
@@ -353,17 +383,19 @@ impl Client {
     }
 
     /// Wait for the data half to be signed in, or say why it is not.
-    fn up(&self) -> Result<Arc<Handles>, Error> {
+    fn up(&self) -> Result<DataBackend, Error> {
         if !self.open() {
             return Err(Error::Closed);
         }
         let generation = self.generation;
+        let inner = self.inner.clone();
         let mut states = self.inner.data.clone();
         let state = self.inner.handle.block_on(async move {
             let settled = tokio::time::timeout(
                 PATIENCE,
                 states.wait_for(|(told, state)| {
-                    *told == generation && matches!(state, State::Up(_) | State::Stopped(_))
+                    !inner.data_open(generation)
+                        || (*told == generation && matches!(state, State::Up(_) | State::Stopped(_)))
                 }),
             )
             .await
@@ -382,8 +414,7 @@ impl Client {
             return Err(Error::Closed);
         }
         match state {
-            State::Up(Some(handles)) => Ok(handles),
-            State::Up(None) => Err(Error::Closed),
+            State::Up(backend) => Ok(backend),
             State::Stopped(error) | State::Down(error) => Err(error),
             State::Connecting => Err(Error::Timeout),
         }
@@ -401,8 +432,8 @@ impl Client {
         if let Some(contract) = self.inner.fronts.get(root, exchange) {
             return Ok(contract);
         }
-        let handles = self.up()?;
-        let contract = self.inner.handle.block_on(front_month(&handles.ticker, root, exchange))?;
+        let backend = self.up()?;
+        let contract = self.inner.handle.block_on(backend_front_month(&backend, root, exchange))?;
         self.inner.fronts.put(root, exchange, &contract);
         Ok(contract)
     }
@@ -411,14 +442,18 @@ impl Client {
     /// which is what a roll looks like from here.
     pub fn forget_front_month(&self, root: &str, exchange: &str) {
         self.inner.fronts.forget(root, exchange);
+        #[cfg(unix)]
+        if let State::Up(DataBackend::Remote(remote)) = &self.inner.data.borrow().1 {
+            remote.forget_front_month(root, exchange);
+        }
     }
 
     /// The contracts listed for a futures root on `exchange`, each with the
     /// day it expires, in no particular order: what a chooser installed with
     /// [`choose_front_month_with`] is handed.
     pub fn listed(&self, root: &str, exchange: &str) -> Result<Vec<(String, Expiry)>, Error> {
-        let handles = self.up()?;
-        self.inner.handle.block_on(listed(&handles.ticker, root, exchange))
+        let backend = self.up()?;
+        self.inner.handle.block_on(backend_listed(&backend, root, exchange))
     }
 
     /// Bars of `contract` from `from` to `to`, in unix seconds, oldest first.
@@ -428,27 +463,8 @@ impl Client {
     /// Daily bars are asked for by date, which is how the plant takes them.
     /// Seconds are `i32` on the wire, so a time past 2038 is clamped.
     pub fn bars(&self, contract: &str, exchange: &str, period: Period, from: i64, to: i64) -> Result<Vec<Bar>, Error> {
-        let handles = self.up()?;
-        let (kind, count, start, end) = match period {
-            Period::Minutes(count) => (TimeBarType::MinuteBar, count, wire_seconds(from), wire_seconds(to)),
-            Period::Days(count) => (TimeBarType::DailyBar, count, date_number(from), date_number(to)),
-        };
-        let count = i32::try_from(count.max(1)).unwrap_or(1);
-        let replay = handles.history.load_time_bars_all(
-            contract.to_string(),
-            exchange.to_string(),
-            kind,
-            count,
-            start,
-            end,
-        );
-        let responses = self.inner.handle.block_on(async {
-            match tokio::time::timeout(REPLAY, replay).await {
-                Ok(result) => result.map_err(error_of),
-                Err(_) => Err(Error::Timeout),
-            }
-        })?;
-        bars_of(&responses, period)
+        let backend = self.up()?;
+        self.inner.handle.block_on(backend_bars(&backend, contract, exchange, period, from, to))
     }
 
     /// Minute ladders of `contract` for minutes opening in `from..to`, unix
@@ -459,25 +475,8 @@ impl Client {
     /// cut short by itself. Rithmic keeps a data quota, so a caller asks for
     /// a span once and keeps it.
     pub fn ladders(&self, contract: &str, exchange: &str, from: i64, to: i64) -> Result<Vec<LadderMinute>, Error> {
-        let handles = self.up()?;
-        let request = VolumeProfileMinuteBarsRequest::new()
-            .symbol(contract)
-            .exchange(exchange)
-            .bar_type_period(1)
-            .start_time_sec(wire_seconds(from))
-            .end_time_sec(wire_seconds(to))
-            .resume_bars(true)
-            .build()
-            .map_err(error_of)?;
-        let replay = handles.history.load_volume_profile_minute_bars(request);
-        let responses = self.inner.handle.block_on(async {
-            match tokio::time::timeout(REPLAY, replay).await {
-                Ok(result) => result.map_err(error_of),
-                Err(_) => Err(Error::Timeout),
-            }
-        })?;
-        let minutes = ladders_of(&responses)?;
-        Ok(minutes.into_iter().filter(|m| (from..to).contains(&m.start)).collect())
+        let backend = self.up()?;
+        self.inner.handle.block_on(backend_ladders(&backend, contract, exchange, from, to))
     }
 
     /// Every trade of `contract` in `from..to`, unix seconds, oldest first:
@@ -493,24 +492,8 @@ impl Client {
     /// the last second it reached, that second's trades read afresh so none
     /// is counted twice or lost.
     pub fn trades(&self, contract: &str, exchange: &str, from: i64, to: i64) -> Result<Vec<Trade>, Error> {
-        let handles = self.up()?;
-        trades_in(from, to, TRADES_PIECE, |since, until| {
-            let request = TickBarReplayRequest::new()
-                .symbol(contract)
-                .exchange(exchange)
-                .bar_length(1)
-                .start_time_sec(wire_seconds(since))
-                .end_time_sec(wire_seconds(until))
-                .resume_bars(true);
-            let replay = handles.history.load_tick_bar_replay(request);
-            let responses = self.inner.handle.block_on(async {
-                match tokio::time::timeout(REPLAY, replay).await {
-                    Ok(result) => result.map_err(error_of),
-                    Err(_) => Err(Error::Timeout),
-                }
-            })?;
-            trades_of(&responses)
-        })
+        let backend = self.up()?;
+        self.inner.handle.block_on(backend_trades(&backend, contract, exchange, from, to))
     }
 
     /// Cut the connection the way a dropped network does, from underneath:
@@ -559,6 +542,279 @@ impl Client {
     }
 }
 
+/// Wait for the host's data half to be up (used by the sharing server, which
+/// does not hold a local generation).
+#[cfg(unix)]
+async fn host_up(inner: &Inner) -> Result<DataBackend, Error> {
+    let mut states = inner.data.clone();
+    let settled = tokio::time::timeout(
+        PATIENCE,
+        states.wait_for(|(_, state)| matches!(state, State::Up(_) | State::Stopped(_))),
+    )
+    .await
+    .map(|waited| waited.map(|told| told.1.clone()));
+    let state = match settled {
+        Ok(Ok(state)) => state,
+        Ok(Err(_)) => return Err(Error::Closed),
+        Err(_) => states.borrow().1.clone(),
+    };
+    match state {
+        State::Up(backend) => Ok(backend),
+        State::Stopped(error) | State::Down(error) => Err(error),
+        State::Connecting => Err(Error::Timeout),
+    }
+}
+
+async fn backend_front_month(backend: &DataBackend, root: &str, exchange: &str) -> Result<String, Error> {
+    match backend {
+        DataBackend::Rithmic(handles) => front_month(&handles.ticker, root, exchange).await,
+        #[cfg(unix)]
+        DataBackend::Remote(remote) => remote.front_month(root, exchange).await,
+        #[cfg(test)]
+        DataBackend::Fake(fake) => fake.front_month(root.to_string(), exchange.to_string()).await,
+    }
+}
+
+async fn backend_listed(backend: &DataBackend, root: &str, exchange: &str) -> Result<Vec<(String, Expiry)>, Error> {
+    match backend {
+        DataBackend::Rithmic(handles) => listed(&handles.ticker, root, exchange).await,
+        #[cfg(unix)]
+        DataBackend::Remote(remote) => remote.listed(root, exchange).await,
+        #[cfg(test)]
+        DataBackend::Fake(fake) => Ok(fake.listed_for(root)),
+    }
+}
+
+async fn backend_bars(
+    backend: &DataBackend,
+    contract: &str,
+    exchange: &str,
+    period: Period,
+    from: i64,
+    to: i64,
+) -> Result<Vec<Bar>, Error> {
+    match backend {
+        DataBackend::Rithmic(handles) => {
+            let (kind, count, start, end) = match period {
+                Period::Minutes(count) => (TimeBarType::MinuteBar, count, wire_seconds(from), wire_seconds(to)),
+                Period::Days(count) => (TimeBarType::DailyBar, count, date_number(from), date_number(to)),
+            };
+            let count = i32::try_from(count.max(1)).unwrap_or(1);
+            let replay = handles.history.load_time_bars_all(
+                contract.to_string(),
+                exchange.to_string(),
+                kind,
+                count,
+                start,
+                end,
+            );
+            let responses = match tokio::time::timeout(REPLAY, replay).await {
+                Ok(result) => result.map_err(error_of),
+                Err(_) => Err(Error::Timeout),
+            }?;
+            bars_of(&responses, period)
+        }
+        #[cfg(unix)]
+        DataBackend::Remote(remote) => remote.bars(contract, exchange, period, from, to).await,
+        #[cfg(test)]
+        DataBackend::Fake(fake) => Ok(fake.bars_for(contract, period, from, to)),
+    }
+}
+
+async fn backend_ladders(
+    backend: &DataBackend,
+    contract: &str,
+    exchange: &str,
+    from: i64,
+    to: i64,
+) -> Result<Vec<LadderMinute>, Error> {
+    match backend {
+        DataBackend::Rithmic(handles) => {
+            let request = VolumeProfileMinuteBarsRequest::new()
+                .symbol(contract)
+                .exchange(exchange)
+                .bar_type_period(1)
+                .start_time_sec(wire_seconds(from))
+                .end_time_sec(wire_seconds(to))
+                .resume_bars(true)
+                .build()
+                .map_err(error_of)?;
+            let replay = handles.history.load_volume_profile_minute_bars(request);
+            let responses = match tokio::time::timeout(REPLAY, replay).await {
+                Ok(result) => result.map_err(error_of),
+                Err(_) => Err(Error::Timeout),
+            }?;
+            let minutes = ladders_of(&responses)?;
+            Ok(minutes.into_iter().filter(|m| (from..to).contains(&m.start)).collect())
+        }
+        #[cfg(unix)]
+        DataBackend::Remote(remote) => remote.ladders(contract, exchange, from, to).await,
+        #[cfg(test)]
+        DataBackend::Fake(fake) => Ok(fake.ladders_for(contract, from, to)),
+    }
+}
+
+async fn backend_trades(
+    backend: &DataBackend,
+    contract: &str,
+    exchange: &str,
+    from: i64,
+    to: i64,
+) -> Result<Vec<Trade>, Error> {
+    match backend {
+        DataBackend::Rithmic(handles) => {
+            trades_in_async(from, to, TRADES_PIECE, |since, end| {
+                let handles = handles.clone();
+                let contract = contract.to_string();
+                let exchange = exchange.to_string();
+                async move {
+                    let request = TickBarReplayRequest::new()
+                        .symbol(&contract)
+                        .exchange(&exchange)
+                        .bar_length(1)
+                        .start_time_sec(wire_seconds(since))
+                        .end_time_sec(wire_seconds(end))
+                        .resume_bars(true);
+                    let replay = handles.history.load_tick_bar_replay(request);
+                    match tokio::time::timeout(REPLAY, replay).await {
+                        Ok(Ok(responses)) => trades_of(&responses),
+                        Ok(Err(err)) => Err(error_of(err)),
+                        Err(_) => Err(Error::Timeout),
+                    }
+                }
+            })
+            .await
+        }
+        #[cfg(unix)]
+        DataBackend::Remote(remote) => remote.trades(contract, exchange, from, to).await,
+        #[cfg(test)]
+        DataBackend::Fake(fake) => Ok(fake.trades_for(contract, from, to)),
+    }
+}
+
+#[cfg(unix)]
+pub(crate) async fn host_front_month(inner: &Inner, root: &str, exchange: &str) -> Result<String, Error> {
+    if let Some(contract) = inner.fronts.get(root, exchange) {
+        return Ok(contract);
+    }
+    let backend = host_up(inner).await?;
+    let contract = backend_front_month(&backend, root, exchange).await?;
+    inner.fronts.put(root, exchange, &contract);
+    Ok(contract)
+}
+
+#[cfg(unix)]
+pub(crate) async fn host_listed(inner: &Inner, root: &str, exchange: &str) -> Result<Vec<(String, Expiry)>, Error> {
+    let backend = host_up(inner).await?;
+    backend_listed(&backend, root, exchange).await
+}
+
+#[cfg(unix)]
+pub(crate) async fn host_bars(
+    inner: &Inner,
+    contract: &str,
+    exchange: &str,
+    period: Period,
+    from: i64,
+    to: i64,
+) -> Result<Vec<Bar>, Error> {
+    let backend = host_up(inner).await?;
+    backend_bars(&backend, contract, exchange, period, from, to).await
+}
+
+#[cfg(unix)]
+pub(crate) async fn host_ladders(
+    inner: &Inner,
+    contract: &str,
+    exchange: &str,
+    from: i64,
+    to: i64,
+) -> Result<Vec<LadderMinute>, Error> {
+    let backend = host_up(inner).await?;
+    backend_ladders(&backend, contract, exchange, from, to).await
+}
+
+#[cfg(unix)]
+pub(crate) async fn host_trades_stream(
+    inner: &Inner,
+    contract: &str,
+    exchange: &str,
+    from: i64,
+    to: i64,
+    tx: mpsc::Sender<Result<Vec<Trade>, Error>>,
+) {
+    let backend = match host_up(inner).await {
+        Ok(b) => b,
+        Err(err) => {
+            let _ = tx.send(Err(err)).await;
+            return;
+        }
+    };
+    match backend {
+        DataBackend::Rithmic(handles) => {
+            let mut windows: Vec<(i64, i64)> = Vec::new();
+            let mut end = to;
+            while end > from {
+                let start = (end - TRADES_PIECE.max(TRADES_SMALLEST)).max(from);
+                windows.push((start, end));
+                end = start;
+            }
+            while let Some((start, end)) = windows.pop() {
+                let mut since = start;
+                let mut piece: Vec<Trade> = Vec::new();
+                loop {
+                    let request = TickBarReplayRequest::new()
+                        .symbol(contract)
+                        .exchange(exchange)
+                        .bar_length(1)
+                        .start_time_sec(wire_seconds(since))
+                        .end_time_sec(wire_seconds(end))
+                        .resume_bars(true);
+                    let replay = handles.history.load_tick_bar_replay(request);
+                    let fetched = match tokio::time::timeout(REPLAY, replay).await {
+                        Ok(Ok(responses)) => trades_of(&responses),
+                        Ok(Err(err)) => Err(error_of(err)),
+                        Err(_) => Err(Error::Timeout),
+                    };
+                    match fetched {
+                        Ok(mut more) => {
+                            more.retain(|trade| (since * NANOS..end * NANOS).contains(&trade.at_nanos));
+                            let next = continue_from(&mut piece, more, since, end);
+                            if !piece.is_empty() && tx.send(Ok(std::mem::take(&mut piece))).await.is_err() {
+                                return;
+                            }
+                            match next {
+                                Some(next) => since = next,
+                                None => break,
+                            }
+                        }
+                        Err(Error::Timeout) if end - since > TRADES_SMALLEST => {
+                            let middle = since + (end - since) / 2;
+                            windows.push((middle, end));
+                            windows.push((since, middle));
+                            break;
+                        }
+                        Err(error) => {
+                            let _ = tx.send(Err(error)).await;
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+        other => match backend_trades(&other, contract, exchange, from, to).await {
+            Ok(trades) => {
+                if !trades.is_empty() {
+                    let _ = tx.send(Ok(trades)).await;
+                }
+            }
+            Err(err) => {
+                let _ = tx.send(Err(err)).await;
+            }
+        },
+    }
+}
+
 /// A watch on a contract's trades. Dropping it unsubscribes, and never
 /// blocks.
 pub struct Watch {
@@ -574,13 +830,14 @@ impl Drop for Watch {
 
 /// What a watch is on: a root's front month, whichever contract that is at
 /// the time, or one contract for good.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum Subject {
     Front { root: String },
     Contract { contract: String },
 }
 
 pub(crate) struct Watched {
+    pub(crate) owner: Owner,
     pub(crate) subject: Subject,
     pub(crate) exchange: String,
     pub(crate) sink: Sink,
@@ -591,8 +848,8 @@ pub(crate) struct Watched {
 }
 
 impl Watched {
-    pub(crate) fn new(subject: Subject, exchange: String, sink: Sink, told_lost: bool) -> Watched {
-        Watched { subject, exchange, sink, contract: None, told_lost }
+    pub(crate) fn new(owner: Owner, subject: Subject, exchange: String, sink: Sink, told_lost: bool) -> Watched {
+        Watched { owner, subject, exchange, sink, contract: None, told_lost }
     }
 
     /// Is this a watch on `root`'s front month on `exchange`?
@@ -606,6 +863,8 @@ impl Watched {
 pub(crate) struct DataPlants {
     pub(crate) ticker_updates: broadcast::Receiver<RithmicResponse>,
     pub(crate) history_updates: broadcast::Receiver<RithmicResponse>,
+    pub(crate) remote_events: Option<mpsc::UnboundedReceiver<RemoteDataEvent>>,
+    pub(crate) remote_entitlements: Option<Vec<String>>,
     watcher: Watcher,
     link: DataLink,
 }
@@ -620,9 +879,14 @@ enum DataLink {
         /// Who signed in, for asking what they may see.
         user: String,
     },
+    #[cfg(unix)]
+    Remote { remote: Arc<RemoteData> },
     /// A test's, holding its channels open. Never made outside one.
-    #[cfg_attr(not(test), allow(dead_code))]
-    Fake(#[allow(dead_code)] Vec<broadcast::Sender<RithmicResponse>>),
+    #[cfg(test)]
+    Fake {
+        fake: tests::Fake,
+        _hold: Vec<broadcast::Sender<RithmicResponse>>,
+    },
 }
 
 impl DataPlants {
@@ -632,21 +896,71 @@ impl DataPlants {
         plant: tests::Fake,
     ) -> DataPlants {
         let (history, history_updates) = broadcast::channel(16);
-        DataPlants { ticker_updates, history_updates, watcher: Watcher::Fake(plant), link: DataLink::Fake(vec![history]) }
+        DataPlants {
+            ticker_updates,
+            history_updates,
+            remote_events: None,
+            remote_entitlements: None,
+            watcher: Watcher::Fake(plant.clone()),
+            link: DataLink::Fake { fake: plant, _hold: vec![history] },
+        }
     }
 
-    fn handles(&self) -> Option<Arc<Handles>> {
+    #[cfg(unix)]
+    pub(crate) fn remote(
+        remote: Arc<RemoteData>,
+        entitlements: Option<Vec<String>>,
+        events: mpsc::UnboundedReceiver<RemoteDataEvent>,
+    ) -> DataPlants {
+        let (_, ticker_updates) = broadcast::channel(1);
+        let (_, history_updates) = broadcast::channel(1);
+        DataPlants {
+            ticker_updates,
+            history_updates,
+            remote_events: Some(events),
+            remote_entitlements: entitlements,
+            watcher: Watcher::Remote(remote.clone()),
+            link: DataLink::Remote { remote },
+        }
+    }
+
+    pub(crate) fn is_remote(&self) -> bool {
+        #[cfg(unix)]
+        if matches!(self.link, DataLink::Remote { .. }) {
+            return true;
+        }
+        false
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn remote_client(&self) -> Option<&Arc<RemoteData>> {
         match &self.link {
-            DataLink::Rithmic { handles, .. } => Some(handles.clone()),
-            DataLink::Fake(_) => None,
+            DataLink::Remote { remote } => Some(remote),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn backend(&self) -> DataBackend {
+        match &self.link {
+            DataLink::Rithmic { handles, .. } => DataBackend::Rithmic(handles.clone()),
+            #[cfg(unix)]
+            DataLink::Remote { remote } => DataBackend::Remote(remote.clone()),
+            #[cfg(test)]
+            DataLink::Fake { fake, .. } => DataBackend::Fake(fake.clone()),
         }
     }
 
     /// Cut the plants from underneath, as a network failure would.
     pub(crate) fn abort(&self) {
-        if let DataLink::Rithmic { ticker_handle, history_handle, .. } = &self.link {
-            ticker_handle.abort();
-            history_handle.abort();
+        match &self.link {
+            DataLink::Rithmic { ticker_handle, history_handle, .. } => {
+                ticker_handle.abort();
+                history_handle.abort();
+            }
+            #[cfg(unix)]
+            DataLink::Remote { remote } => remote.abort(),
+            #[cfg(test)]
+            DataLink::Fake { .. } => {}
         }
     }
 
@@ -654,22 +968,37 @@ impl DataPlants {
     /// them to stop: dropping a plant does not stop it, and the old session
     /// would stay open next to the new one.
     pub(crate) async fn close(self, graceful: bool) {
-        let DataLink::Rithmic { ticker, history, ticker_handle, history_handle, .. } = self.link else { return };
-        if graceful {
-            let _ = within(Duration::from_secs(2), ticker_handle.disconnect()).await;
-            let _ = within(Duration::from_secs(2), history_handle.disconnect()).await;
+        match self.link {
+            DataLink::Rithmic { ticker, history, ticker_handle, history_handle, .. } => {
+                if graceful {
+                    let _ = within(Duration::from_secs(2), ticker_handle.disconnect()).await;
+                    let _ = within(Duration::from_secs(2), history_handle.disconnect()).await;
+                }
+                ticker_handle.abort();
+                history_handle.abort();
+                let _ = tokio::time::timeout(Duration::from_secs(3), ticker.await_shutdown()).await;
+                let _ = tokio::time::timeout(Duration::from_secs(3), history.await_shutdown()).await;
+            }
+            #[cfg(unix)]
+            DataLink::Remote { remote } => {
+                if graceful {
+                    remote.detach().await;
+                } else {
+                    remote.abort();
+                }
+            }
+            #[cfg(test)]
+            DataLink::Fake { .. } => {}
         }
-        ticker_handle.abort();
-        history_handle.abort();
-        let _ = tokio::time::timeout(Duration::from_secs(3), ticker.await_shutdown()).await;
-        let _ = tokio::time::timeout(Duration::from_secs(3), history.await_shutdown()).await;
     }
 }
 
-/// The plant a watch asks: Rithmic's ticker plant, or a test's.
+/// The plant a watch asks: Rithmic's ticker plant, a remote host, or a test's.
 #[derive(Clone)]
 pub(crate) enum Watcher {
     Rithmic(Arc<Handles>),
+    #[cfg(unix)]
+    Remote(Arc<RemoteData>),
     #[cfg(test)]
     Fake(tests::Fake),
 }
@@ -678,6 +1007,8 @@ impl Plant for Watcher {
     async fn front_month(&self, root: String, exchange: String) -> Result<String, Error> {
         match self {
             Watcher::Rithmic(handles) => handles.front_month(root, exchange).await,
+            #[cfg(unix)]
+            Watcher::Remote(remote) => remote.front_month(&root, &exchange).await,
             #[cfg(test)]
             Watcher::Fake(fake) => fake.front_month(root, exchange).await,
         }
@@ -686,6 +1017,8 @@ impl Plant for Watcher {
     async fn subscribe(&self, contract: String, exchange: String) -> Result<(), Error> {
         match self {
             Watcher::Rithmic(handles) => handles.subscribe(contract, exchange).await,
+            #[cfg(unix)]
+            Watcher::Remote(_) => Ok(()),
             #[cfg(test)]
             Watcher::Fake(fake) => fake.subscribe(contract, exchange).await,
         }
@@ -694,6 +1027,8 @@ impl Plant for Watcher {
     async fn unsubscribe(&self, contract: String, exchange: String) {
         match self {
             Watcher::Rithmic(handles) => handles.unsubscribe(contract, exchange).await,
+            #[cfg(unix)]
+            Watcher::Remote(_) => {}
             #[cfg(test)]
             Watcher::Fake(fake) => fake.unsubscribe(contract, exchange).await,
         }
@@ -749,6 +1084,8 @@ pub(crate) async fn connect(app: App, credentials: &Credentials) -> Result<DataP
     Ok(DataPlants {
         ticker_updates,
         history_updates,
+        remote_events: None,
+        remote_entitlements: None,
         watcher: Watcher::Rithmic(handles.clone()),
         link: DataLink::Rithmic { ticker, history, ticker_handle, history_handle, handles, user },
     })
@@ -876,45 +1213,145 @@ impl<P: Plant> Subscriptions<P> {
 /// The data half, as the connection's supervisor keeps it.
 pub(crate) struct DataHalf {
     pub(crate) phase: Phase,
+    pub(crate) local_open: bool,
     pub(crate) watches: Watches,
     pub(crate) live: Option<(DataPlants, Subscriptions<Watcher>)>,
+    pub(crate) entitlements: Option<Vec<String>>,
+    pub(crate) peers: HashMap<u64, mpsc::UnboundedSender<PeerDataNotice>>,
+    pub(crate) waiting_peers: Vec<(u64, oneshot::Sender<Result<Option<Vec<String>>, Error>>)>,
 }
 
 impl DataHalf {
     pub(crate) fn new(state: watch::Sender<Told>, fronts: Arc<Fronts>) -> DataHalf {
-        DataHalf { phase: Phase::Off, watches: Watches::new(state, fronts), live: None }
+        DataHalf {
+            phase: Phase::Off,
+            local_open: false,
+            watches: Watches::new(state, fronts),
+            live: None,
+            entitlements: None,
+            peers: HashMap::new(),
+            waiting_peers: Vec::new(),
+        }
+    }
+
+    pub(crate) fn has_holders(&self) -> bool {
+        self.local_open || !self.peers.is_empty()
+    }
+
+    pub(crate) fn notify_peers(&self, notice: PeerDataNotice) {
+        for tx in self.peers.values() {
+            let _ = tx.send(notice.clone());
+        }
+    }
+
+    pub(crate) fn notify_peer(&self, peer_id: u64, notice: PeerDataNotice) {
+        if let Some(tx) = self.peers.get(&peer_id) {
+            let _ = tx.send(notice);
+        }
+    }
+
+    pub(crate) fn set_entitlements(&mut self, login: &str, exchanges: Vec<String>) {
+        self.entitlements = Some(exchanges.clone());
+        if self.local_open {
+            entitle(login, exchanges.clone());
+        }
+        self.notify_peers(PeerDataNotice::Entitlements(exchanges));
     }
 
     /// Signed in: say so, ask which exchanges the login may see, and
     /// subscribe again everything still watched, each hearing
     /// [`Live::Watching`] once it is, which is its cue to load a snapshot.
-    pub(crate) fn up(&mut self, plants: DataPlants, login: &str) {
+    pub(crate) fn up(&mut self, plants: DataPlants, login: &str, commands: &mpsc::UnboundedSender<Command>) {
         let mut subscriptions = Subscriptions::new(plants.watcher.clone());
-        self.watches.set(State::Up(plants.handles()));
-        // A failure to answer leaves what was known, and charts as if all
-        // were entitled.
-        if let DataLink::Rithmic { handles, user, .. } = &plants.link {
-            let (handles, user, login) = (handles.clone(), user.clone(), login.to_string());
+        self.watches.set(State::Up(plants.backend()));
+        if let Some(ent) = plants.remote_entitlements.clone() {
+            self.set_entitlements(login, ent);
+        } else if let DataLink::Rithmic { handles, user, .. } = &plants.link {
+            let (handles, user, commands) = (handles.clone(), user.clone(), commands.clone());
             tokio::spawn(async move {
                 if let Ok(responses) = within(REQUEST, handles.ticker.list_exchange_permissions(&user)).await {
-                    entitle(&login, exchanges_of(&responses));
+                    let _ = commands.send(Command::DataEntitlements(exchanges_of(&responses)));
                 }
             });
         }
-        let ids: Vec<u64> = self.watches.watched.keys().copied().collect();
-        for id in ids {
-            self.watches.begin(id, &mut subscriptions);
+        for (_, tx) in self.waiting_peers.drain(..) {
+            let _ = tx.send(Ok(self.entitlements.clone()));
+        }
+        self.notify_peers(PeerDataNotice::Up);
+        if plants.is_remote() {
+            #[cfg(unix)]
+            if let Some(remote) = plants.remote_client() {
+                for (&id, watched) in &self.watches.watched {
+                    remote.watch(id, watched.subject.clone(), watched.exchange.clone());
+                }
+            }
+        } else {
+            let ids: Vec<u64> = self.watches.watched.keys().copied().collect();
+            for id in ids {
+                self.watches.begin(id, &mut subscriptions);
+            }
         }
         self.live = Some((plants, subscriptions));
     }
 
-    /// Sign out, and tell everything watching it is over.
+    pub(crate) fn fail_waiting_peers(&mut self, error: &Error) {
+        for (peer_id, tx) in self.waiting_peers.drain(..) {
+            self.peers.remove(&peer_id);
+            let _ = tx.send(Err(error.clone()));
+        }
+    }
+
+    /// Release only the local holder's watches/handles. Keeps the plants alive
+    /// if remote peers still hold a lease; returns the plants to close off the
+    /// supervisor loop when no holders remain.
+    pub(crate) fn release_local(&mut self) -> Option<DataPlants> {
+        self.local_open = false;
+        if self.peers.is_empty() {
+            return self.take_close();
+        }
+        let subs = self.live.as_mut().map(|(_, s)| s);
+        self.watches.close_owner(Owner::Local, subs);
+        // Keep the backend state intact for peers (`host_up`), while nudging
+        // the watch channel so any waiting local `Client::up` wakes and sees
+        // `!inner.data_open(generation)`.
+        let current = self.watches.now();
+        self.watches.generation = 0;
+        self.watches.set(current);
+        None
+    }
+
+    /// Release a single remote peer's lease & watches; returns plants to close
+    /// off the supervisor loop when it was the last holder.
+    pub(crate) fn release_peer(&mut self, peer_id: u64) -> Option<DataPlants> {
+        self.peers.remove(&peer_id);
+        self.waiting_peers.retain(|(id, _)| *id != peer_id);
+        if !self.local_open && self.peers.is_empty() {
+            return self.take_close();
+        }
+        let subs = self.live.as_mut().map(|(_, s)| s);
+        self.watches.close_owner(Owner::Peer(peer_id), subs);
+        None
+    }
+
+    /// Reset all state for closing and return the live plants (if any) so the
+    /// caller can close them synchronously (on `stop`) or asynchronously (so
+    /// closing one half never stalls the supervisor's live trade loop).
+    pub(crate) fn take_close(&mut self) -> Option<DataPlants> {
+        let plants = self.live.take().map(|(plants, _)| plants);
+        self.phase = Phase::Off;
+        self.local_open = false;
+        self.entitlements = None;
+        self.fail_waiting_peers(&Error::Closed);
+        self.peers.clear();
+        self.watches.closed();
+        plants
+    }
+
+    /// Sign out synchronously, waiting for Rithmic logout.
     pub(crate) async fn close(&mut self) {
-        if let Some((plants, _)) = self.live.take() {
+        if let Some(plants) = self.take_close() {
             plants.close(true).await;
         }
-        self.phase = Phase::Off;
-        self.watches.closed();
     }
 }
 
@@ -926,13 +1363,16 @@ pub(crate) struct Watches {
     /// its own, so a client opening the half again never takes the close
     /// before it for an answer.
     pub(crate) generation: u64,
-    fronts: Arc<Fronts>,
+    pub(crate) fronts: Arc<Fronts>,
     pub(crate) watched: HashMap<u64, Watched>,
+    /// Most recent trade seen per `contract -> exchange`, indexed as nested
+    /// maps so hot-path updates allocate zero strings after the first print.
+    last_trades: HashMap<String, HashMap<String, Trade>>,
 }
 
 impl Watches {
     pub(crate) fn new(state: watch::Sender<Told>, fronts: Arc<Fronts>) -> Watches {
-        Watches { state, generation: 0, fronts, watched: HashMap::new() }
+        Watches { state, generation: 0, fronts, watched: HashMap::new(), last_trades: HashMap::new() }
     }
 
     /// Where the half stands now, as its clients are told.
@@ -988,28 +1428,50 @@ impl Watches {
         }
     }
 
-    /// Watch `id` is on `key`, which is subscribed: tell it so.
+    /// Watch `id` is on `key`, which is subscribed: tell it so. If another
+    /// watch already subscribed to `key`, also forward the cached last trade
+    /// so the newcomer gets an immediate `Live::Last`.
     fn subscribed<P: Plant>(&mut self, id: u64, key: &(String, String), subscriptions: &mut Subscriptions<P>) {
         let Some(watched) = self.watched.get_mut(&id) else { return };
-        *subscriptions.subscribed.entry(key.clone()).or_insert(0) += 1;
+        let count = subscriptions.subscribed.entry(key.clone()).or_insert(0);
+        *count += 1;
+        let already = *count > 1;
         watched.contract = Some(key.0.clone());
         watched.told_lost = false;
         self.tell(id, Live::Watching { contract: key.0.clone() });
+        if already
+            && let Some(last) = self
+                .last_trades
+                .get(&key.0)
+                .and_then(|by_ex| by_ex.get(&key.1))
+                .copied()
+        {
+            self.tell(id, Live::Last(last));
+        }
     }
 
     /// The plant answered a request that watches were waiting on.
-    pub(crate) fn settle<P: Plant>(&mut self, settled: Settled, subscriptions: &mut Subscriptions<P>) {
+    /// Returns `(root, exchange, contract)` when a front month resolved so
+    /// the host can forward it to attached peers.
+    pub(crate) fn settle<P: Plant>(
+        &mut self,
+        settled: Settled,
+        subscriptions: &mut Subscriptions<P>,
+    ) -> Option<(String, String, String)> {
         match settled {
             Settled::Resolved { root, exchange, outcome } => {
                 // Nobody asking any more: Rithmic pushed the answer while
                 // this was out, and the push is the later word.
-                let Some(waiting) = subscriptions.resolving.remove(&(root.clone(), exchange.clone())) else { return };
+                let Some(waiting) = subscriptions.resolving.remove(&(root.clone(), exchange.clone())) else {
+                    return None;
+                };
                 match outcome {
                     Ok(contract) => {
                         self.fronts.put(&root, &exchange, &contract);
                         for id in waiting {
                             self.attach(id, contract.clone(), subscriptions);
                         }
+                        return Some((root, exchange, contract));
                     }
                     Err(error) => {
                         for id in waiting {
@@ -1051,6 +1513,28 @@ impl Watches {
                 }
             }
         }
+        None
+    }
+
+    /// Forget every watch belonging to `owner`, telling only those watches
+    /// it is closed, and unsubscribing contracts nothing else watches.
+    pub(crate) fn close_owner<P: Plant>(&mut self, owner: Owner, mut subscriptions: Option<&mut Subscriptions<P>>) {
+        let ids: Vec<u64> = self
+            .watched
+            .iter()
+            .filter(|(_, w)| w.owner == owner)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in ids {
+            if let Some(watched) = self.watched.remove(&id) {
+                if let (Some(contract), Some(subs)) = (watched.contract, subscriptions.as_deref_mut()) {
+                    if release((contract.clone(), watched.exchange.clone()), subs) {
+                        self.forget_last_trade(&contract, &watched.exchange);
+                    }
+                }
+                (watched.sink)(Live::Lost(Error::Closed));
+            }
+        }
     }
 
     /// Forget watch `id`, and unsubscribe its contract if nothing else
@@ -1059,7 +1543,9 @@ impl Watches {
         let Some(watched) = self.watched.remove(&id) else { return };
         // Still waiting for its contract: the answer finds it gone.
         if let Some(contract) = watched.contract {
-            release((contract, watched.exchange), subscriptions);
+            if release((contract.clone(), watched.exchange.clone()), subscriptions) {
+                self.forget_last_trade(&contract, &watched.exchange);
+            }
         }
     }
 
@@ -1085,7 +1571,11 @@ impl Watches {
             }
             match watched.contract.take() {
                 Some(old) => {
-                    release((old, exchange.to_string()), subscriptions);
+                    if release((old.clone(), exchange.to_string()), subscriptions) {
+                        if let Some(by_ex) = self.last_trades.get_mut(&old) {
+                            by_ex.remove(exchange);
+                        }
+                    }
                     moving.push(*id);
                 }
                 // Being subscribed to the old one, whose subscribe then
@@ -1126,10 +1616,41 @@ impl Watches {
     /// Rithmic pushed that a front month changed. Which root's it says in
     /// `symbol`, when that is a root asked about here; otherwise the root is
     /// the longest asked about that the contract spells.
-    pub(crate) fn heard_roll<P: Plant>(&mut self, update: &FrontMonthContractUpdate, subscriptions: &mut Subscriptions<P>) {
-        let Some(exchange) = update.exchange.as_deref().or(update.trading_exchange.as_deref()) else { return };
-        let Some((root, contract)) = roll_of(update, &self.roots(exchange)) else { return };
+    pub(crate) fn heard_roll<P: Plant>(
+        &mut self,
+        update: &FrontMonthContractUpdate,
+        subscriptions: &mut Subscriptions<P>,
+    ) -> Option<(String, String, String)> {
+        let exchange = update.exchange.as_deref().or(update.trading_exchange.as_deref())?;
+        let (root, contract) = roll_of(update, &self.roots(exchange))?;
         self.rolled(&root, exchange, &contract, subscriptions);
+        Some((root, exchange.to_string(), contract))
+    }
+
+    pub(crate) fn tell_remote(&mut self, id: u64, live: Live) {
+        if let Some(watched) = self.watched.get_mut(&id) {
+            match &live {
+                Live::Watching { contract } => {
+                    watched.contract = Some(contract.clone());
+                    watched.told_lost = false;
+                    if let Subject::Front { root } = &watched.subject {
+                        self.fronts.put(root, &watched.exchange, contract);
+                    }
+                }
+                Live::Lost(_) => {
+                    watched.contract = None;
+                    watched.told_lost = true;
+                }
+                _ => {}
+            }
+            (watched.sink)(live);
+        }
+    }
+
+    fn forget_last_trade(&mut self, contract: &str, exchange: &str) {
+        if let Some(by_ex) = self.last_trades.get_mut(contract) {
+            by_ex.remove(exchange);
+        }
     }
 
     fn tell(&self, id: u64, live: Live) {
@@ -1138,11 +1659,19 @@ impl Watches {
         }
     }
 
-    pub(crate) fn trade(&self, trade: &LastTrade) {
+    pub(crate) fn trade(&mut self, trade: &LastTrade) {
         let Some(found) = trade_of(trade) else { return };
         let (Some(symbol), Some(exchange)) = (trade.symbol.as_deref(), trade.exchange.as_deref()) else {
             return;
         };
+        if let Some(slot) = self.last_trades.get_mut(symbol).and_then(|by_ex| by_ex.get_mut(exchange)) {
+            *slot = found;
+        } else {
+            self.last_trades
+                .entry(symbol.to_string())
+                .or_default()
+                .insert(exchange.to_string(), found);
+        }
         let live = match trade.is_snapshot {
             Some(true) => Live::Last(found),
             _ => Live::Trade(found),
@@ -1174,6 +1703,7 @@ impl Watches {
             watched.contract = None;
         }
         self.fronts.clear();
+        self.last_trades.clear();
     }
 
     /// The data half is down and will be tried again: say so, once, to
@@ -1200,26 +1730,33 @@ impl Watches {
         }
     }
 
-    /// Signed out: everything watching hears so, and is forgotten.
+    /// Signed out: everything locally watching hears so, and all watches are
+    /// forgotten. Peer watches are NOT told `Error::Closed` — they hear a
+    /// socket disconnect once the host finishes signing out so they promote
+    /// cleanly instead of treating host exit as a permanent close.
     fn closed(&mut self) {
         self.unsubscribed();
         self.set(State::Stopped(Error::Closed));
         for watched in self.watched.values() {
-            (watched.sink)(Live::Lost(Error::Closed));
+            if watched.owner == Owner::Local {
+                (watched.sink)(Live::Lost(Error::Closed));
+            }
         }
         self.watched.clear();
     }
 }
 
 /// One watch fewer on a subscribed contract, and unsubscribed when it was
-/// the last.
-fn release<P: Plant>(key: (String, String), subscriptions: &mut Subscriptions<P>) {
-    let Some(count) = subscriptions.subscribed.get_mut(&key) else { return };
+/// the last. Returns `true` when the contract was unsubscribed.
+fn release<P: Plant>(key: (String, String), subscriptions: &mut Subscriptions<P>) -> bool {
+    let Some(count) = subscriptions.subscribed.get_mut(&key) else { return false };
     *count -= 1;
     if *count == 0 {
         subscriptions.subscribed.remove(&key);
         subscriptions.unsubscribe(key);
+        return true;
     }
+    false
 }
 
 /// Which of `roots` a pushed roll is of, and the contract it names. The
@@ -1485,12 +2022,15 @@ const NANOS: i64 = 1_000_000_000;
 /// times out on is asked again as two halves, until it is
 /// [`TRADES_SMALLEST`] long, when the time out is the answer. Any other
 /// failure is the answer at once.
-fn trades_in(
+async fn trades_in_async<Fut>(
     from: i64,
     to: i64,
     piece: i64,
-    mut fetch: impl FnMut(i64, i64) -> Result<Vec<Trade>, Error>,
-) -> Result<Vec<Trade>, Error> {
+    mut fetch: impl FnMut(i64, i64) -> Fut,
+) -> Result<Vec<Trade>, Error>
+where
+    Fut: Future<Output = Result<Vec<Trade>, Error>>,
+{
     let mut trades: Vec<Trade> = Vec::new();
     let mut windows: Vec<(i64, i64)> = Vec::new();
     // Pushed newest first, popped oldest first.
@@ -1503,7 +2043,7 @@ fn trades_in(
     while let Some((start, end)) = windows.pop() {
         let mut since = start;
         loop {
-            match fetch(since, end) {
+            match fetch(since, end).await {
                 Ok(mut more) => {
                     // The plant's window takes in its last second too: a
                     // trade there is the next window's, never counted twice.
@@ -1526,6 +2066,19 @@ fn trades_in(
         }
     }
     Ok(trades)
+}
+
+#[cfg(test)]
+fn trades_in(
+    from: i64,
+    to: i64,
+    piece: i64,
+    mut fetch: impl FnMut(i64, i64) -> Result<Vec<Trade>, Error>,
+) -> Result<Vec<Trade>, Error> {
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(trades_in_async(from, to, piece, |a, b| std::future::ready(fetch(a, b))))
 }
 
 /// One minute of a volume-profile replay, if it says its prices.
@@ -2194,6 +2747,26 @@ pub(crate) mod tests {
         pub(crate) asked: Arc<Mutex<Vec<String>>>,
         pub(crate) subscribes: Arc<Mutex<Vec<String>>>,
         pub(crate) unsubscribes: Arc<Mutex<Vec<String>>>,
+        pub(crate) bars_reply: Arc<Mutex<Vec<Bar>>>,
+        pub(crate) trades_reply: Arc<Mutex<Vec<Trade>>>,
+    }
+
+    impl Fake {
+        pub(crate) fn listed_for(&self, root: &str) -> Vec<(String, Expiry)> {
+            self.unknown.lock().unwrap().get(root).cloned().unwrap_or_else(|| vec![(format!("{root}Z6"), (2026, 12, 18))])
+        }
+
+        pub(crate) fn bars_for(&self, _contract: &str, _period: Period, _from: i64, _to: i64) -> Vec<Bar> {
+            self.bars_reply.lock().unwrap().clone()
+        }
+
+        pub(crate) fn ladders_for(&self, _contract: &str, _from: i64, _to: i64) -> Vec<LadderMinute> {
+            Vec::new()
+        }
+
+        pub(crate) fn trades_for(&self, _contract: &str, _from: i64, _to: i64) -> Vec<Trade> {
+            self.trades_reply.lock().unwrap().clone()
+        }
     }
 
     impl Plant for Fake {
@@ -2233,6 +2806,8 @@ pub(crate) mod tests {
                 asked: Arc::default(),
                 subscribes: Arc::default(),
                 unsubscribes: Arc::default(),
+                bars_reply: Arc::default(),
+                trades_reply: Arc::default(),
             }
         }
     }
@@ -2267,7 +2842,7 @@ pub(crate) mod tests {
     ) {
         let heard = heard.clone();
         let sink: Sink = Arc::new(move |live| heard.lock().unwrap().push((id, live)));
-        supervisor.watched.insert(id, Watched::new(subject, "CME".into(), sink, false));
+        supervisor.watched.insert(id, Watched::new(Owner::Local, subject, "CME".into(), sink, false));
         supervisor.begin(id, subscriptions);
     }
 

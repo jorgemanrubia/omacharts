@@ -10,7 +10,9 @@ rithmic-rs = "3.3.0"
 # rithmic-rs dials over rustls (see vendor/rithmic-rs); only here to install
 # ring as the process's provider before it does.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
 # The password is kept in the desktop keyring through the Secret Service.
 # oo7 rather than `keyring`: it is the linux-credentials project's own
 # pure-Rust client (zbus underneath, so no libdbus or libsecret to link), it
