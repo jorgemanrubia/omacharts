@@ -18,7 +18,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use rithmic_rs::rti::messages::RithmicMessage;
@@ -26,7 +26,11 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 use crate::client::{self, dropped, DataHalf, DataPlants, Fronts, Settled, Sink, Subject, Watched};
-use crate::trading::{self, Pulse, PulseSink, TradingHalf, TradingPlants};
+use crate::share::{
+    self, Election, HostClaim, PeerDataNotice, PeerTradingNotice, PeerTradingSink, RemoteDataEvent,
+    RemoteTradingEvent, ShareDir,
+};
+use crate::trading::{self, Pulse, PulseSink, TradingHalf, TradingPlants, TradingWaiter, WaitKind};
 use crate::{App, Client, Error, Live, Login, Trading};
 
 /// Makes ring the process's rustls provider, before any plant dials. rustls
@@ -38,9 +42,10 @@ pub(crate) fn tls() {
 }
 
 /// How long closing waits for a session to sign out before it lets go:
-/// long enough for Rithmic to hear the logout, short enough that quitting
-/// is not held up by a gateway that has gone quiet.
-pub const SIGN_OUT_WAIT: Duration = Duration::from_secs(4);
+/// long enough for Rithmic to hear both plant logouts and for the sharing
+/// server to drain, short enough that quitting is not held up by a silent
+/// gateway.
+pub const SIGN_OUT_WAIT: Duration = Duration::from_secs(6);
 
 /// The wait before reconnecting after a drop, doubling to the ceiling, and
 /// put back to the floor by a half that stayed up for [`STABLE`].
@@ -83,6 +88,14 @@ impl Phase {
     }
 }
 
+/// Who owns a lease, watch, or renew request on a connection's supervisor:
+/// the local process itself, or a peer connected over the sharing socket.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Owner {
+    Local,
+    Peer(u64),
+}
+
 /// Why opening the trading half failed, and whether it is closed for it.
 pub(crate) type Opened = Result<(), (Error, bool)>;
 
@@ -91,11 +104,24 @@ pub(crate) enum Command {
     CloseData { done: oneshot::Sender<()> },
     Watch { generation: u64, id: u64, subject: Subject, exchange: String, sink: Sink },
     Unwatch { id: u64 },
-    OpenTrading { pulse: PulseSink, reply: oneshot::Sender<Opened> },
+    PeerOpenData {
+        peer_id: u64,
+        sink: mpsc::UnboundedSender<PeerDataNotice>,
+        reply: oneshot::Sender<Result<Option<Vec<String>>, Error>>,
+    },
+    PeerCloseData { peer_id: u64 },
+    PeerWatch { peer_id: u64, id: u64, subject: Subject, exchange: String, sink: Sink },
+    DataEntitlements(Vec<String>),
+    OpenTrading { generation: u64, pulse: PulseSink, reply: oneshot::Sender<Opened> },
     CloseTrading { done: oneshot::Sender<()> },
+    PeerOpenTrading { peer_id: u64, sink: PeerTradingSink, reply: oneshot::Sender<Opened> },
+    PeerCloseTrading { peer_id: u64 },
     /// Sign the trading half out of its plants and straight back in, and
     /// answer once it is: see [`Trading::relist`].
-    RenewTrading { reply: oneshot::Sender<Opened> },
+    RenewTrading { caller: Owner, reply: oneshot::Sender<Opened> },
+    /// The host's trading book moved locally (e.g. refresh or order placement)
+    /// without a push update; notify attached peers so they pull the update.
+    BookMoved,
     /// Cut every plant as a network failure would, to prove recovery.
     Sever,
     /// What a forced logout on any plant does, for a test's fake plants.
@@ -105,6 +131,9 @@ pub(crate) enum Command {
     /// fake plants.
     #[cfg(test)]
     Rolled(rithmic_rs::rti::FrontMonthContractUpdate),
+    /// What a last-trade push on the ticker plant does, for a test's fake plants.
+    #[cfg(test)]
+    Trade(rithmic_rs::rti::LastTrade),
     Stop { done: oneshot::Sender<()> },
 }
 
@@ -139,6 +168,7 @@ pub(crate) struct Inner {
     pub(crate) fronts: Arc<Fronts>,
     pub(crate) book: Arc<Mutex<trading::State>>,
     pub(crate) accounts: Arc<Mutex<Vec<trading::Account>>>,
+    pub(crate) refresh_flight: Arc<Mutex<Option<Arc<trading::RefreshFlight>>>>,
     pub(crate) next_watch: AtomicU64,
     ended: AtomicBool,
 }
@@ -152,6 +182,10 @@ impl Drop for Inner {
 }
 
 impl Inner {
+    pub(crate) fn login(&self) -> &str {
+        &self.login
+    }
+
     /// Is the data half lent out as `generation` still open?
     pub(crate) fn data_open(&self, generation: u64) -> bool {
         self.halves.lock().unwrap_or_else(|e| e.into_inner()).data == Some(generation)
@@ -199,9 +233,34 @@ pub fn connection(
         *connection.inner.source.lock().unwrap_or_else(|e| e.into_inner()) = source;
         return Ok(connection.clone());
     }
-    let connection = Connection::start(app, login, source, Dial::Rithmic)?;
+    let connection = Connection::start(app, login, source, Dial::Rithmic, ShareDir::from_env())?;
     connections.insert(login.to_string(), connection.clone());
     Ok(connection)
+}
+
+/// Hard-close every connection in this process on exit, signing Rithmic out
+/// cleanly in parallel and releasing any shared-socket host locks so peer
+/// processes can immediately promote to host.
+pub fn quit() {
+    client::forget_entitlements(None);
+    let all: Vec<Connection> = {
+        let registry = registry();
+        registry.as_ref().map(|map| map.values().cloned().collect()).unwrap_or_default()
+    };
+    let mut pending = Vec::with_capacity(all.len());
+    for connection in all {
+        if let Some(finished) = connection.begin_stop() {
+            pending.push((connection, finished));
+        }
+    }
+    let deadline = Instant::now() + SIGN_OUT_WAIT;
+    for (connection, finished) in pending {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        let _ = connection.inner.handle.block_on(async { tokio::time::timeout(left, finished).await });
+    }
 }
 
 /// Close both halves of the login `login`'s connection, if it has one,
@@ -210,7 +269,7 @@ pub fn close(login: &str) {
     client::forget_entitlements(Some(login));
     let found = registry().as_ref().and_then(|connections| connections.get(login).cloned());
     if let Some(connection) = found {
-        connection.close();
+        connection.quit();
     }
 }
 
@@ -287,7 +346,13 @@ impl Connection {
         Connection { inner }
     }
 
-    pub(crate) fn start(app: App, login: &str, source: Source, dial: Dial) -> Result<Connection, Error> {
+    pub(crate) fn start(
+        app: App,
+        login: &str,
+        source: Source,
+        dial: Dial,
+        share: Option<ShareDir>,
+    ) -> Result<Connection, Error> {
         tls();
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -295,45 +360,67 @@ impl Connection {
             .enable_all()
             .build()
             .map_err(|error| Error::Connection(error.to_string()))?;
+        let handle = runtime.handle().clone();
         let (commands, inbox) = mpsc::unbounded_channel();
         let (data_state, data) = watch::channel((0, client::State::Connecting));
         let (trading_state, trading) = watch::channel(trading::Standing::Connecting);
         let fronts = Arc::new(Fronts::default());
         let book = Arc::new(Mutex::new(trading::State::default()));
         let accounts = Arc::new(Mutex::new(Vec::new()));
+        let refresh_flight = Arc::new(Mutex::new(None));
         let source = Arc::new(Mutex::new(source));
         let (rounds, opened) = mpsc::unbounded_channel();
+        let inner = Arc::new(Inner {
+            login: login.to_string(),
+            handle: handle.clone(),
+            runtime: Mutex::new(Some(runtime)),
+            commands: commands.clone(),
+            source: source.clone(),
+            halves: Mutex::new(Halves::default()),
+            data,
+            trading,
+            fronts: fronts.clone(),
+            book: book.clone(),
+            accounts: accounts.clone(),
+            refresh_flight: refresh_flight.clone(),
+            next_watch: AtomicU64::new(1),
+            ended: AtomicBool::new(false),
+        });
         let supervisor = Supervisor {
             app,
             login: login.to_string(),
             dial,
-            source: source.clone(),
+            source,
+            share,
+            role: Arc::new(tokio::sync::Mutex::new(ShareRole::Unassigned)),
+            stopped: Arc::new(AtomicBool::new(false)),
+            identity: None,
+            weak: Arc::downgrade(&inner),
+            commands,
+            #[cfg(unix)]
+            book: book.clone(),
+            #[cfg(unix)]
+            accounts: accounts.clone(),
             inbox,
             rounds,
             opened,
-            data: DataHalf::new(data_state, fronts.clone()),
-            trading: TradingHalf::new(trading_state, book.clone(), accounts.clone()),
+            in_flight: tokio::task::JoinSet::new(),
+            closing: tokio::task::JoinSet::new(),
+            data_epoch: Arc::new(AtomicU64::new(0)),
+            trading_epoch: Arc::new(AtomicU64::new(0)),
+            data_open_lock: Arc::new(tokio::sync::Mutex::new(())),
+            trading_open_lock: Arc::new(tokio::sync::Mutex::new(())),
+            local_data_gen: None,
+            local_trading_gen: None,
+            data: DataHalf::new(data_state, fronts),
+            trading: TradingHalf::new(trading_state, book, accounts, refresh_flight),
             backoff: BACKOFF_FLOOR,
             retry: None,
+            data_evicted: false,
+            trading_evicted: false,
         };
-        runtime.spawn(supervisor.run());
-        Ok(Connection {
-            inner: Arc::new(Inner {
-                login: login.to_string(),
-                handle: runtime.handle().clone(),
-                runtime: Mutex::new(Some(runtime)),
-                commands,
-                source,
-                halves: Mutex::new(Halves::default()),
-                data,
-                trading,
-                fronts,
-                book,
-                accounts,
-                next_watch: AtomicU64::new(1),
-                ended: AtomicBool::new(false),
-            }),
-        })
+        handle.spawn(supervisor.run());
+        Ok(Connection { inner })
     }
 
     /// The login this is the connection of.
@@ -386,7 +473,7 @@ impl Connection {
                     generation
                 }
             };
-            let _ = self.inner.commands.send(Command::OpenTrading { pulse, reply });
+            let _ = self.inner.commands.send(Command::OpenTrading { generation, pulse, reply });
             generation
         };
         let outcome = self.inner.handle.block_on(answer).unwrap_or(Err((Error::Closed, true)));
@@ -401,22 +488,17 @@ impl Connection {
         }
     }
 
-    /// The trading half failed to open as `generation` and is closed: if
-    /// nothing else is open, the connection is over.
+    /// The trading half failed to open as `generation` and is closed: release
+    /// our local lease while holding `halves` so a concurrent `trading()` call
+    /// cannot race ahead of `CloseTrading`.
     fn forget_trading(&self, generation: u64) {
-        let mut registry = registry();
         let mut halves = self.inner.halves.lock().unwrap_or_else(|e| e.into_inner());
         if halves.trading != Some(generation) {
             return;
         }
         halves.trading = None;
-        if halves.data.is_none() {
-            self.end(&mut registry);
-            drop(halves);
-            drop(registry);
-            let (done, _) = oneshot::channel();
-            let _ = self.inner.commands.send(Command::Stop { done });
-        }
+        let (done, _) = oneshot::channel();
+        let _ = self.inner.commands.send(Command::CloseTrading { done });
     }
 
     /// No half is open: take it out of the registry, so the next caller
@@ -430,11 +512,11 @@ impl Connection {
         }
     }
 
-    /// Close one half, or the whole connection when it is the last, and
-    /// wait [`SIGN_OUT_WAIT`] at most.
+    /// Close one local half (keeping plants up if remote peers still hold a
+    /// lease, or ending the connection when no holder remains) and wait
+    /// [`SIGN_OUT_WAIT`] at most.
     fn close_half(&self, data: bool, expected: Option<u64>) {
-        let command = {
-            let mut registry = registry();
+        let finished = {
             let mut halves = self.inner.halves.lock().unwrap_or_else(|e| e.into_inner());
             let held = match data {
                 true => halves.data,
@@ -444,23 +526,21 @@ impl Connection {
             if held.is_none() || expected.is_some_and(|expected| held != Some(expected)) {
                 return;
             }
-            let (_, other) = match data {
-                true => (halves.data.take(), halves.trading),
-                false => (halves.trading.take(), halves.data),
-            };
+            if data {
+                halves.data = None;
+            } else {
+                halves.trading = None;
+            }
             let (done, finished) = oneshot::channel();
-            let command = match (other.is_none(), data) {
-                (true, _) => {
-                    self.end(&mut registry);
-                    Command::Stop { done }
-                }
-                (false, true) => Command::CloseData { done },
-                (false, false) => Command::CloseTrading { done },
+            let command = match data {
+                true => Command::CloseData { done },
+                false => Command::CloseTrading { done },
             };
-            (command, finished)
+            // Sent while holding `halves` so a concurrent `data()` / `trading()`
+            // cannot race ahead of `Close*`.
+            self.inner.commands.send(command).ok().map(|_| finished)
         };
-        let (command, finished) = command;
-        if self.inner.commands.send(command).is_ok() {
+        if let Some(finished) = finished {
             let _ = self.inner.handle.block_on(async { tokio::time::timeout(SIGN_OUT_WAIT, finished).await });
         }
     }
@@ -485,28 +565,41 @@ impl Connection {
     /// Sign the trading half, as `generation`, out of its plants and back
     /// in, and wait until it is: whatever the plants serve, they serve from
     /// what the login held when it signed in. The data half stays as it is.
+    #[cfg(test)]
     pub(crate) fn renew_trading(&self, generation: u64) -> Result<(), Error> {
         if !self.inner.trading_open(generation) {
             return Err(Error::Closed);
         }
         let (reply, answer) = oneshot::channel();
-        self.inner.commands.send(Command::RenewTrading { reply }).map_err(|_| Error::Closed)?;
+        self.inner
+            .commands
+            .send(Command::RenewTrading { caller: Owner::Local, reply })
+            .map_err(|_| Error::Closed)?;
         self.inner.handle.block_on(answer).unwrap_or(Err((Error::Closed, true))).map_err(|(error, _)| error)
     }
 
-    /// Sign both halves out and end the connection, waiting
-    /// [`SIGN_OUT_WAIT`] at most.
+    /// Sign both halves out and end the connection (including any shared-socket
+    /// host lock), waiting [`SIGN_OUT_WAIT`] at most. Use [`close_data`] or
+    /// [`close_trading`] to release only a local half while keeping peer leases.
     pub fn close(&self) {
-        let finished = {
-            let mut registry = registry();
-            let mut halves = self.inner.halves.lock().unwrap_or_else(|e| e.into_inner());
-            halves.data = None;
-            halves.trading = None;
-            self.end(&mut registry);
-            let (done, finished) = oneshot::channel();
-            self.inner.commands.send(Command::Stop { done }).ok().map(|_| finished)
-        };
-        if let Some(finished) = finished {
+        self.quit();
+    }
+
+    fn begin_stop(&self) -> Option<oneshot::Receiver<()>> {
+        let mut registry = registry();
+        let mut halves = self.inner.halves.lock().unwrap_or_else(|e| e.into_inner());
+        halves.data = None;
+        halves.trading = None;
+        self.end(&mut registry);
+        let (done, finished) = oneshot::channel();
+        self.inner.commands.send(Command::Stop { done }).ok().map(|_| finished)
+    }
+
+    /// Hard-close this connection for process exit or explicit sign-out: drops
+    /// all local and peer leases, signs Rithmic out cleanly, and releases the
+    /// shared-socket host lock so peers can immediately promote to host.
+    pub fn quit(&self) {
+        if let Some(finished) = self.begin_stop() {
             let _ = self.inner.handle.block_on(async { tokio::time::timeout(SIGN_OUT_WAIT, finished).await });
         }
     }
@@ -520,14 +613,28 @@ impl Connection {
 }
 
 /// What a round of signing in came back with, for each half it was for.
+/// Carries the per-half `OwnedMutexGuard` until adoption (or until a superseded
+/// round's plants finish signing out) so a close/reopen can never race adoption.
 pub(crate) struct Round {
+    identity: Option<(String, String)>,
+    /// True when `source` returned a `(system, user)` different from the
+    /// currently signed-in/hosted identity, so `open()` aborted before dialling
+    /// and the supervisor must perform a full identity reset.
+    identity_mismatch: bool,
+    data_epoch: u64,
+    trading_epoch: u64,
     data: Option<Result<DataPlants, Error>>,
     trading: Option<Result<TradingPlants, Error>>,
+    data_guard: Option<tokio::sync::OwnedMutexGuard<()>>,
+    trading_guard: Option<tokio::sync::OwnedMutexGuard<()>>,
 }
 
 impl Round {
-    /// Nobody wanted it after all: sign out of whatever signed in.
+    /// Nobody wanted it after all: sign out of whatever signed in before
+    /// releasing the per-half open locks.
     async fn discard(self) {
+        let _dg = self.data_guard;
+        let _tg = self.trading_guard;
         if let Some(Ok(plants)) = self.data {
             plants.close(true).await;
         }
@@ -537,34 +644,322 @@ impl Round {
     }
 }
 
+/// Where this connection stands in local Unix-socket sharing.
+enum ShareRole {
+    Unassigned,
+    Host(HostClaim),
+    #[cfg(unix)]
+    Remote(std::path::PathBuf),
+}
+
+/// A per-half FIFO lock ticket registered synchronously on the supervisor
+/// before spawning a task, so Tokio's LIFO scheduler can never reorder a
+/// `Close*` and a subsequent `Open*` behind each other.
+enum HalfPermit {
+    Ready(tokio::sync::OwnedMutexGuard<()>),
+    Pending(std::pin::Pin<Box<dyn std::future::Future<Output = tokio::sync::OwnedMutexGuard<()>> + Send>>),
+}
+
+impl HalfPermit {
+    fn enqueue(lock: Arc<tokio::sync::Mutex<()>>) -> Self {
+        let mut fut = Box::pin(lock.lock_owned());
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        match fut.as_mut().poll(&mut cx) {
+            std::task::Poll::Ready(guard) => HalfPermit::Ready(guard),
+            std::task::Poll::Pending => HalfPermit::Pending(fut),
+        }
+    }
+
+    async fn acquire(self) -> tokio::sync::OwnedMutexGuard<()> {
+        match self {
+            HalfPermit::Ready(guard) => guard,
+            HalfPermit::Pending(fut) => fut.await,
+        }
+    }
+}
+
+/// Context passed into an async [`open`] task.
+struct OpenCtx {
+    app: App,
+    login: String,
+    dial: Dial,
+    source: Source,
+    share: Option<ShareDir>,
+    role: Arc<tokio::sync::Mutex<ShareRole>>,
+    stopped: Arc<AtomicBool>,
+    expected_identity: Option<(String, String)>,
+    data_epoch: Arc<AtomicU64>,
+    trading_epoch: Arc<AtomicU64>,
+    my_data_epoch: u64,
+    my_trading_epoch: u64,
+    data_permit: Option<HalfPermit>,
+    trading_permit: Option<HalfPermit>,
+    weak: Weak<Inner>,
+    #[cfg(unix)]
+    book: Arc<Mutex<trading::State>>,
+    #[cfg(unix)]
+    accounts: Arc<Mutex<Vec<trading::Account>>>,
+}
+
 /// Sign in to the halves asked for, with the login read once for both.
-async fn open(app: App, login: &str, dial: Dial, source: Source, data: bool, trading: bool) -> Round {
-    let credentials = match source() {
-        Ok(login) => login.credentials().await,
-        Err(error) => Err(error),
+/// Uses pre-enqueued per-half FIFO permits (`data_permit` / `trading_permit`),
+/// holding `OwnedMutexGuard`s inside the returned `Round` until adoption (or
+/// until superseded plants finish signing out).
+async fn open(
+    mut ctx: OpenCtx,
+    data: bool,
+    trading: bool,
+    close_before: Option<TradingPlants>,
+    prefetched: Option<Result<Login, Error>>,
+) -> Round {
+    // Always await data_permit before trading_permit to keep a strict global
+    // lock order when a reconnect opens both halves together.
+    let mut data_guard = match ctx.data_permit.take() {
+        Some(permit) => Some(permit.acquire().await),
+        None => None,
     };
-    let credentials = match credentials {
-        Ok(credentials) => credentials,
+    let mut trading_guard = match ctx.trading_permit.take() {
+        Some(permit) => Some(permit.acquire().await),
+        None => None,
+    };
+
+    if let Some(old) = close_before {
+        old.close(true).await;
+    }
+
+    let data_live = data && ctx.data_epoch.load(Ordering::Acquire) == ctx.my_data_epoch;
+    let trading_live = trading && ctx.trading_epoch.load(Ordering::Acquire) == ctx.my_trading_epoch;
+    if !data_live {
+        data_guard = None;
+    }
+    if !trading_live {
+        trading_guard = None;
+    }
+    if ctx.stopped.load(Ordering::Acquire) || (!data_live && !trading_live) {
+        return Round {
+            identity: None,
+            identity_mismatch: false,
+            data_epoch: ctx.my_data_epoch,
+            trading_epoch: ctx.my_trading_epoch,
+            data: data_live.then_some(Err(Error::Closed)),
+            trading: trading_live.then_some(Err(Error::Closed)),
+            data_guard: None,
+            trading_guard: None,
+        };
+    }
+    let login = match prefetched.unwrap_or_else(|| (ctx.source)()) {
+        Ok(login) => login,
         Err(error) => {
-            return Round { data: data.then(|| Err(error.clone())), trading: trading.then_some(Err(error)) };
+            return Round {
+                identity: None,
+                identity_mismatch: false,
+                data_epoch: ctx.my_data_epoch,
+                trading_epoch: ctx.my_trading_epoch,
+                data: data_live.then(|| Err(error.clone())),
+                trading: trading_live.then_some(Err(error)),
+                data_guard: None,
+                trading_guard: None,
+            };
         }
     };
-    let (data, trading) = match dial {
+    let identity = login.identity();
+    if let Some(expected) = &ctx.expected_identity
+        && expected != &identity
+    {
+        return Round {
+            identity: Some(identity),
+            identity_mismatch: true,
+            data_epoch: ctx.my_data_epoch,
+            trading_epoch: ctx.my_trading_epoch,
+            data: None,
+            trading: None,
+            data_guard: None,
+            trading_guard: None,
+        };
+    }
+
+    #[cfg(unix)]
+    if let Some(dir) = &ctx.share {
+        let (system, user) = &identity;
+        let remote_sock = {
+            let mut role = ctx.role.lock().await;
+            if ctx.stopped.load(Ordering::Acquire) {
+                return Round {
+                    identity: None,
+                    identity_mismatch: false,
+                    data_epoch: ctx.my_data_epoch,
+                    trading_epoch: ctx.my_trading_epoch,
+                    data: data_live.then_some(Err(Error::Closed)),
+                    trading: trading_live.then_some(Err(Error::Closed)),
+                    data_guard: None,
+                    trading_guard: None,
+                };
+            }
+            if let ShareRole::Host(ref claim) = *role
+                && !claim.matches(system, user)
+            {
+                return Round {
+                    identity: Some(identity),
+                    identity_mismatch: true,
+                    data_epoch: ctx.my_data_epoch,
+                    trading_epoch: ctx.my_trading_epoch,
+                    data: None,
+                    trading: None,
+                    data_guard: None,
+                    trading_guard: None,
+                };
+            }
+            if matches!(&*role, ShareRole::Unassigned | ShareRole::Remote(_)) {
+                match share::elect(dir, system, user, ctx.weak.clone()) {
+                    Election::Host(claim) => *role = ShareRole::Host(claim),
+                    Election::Remote(path) => *role = ShareRole::Remote(path),
+                    Election::Failed(err) => {
+                        return Round {
+                            identity: None,
+                            identity_mismatch: false,
+                            data_epoch: ctx.my_data_epoch,
+                            trading_epoch: ctx.my_trading_epoch,
+                            data: data_live.then(|| Err(err.clone())),
+                            trading: trading_live.then_some(Err(err)),
+                            data_guard: None,
+                            trading_guard: None,
+                        };
+                    }
+                }
+            }
+            match &*role {
+                ShareRole::Remote(path) => Some(path.clone()),
+                _ => None,
+            }
+        };
+        if let Some(sock_path) = remote_sock {
+            // Another process holds the lock for this `(system, user)`: attach
+            // over the shared socket without reading passwords or dialling Rithmic.
+            let mut data_res = match data_live {
+                true => Some(
+                    share::RemoteData::connect(sock_path.clone(), system.clone(), user.clone())
+                        .await
+                        .map(|(remote, ent, events)| DataPlants::remote(remote, ent, events)),
+                ),
+                false => None,
+            };
+            let mut trading_res = match trading_live {
+                true => Some(
+                    share::RemoteTrading::connect(
+                        sock_path,
+                        system.clone(),
+                        user.clone(),
+                        ctx.book.clone(),
+                        ctx.accounts.clone(),
+                    )
+                    .await
+                    .map(|(remote, accounts, listing, events)| {
+                        TradingPlants::remote(remote, accounts, listing, events)
+                    }),
+                ),
+                false => None,
+            };
+            if ctx.data_epoch.load(Ordering::Acquire) != ctx.my_data_epoch {
+                if let Some(Ok(plants)) = data_res.take() {
+                    plants.close(true).await;
+                }
+                data_guard = None;
+            }
+            if ctx.trading_epoch.load(Ordering::Acquire) != ctx.my_trading_epoch {
+                if let Some(Ok(plants)) = trading_res.take() {
+                    plants.close(true).await;
+                }
+                trading_guard = None;
+            }
+            return Round {
+                identity: Some(identity),
+                identity_mismatch: false,
+                data_epoch: ctx.my_data_epoch,
+                trading_epoch: ctx.my_trading_epoch,
+                data: data_res,
+                trading: trading_res,
+                data_guard,
+                trading_guard,
+            };
+        }
+    }
+
+    let credentials = match login.credentials().await {
+        Ok(credentials) => credentials,
+        Err(error) => {
+            return Round {
+                identity: Some(identity),
+                identity_mismatch: false,
+                data_epoch: ctx.my_data_epoch,
+                trading_epoch: ctx.my_trading_epoch,
+                data: data_live.then(|| Err(error.clone())),
+                trading: trading_live.then_some(Err(error)),
+                data_guard: None,
+                trading_guard: None,
+            };
+        }
+    };
+    let data_still = data_live && ctx.data_epoch.load(Ordering::Acquire) == ctx.my_data_epoch;
+    let trading_still = trading_live && ctx.trading_epoch.load(Ordering::Acquire) == ctx.my_trading_epoch;
+    if !data_still {
+        data_guard = None;
+    }
+    if !trading_still {
+        trading_guard = None;
+    }
+    if ctx.stopped.load(Ordering::Acquire) || (!data_still && !trading_still) {
+        drop(credentials);
+        return Round {
+            identity: None,
+            identity_mismatch: false,
+            data_epoch: ctx.my_data_epoch,
+            trading_epoch: ctx.my_trading_epoch,
+            data: data_still.then_some(Err(Error::Closed)),
+            trading: trading_still.then_some(Err(Error::Closed)),
+            data_guard: None,
+            trading_guard: None,
+        };
+    }
+    let (mut data_res, mut trading_res) = match ctx.dial {
         Dial::Rithmic => (
-            match data {
-                true => Some(client::connect(app, &credentials).await),
+            match data_still {
+                true => Some(client::connect(ctx.app, &credentials).await),
                 false => None,
             },
-            match trading {
-                true => Some(trading::connect(app, login, &credentials).await),
+            match trading_still {
+                true => Some(trading::connect(ctx.app, &ctx.login, &credentials).await),
                 false => None,
             },
         ),
         #[cfg(test)]
-        Dial::Fake(gateway) => gateway.dial(data, trading),
+        Dial::Fake(gateway) => gateway.dial(data_still, trading_still),
     };
     drop(credentials);
-    Round { data, trading }
+    // If this half was closed/superseded while `connect()` was running, sign
+    // out immediately and drop that half's guard right away so a queued reopen
+    // or drain can proceed without waiting for the supervisor to adopt `None`.
+    if ctx.data_epoch.load(Ordering::Acquire) != ctx.my_data_epoch {
+        if let Some(Ok(plants)) = data_res.take() {
+            plants.close(true).await;
+        }
+        data_guard = None;
+    }
+    if ctx.trading_epoch.load(Ordering::Acquire) != ctx.my_trading_epoch {
+        if let Some(Ok(plants)) = trading_res.take() {
+            plants.close(true).await;
+        }
+        trading_guard = None;
+    }
+    Round {
+        identity: Some(identity),
+        identity_mismatch: false,
+        data_epoch: ctx.my_data_epoch,
+        trading_epoch: ctx.my_trading_epoch,
+        data: data_res,
+        trading: trading_res,
+        data_guard,
+        trading_guard,
+    }
 }
 
 /// What woke the supervisor.
@@ -577,6 +972,8 @@ enum Event {
     Settled(Settled),
     Orders(Result<rithmic_rs::RithmicResponse, RecvError>),
     Pnl(Result<rithmic_rs::RithmicResponse, RecvError>),
+    RemoteData(RemoteDataEvent),
+    RemoteTrading(RemoteTradingEvent),
 }
 
 async fn next<T: Clone>(receiver: Option<&mut broadcast::Receiver<T>>) -> Result<T, RecvError> {
@@ -586,7 +983,7 @@ async fn next<T: Clone>(receiver: Option<&mut broadcast::Receiver<T>>) -> Result
     }
 }
 
-async fn settled(receiver: Option<&mut mpsc::UnboundedReceiver<Settled>>) -> Option<Settled> {
+async fn recv_unbounded<T>(receiver: Option<&mut mpsc::UnboundedReceiver<T>>) -> Option<T> {
     match receiver {
         Some(receiver) => receiver.recv().await,
         None => std::future::pending().await,
@@ -606,31 +1003,78 @@ pub(crate) struct Supervisor {
     login: String,
     dial: Dial,
     source: Arc<Mutex<Source>>,
+    share: Option<ShareDir>,
+    role: Arc<tokio::sync::Mutex<ShareRole>>,
+    stopped: Arc<AtomicBool>,
+    /// The `(system, user)` identity currently signed in or hosting; if `source`
+    /// changes to a different user, both halves and any host claim are reset.
+    identity: Option<(String, String)>,
+    weak: Weak<Inner>,
+    commands: mpsc::UnboundedSender<Command>,
+    #[cfg(unix)]
+    book: Arc<Mutex<trading::State>>,
+    #[cfg(unix)]
+    accounts: Arc<Mutex<Vec<trading::Account>>>,
     inbox: mpsc::UnboundedReceiver<Command>,
     rounds: mpsc::UnboundedSender<Round>,
     opened: mpsc::UnboundedReceiver<Round>,
+    /// Active `open()` tasks tracked so `stop()` never releases `HostClaim`
+    /// while a sign-in is still in flight.
+    in_flight: tokio::task::JoinSet<()>,
+    /// Active off-loop `plants.close(...)` tasks tracked so `stop()` waits for
+    /// every Rithmic logout to finish before releasing `HostClaim`.
+    closing: tokio::task::JoinSet<()>,
+    /// Per-half monotonic epochs + FIFO open/close locks: graceful per-half
+    /// closes (`schedule_*_close`) and opens (`sign_in`) join this FIFO queue
+    /// synchronously on the supervisor before spawning, and `Round` carries the
+    /// `OwnedMutexGuard` until adoption (or superseded close). Non-graceful
+    /// aborts (`close(false)`), identity resets, and full `stop()` run outside it.
+    data_epoch: Arc<AtomicU64>,
+    trading_epoch: Arc<AtomicU64>,
+    data_open_lock: Arc<tokio::sync::Mutex<()>>,
+    trading_open_lock: Arc<tokio::sync::Mutex<()>>,
+    /// The local generations last processed by the supervisor so an identity
+    /// reset clears ONLY already-processed stale generations, never fresh ones
+    /// still queued in `inbox`.
+    local_data_gen: Option<u64>,
+    local_trading_gen: Option<u64>,
     data: DataHalf,
     trading: TradingHalf,
     /// The wait before the next retry, shared by both halves.
     backoff: Duration,
     /// When the halves that are down sign in again.
     retry: Option<tokio::time::Instant>,
+    /// Per-half forced-logout flags: keep `HostClaim` held and reject peer
+    /// attaches on evicted halves (even if `Off`) until the local user reopens.
+    data_evicted: bool,
+    trading_evicted: bool,
 }
 
 impl Supervisor {
     async fn run(mut self) {
         loop {
-            let (ticker, history, answers) = match &mut self.data.live {
-                Some((plants, subscriptions)) => (
-                    Some(&mut plants.ticker_updates),
-                    Some(&mut plants.history_updates),
-                    Some(&mut subscriptions.settled),
-                ),
-                None => (None, None, None),
+            let (ticker, history, answers, remote_data) = match &mut self.data.live {
+                Some((plants, subscriptions)) => {
+                    let direct = !plants.is_remote();
+                    (
+                        direct.then_some(&mut plants.ticker_updates),
+                        direct.then_some(&mut plants.history_updates),
+                        direct.then_some(&mut subscriptions.settled),
+                        plants.remote_events.as_mut(),
+                    )
+                }
+                None => (None, None, None, None),
             };
-            let (orders, pnl) = match &mut self.trading.live {
-                Some(plants) => (Some(&mut plants.order_updates), Some(&mut plants.pnl_updates)),
-                None => (None, None),
+            let (orders, pnl, remote_trading) = match &mut self.trading.live {
+                Some(plants) => {
+                    let direct = !plants.is_remote();
+                    (
+                        direct.then_some(&mut plants.order_updates),
+                        direct.then_some(&mut plants.pnl_updates),
+                        plants.remote_events.as_mut(),
+                    )
+                }
+                None => (None, None, None),
             };
             let event = tokio::select! {
                 command = self.inbox.recv() => Event::Command(command),
@@ -638,9 +1082,11 @@ impl Supervisor {
                 _ = until(self.retry) => Event::Retry,
                 update = next(ticker) => Event::Ticker(update),
                 update = next(history) => Event::History(update),
-                Some(answer) = settled(answers) => Event::Settled(answer),
+                Some(answer) = recv_unbounded(answers) => Event::Settled(answer),
                 update = next(orders) => Event::Orders(update),
                 update = next(pnl) => Event::Pnl(update),
+                Some(ev) = recv_unbounded(remote_data) => Event::RemoteData(ev),
+                Some(ev) = recv_unbounded(remote_trading) => Event::RemoteTrading(ev),
             };
             match event {
                 // Every handle went away.
@@ -650,8 +1096,12 @@ impl Supervisor {
                     let _ = done.send(());
                     return;
                 }
-                Event::Command(Some(command)) => self.command(command).await,
-                Event::Round(round) => self.adopt(round),
+                Event::Command(Some(command)) => {
+                    if self.command(command).await {
+                        return;
+                    }
+                }
+                Event::Round(round) => self.adopt(round).await,
                 Event::Retry => {
                     self.retry = None;
                     self.reopen();
@@ -665,11 +1115,22 @@ impl Supervisor {
                         } else if let RithmicMessage::LastTrade(trade) = &update.message {
                             self.data.watches.trade(trade);
                         } else if let RithmicMessage::OrderPriceLimits(limits) = &update.message {
-                            client::heard_limits(limits);
-                        } else if let RithmicMessage::FrontMonthContractUpdate(rolled) = &update.message
-                            && let Some((_, subscriptions)) = &mut self.data.live
-                        {
-                            self.data.watches.heard_roll(rolled, subscriptions);
+                            if let Some((contract, exchange, low, high)) = client::heard_limits(limits) {
+                                self.data.notify_peers(PeerDataNotice::PriceLimits {
+                                    contract,
+                                    exchange,
+                                    low,
+                                    high,
+                                });
+                            }
+                        } else if let RithmicMessage::FrontMonthContractUpdate(rolled) = &update.message {
+                            let resolved = match &mut self.data.live {
+                                Some((_, subscriptions)) => self.data.watches.heard_roll(rolled, subscriptions),
+                                None => None,
+                            };
+                            if let Some((root, exchange, contract)) = resolved {
+                                self.data.notify_peers(PeerDataNotice::FrontMonth { root, exchange, contract });
+                            }
                         }
                     }
                     // Trades were missed. Everything watching starts over,
@@ -689,8 +1150,28 @@ impl Supervisor {
                     Err(RecvError::Closed) => self.data_lost(Error::Connection("the history plant closed".into())),
                 },
                 Event::Settled(answer) => {
-                    if let Some((_, subscriptions)) = &mut self.data.live {
-                        self.data.watches.settle(answer, subscriptions);
+                    let subscribed_contract = match &answer {
+                        Settled::Subscribed { contract, exchange, outcome: Ok(()) } => {
+                            Some((contract.clone(), exchange.clone()))
+                        }
+                        _ => None,
+                    };
+                    let resolved = match &mut self.data.live {
+                        Some((_, subscriptions)) => self.data.watches.settle(answer, subscriptions),
+                        None => None,
+                    };
+                    if let Some((root, exchange, contract)) = resolved {
+                        self.data.notify_peers(PeerDataNotice::FrontMonth {
+                            root,
+                            exchange: exchange.clone(),
+                            contract: contract.clone(),
+                        });
+                        // Forward cached contract metadata in case the resolved
+                        // front month was already subscribed by another watch.
+                        self.forward_contract_meta_to_peers(&contract, &exchange, None);
+                    }
+                    if let Some((contract, exchange)) = subscribed_contract {
+                        self.forward_contract_meta_to_peers(&contract, &exchange, None);
                     }
                 }
                 Event::Orders(update) | Event::Pnl(update) => match update {
@@ -706,27 +1187,266 @@ impl Supervisor {
                     Err(RecvError::Lagged(_)) => {}
                     Err(RecvError::Closed) => self.trading_lost(Error::Connection("the session closed".into())),
                 },
+                Event::RemoteData(ev) => self.remote_data_event(ev),
+                Event::RemoteTrading(ev) => self.remote_trading_event(ev),
             }
         }
     }
 
-    async fn command(&mut self, command: Command) {
+    fn forward_contract_meta_to_peers(&self, contract: &str, exchange: &str, only_peer: Option<u64>) {
+        if self.data.peers.is_empty() {
+            return;
+        }
+        if let Some(reference) = client::reference_cached(contract, exchange) {
+            let notice = PeerDataNotice::Reference {
+                contract: contract.to_string(),
+                exchange: exchange.to_string(),
+                reference,
+            };
+            match only_peer {
+                Some(peer_id) => self.data.notify_peer(peer_id, notice),
+                None => self.data.notify_peers(notice),
+            }
+        }
+        let (low, high) = client::price_limits(contract, exchange);
+        if low.is_some() || high.is_some() {
+            let notice = PeerDataNotice::PriceLimits {
+                contract: contract.to_string(),
+                exchange: exchange.to_string(),
+                low,
+                high,
+            };
+            match only_peer {
+                Some(peer_id) => self.data.notify_peer(peer_id, notice),
+                None => self.data.notify_peers(notice),
+            }
+        }
+    }
+
+    fn remote_data_event(&mut self, ev: RemoteDataEvent) {
+        match ev {
+            RemoteDataEvent::Watch { watch_id, live } => self.data.watches.tell_remote(watch_id, live),
+            RemoteDataEvent::Missed => self.data.watches.start_over(),
+            RemoteDataEvent::Entitlements(exchanges) => self.data.set_entitlements(&self.login, exchanges),
+            RemoteDataEvent::FrontMonth { root, exchange, contract } => {
+                self.data.watches.fronts.put(&root, &exchange, &contract);
+            }
+            RemoteDataEvent::PriceLimits { contract, exchange, low, high } => {
+                client::heard_limits_values(&contract, &exchange, low, high);
+            }
+            RemoteDataEvent::Reference { contract, exchange, reference } => {
+                client::heard_reference(&contract, &exchange, reference);
+            }
+            RemoteDataEvent::HostUp => {
+                if let Some((plants, _)) = &self.data.live {
+                    self.data.phase = Phase::Up(Instant::now());
+                    self.data.watches.set(client::State::Up(plants.backend()));
+                }
+            }
+            RemoteDataEvent::HostDown(err) => {
+                self.data.phase = Phase::Down;
+                self.data.watches.lose(err);
+            }
+            RemoteDataEvent::HostStopped(err) => {
+                if let Some((plants, _)) = self.data.live.take() {
+                    self.closing.spawn(plants.close(false));
+                }
+                self.retry = None;
+                self.data.phase = Phase::Stopped(err.clone());
+                self.data.watches.refuse(err);
+            }
+            RemoteDataEvent::Disconnected(err) => self.data_lost(err),
+        }
+    }
+
+    fn remote_trading_event(&mut self, ev: RemoteTradingEvent) {
+        match ev {
+            RemoteTradingEvent::Listing(listing) => trading::remember_listing(&self.login, listing),
+            RemoteTradingEvent::Pulse(pulse) => {
+                if let Pulse::Lost(err @ (Error::Refused(_) | Error::NoLogin(_))) = &pulse {
+                    if let Some(plants) = self.trading.live.take() {
+                        self.closing.spawn(plants.close(false));
+                    }
+                    self.retry = None;
+                    self.trading.phase = Phase::Stopped(err.clone());
+                } else if matches!(pulse, Pulse::Lost(_)) {
+                    self.trading.phase = Phase::Down;
+                } else if matches!(pulse, Pulse::Back) {
+                    self.trading.phase = Phase::Up(Instant::now());
+                }
+                self.trading.remote_pulse(pulse);
+            }
+            RemoteTradingEvent::Disconnected(err) => self.trading_lost(err),
+        }
+    }
+
+    /// Perform a full identity reset: invalidate ONLY already-processed stale
+    /// local generations BEFORE any `.await` (never wiping fresh handles queued
+    /// in `inbox`), sign out both halves, drain in-flight background tasks, and
+    /// release the old user's host lock.
+    async fn perform_identity_reset(&mut self, keep_data_gen: Option<u64>, keep_trading_gen: Option<u64>) {
+        self.data_epoch.fetch_add(1, Ordering::AcqRel);
+        self.trading_epoch.fetch_add(1, Ordering::AcqRel);
+        if let Some(inner) = self.weak.upgrade() {
+            let mut halves = inner.halves.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(old_gen) = self.local_data_gen
+                && halves.data == Some(old_gen)
+                && keep_data_gen != Some(old_gen)
+            {
+                halves.data = None;
+            }
+            if let Some(old_gen) = self.local_trading_gen
+                && halves.trading == Some(old_gen)
+                && keep_trading_gen != Some(old_gen)
+            {
+                halves.trading = None;
+            }
+        }
+        self.local_data_gen = keep_data_gen;
+        self.local_trading_gen = keep_trading_gen;
+        self.data.close().await;
+        self.trading.close().await;
+        self.drain_background().await;
+        self.release_claim().await;
+        self.identity = None;
+        self.data_evicted = false;
+        self.trading_evicted = false;
+        self.retry = None;
+    }
+
+    /// If the configured login's `(system, user)` changed from what this
+    /// supervisor signed in as, perform a full identity reset before opening
+    /// under the new identity so we can never trade the old user's account.
+    /// Returns the read `Login` result (when `source` was consulted) so a
+    /// subsequent `sign_in` does not call `source` twice.
+    async fn reset_if_identity_changed(
+        &mut self,
+        keep_data_gen: Option<u64>,
+        keep_trading_gen: Option<u64>,
+    ) -> Option<Result<Login, Error>> {
+        let current = self.identity.as_ref()?;
+        let fetched = {
+            let source = self.source.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            source()
+        };
+        if let Ok(login) = &fetched
+            && &login.identity() != current
+        {
+            self.perform_identity_reset(keep_data_gen, keep_trading_gen).await;
+        }
+        Some(fetched)
+    }
+
+    /// Queue a graceful data-half logout on the per-half FIFO `data_open_lock`
+    /// so it waits for any superseded in-flight open, finishes logging out
+    /// BEFORE any subsequent reopen can dial, and fires `done` after logout.
+    fn schedule_data_close(
+        &mut self,
+        plants: Option<DataPlants>,
+        wait_in_flight: bool,
+        done: Option<oneshot::Sender<()>>,
+    ) {
+        if plants.is_none() && !wait_in_flight {
+            if let Some(done) = done {
+                let _ = done.send(());
+            }
+            return;
+        }
+        // Enqueue in the FIFO lock queue synchronously on the supervisor BEFORE
+        // spawning so a subsequent `OpenData` cannot overtake this close.
+        let permit = HalfPermit::enqueue(self.data_open_lock.clone());
+        self.closing.spawn(async move {
+            let _guard = permit.acquire().await;
+            if let Some(plants) = plants {
+                plants.close(true).await;
+            }
+            if let Some(done) = done {
+                let _ = done.send(());
+            }
+        });
+    }
+
+    /// Queue a graceful trading-half logout on the per-half FIFO `trading_open_lock`.
+    fn schedule_trading_close(
+        &mut self,
+        plants: Option<TradingPlants>,
+        wait_in_flight: bool,
+        done: Option<oneshot::Sender<()>>,
+    ) {
+        if plants.is_none() && !wait_in_flight {
+            if let Some(done) = done {
+                let _ = done.send(());
+            }
+            return;
+        }
+        let permit = HalfPermit::enqueue(self.trading_open_lock.clone());
+        self.closing.spawn(async move {
+            let _guard = permit.acquire().await;
+            if let Some(plants) = plants {
+                plants.close(true).await;
+            }
+            if let Some(done) = done {
+                let _ = done.send(());
+            }
+        });
+    }
+
+    /// Returns `true` when the supervisor has finished stopping and the loop should exit.
+    async fn command(&mut self, command: Command) -> bool {
+        self.reap_finished();
         match command {
             Command::OpenData { generation } => {
-                if matches!(self.data.phase, Phase::Off) {
-                    self.data.watches.generation = generation;
-                    self.data.phase = Phase::Opening;
-                    self.data.watches.set(client::State::Connecting);
-                    self.sign_in(true, false);
+                let prefetched = self.reset_if_identity_changed(Some(generation), None).await;
+                self.local_data_gen = Some(generation);
+                self.data_evicted = false;
+                self.data.local_open = true;
+                self.data.watches.generation = generation;
+                match &self.data.phase {
+                    Phase::Up(_) => {
+                        if let Some((plants, _)) = &self.data.live {
+                            self.data.watches.set(client::State::Up(plants.backend()));
+                        }
+                        if let Some(ent) = &self.data.entitlements {
+                            client::entitle(&self.login, ent.clone());
+                        }
+                    }
+                    Phase::Opening => {
+                        self.data.watches.set(client::State::Connecting);
+                    }
+                    Phase::Down => {
+                        let current = self.data.watches.now();
+                        self.data.watches.set(current);
+                    }
+                    Phase::Off | Phase::Stopped(_) => {
+                        self.data.phase = Phase::Opening;
+                        self.data.watches.set(client::State::Connecting);
+                        self.sign_in(true, false, None, prefetched);
+                    }
                 }
             }
             Command::CloseData { done } => {
-                self.data.close().await;
-                let _ = done.send(());
+                self.local_data_gen = None;
+                let was_opening = matches!(self.data.phase, Phase::Opening);
+                let plants = self.data.release_local();
+                let closing_half = !self.data.has_holders();
+                if closing_half {
+                    self.data_epoch.fetch_add(1, Ordering::AcqRel);
+                }
+                let stop = !self.data.has_holders() && !self.trading.has_holders() && self.end_connection_if_idle();
+                if stop {
+                    if let Some(plants) = plants {
+                        self.closing.spawn(plants.close(true));
+                    }
+                    self.stop().await;
+                    let _ = done.send(());
+                    return true;
+                }
+                self.schedule_data_close(plants, closing_half && was_opening, Some(done));
             }
             Command::Watch { generation, id, subject, exchange, sink } => {
                 if generation != self.data.watches.generation {
-                    return sink(Live::Lost(Error::Closed));
+                    sink(Live::Lost(Error::Closed));
+                    return false;
                 }
                 match &self.data.phase {
                     Phase::Off => sink(Live::Lost(Error::Closed)),
@@ -739,20 +1459,124 @@ impl Supervisor {
                             }
                             _ => false,
                         };
-                        self.data.watches.watched.insert(id, Watched::new(subject, exchange, sink, told_lost));
-                        if let Some((_, subscriptions)) = &mut self.data.live {
+                        self.data
+                            .watches
+                            .watched
+                            .insert(id, Watched::new(Owner::Local, subject.clone(), exchange.clone(), sink, told_lost));
+                        if let Some((plants, subscriptions)) = &mut self.data.live {
+                            #[cfg(unix)]
+                            if let Some(remote) = plants.remote_client() {
+                                remote.watch(id, subject, exchange);
+                                return false;
+                            }
+                            let _ = plants;
                             self.data.watches.begin(id, subscriptions);
                         }
                     }
                 }
             }
             Command::Unwatch { id } => match &mut self.data.live {
-                Some((_, subscriptions)) => self.data.watches.end(id, subscriptions),
+                Some((plants, subscriptions)) => {
+                    #[cfg(unix)]
+                    if let Some(remote) = plants.remote_client() {
+                        self.data.watches.watched.remove(&id);
+                        remote.unwatch(id);
+                        return false;
+                    }
+                    let _ = plants;
+                    self.data.watches.end(id, subscriptions);
+                }
                 None => {
                     self.data.watches.watched.remove(&id);
                 }
             },
-            Command::OpenTrading { pulse, reply } => {
+            Command::PeerOpenData { peer_id, sink, reply } => {
+                if self.data_evicted {
+                    let _ = reply.send(Err(Error::Refused(EVICTED.into())));
+                    return false;
+                }
+                self.data.peers.insert(peer_id, sink);
+                match &self.data.phase {
+                    Phase::Up(_) => {
+                        let _ = reply.send(Ok(self.data.entitlements.clone()));
+                    }
+                    Phase::Down => {
+                        let down = match self.data.watches.now() {
+                            client::State::Down(err) => err,
+                            _ => Error::Connection("the data session is reconnecting".into()),
+                        };
+                        self.data.notify_peer(peer_id, PeerDataNotice::Down(down));
+                        let _ = reply.send(Ok(self.data.entitlements.clone()));
+                    }
+                    Phase::Opening => {
+                        self.data.waiting_peers.push((peer_id, reply));
+                    }
+                    Phase::Off | Phase::Stopped(_) => {
+                        self.data.phase = Phase::Opening;
+                        self.data.watches.set(client::State::Connecting);
+                        self.data.waiting_peers.push((peer_id, reply));
+                        self.sign_in(true, false, None, None);
+                    }
+                }
+            }
+            Command::PeerCloseData { peer_id } => {
+                let was_opening = matches!(self.data.phase, Phase::Opening);
+                let plants = self.data.release_peer(peer_id);
+                let closing_half = !self.data.has_holders();
+                if closing_half {
+                    self.data_epoch.fetch_add(1, Ordering::AcqRel);
+                }
+                let stop = !self.data.has_holders() && !self.trading.has_holders() && self.end_connection_if_idle();
+                if stop {
+                    if let Some(plants) = plants {
+                        self.closing.spawn(plants.close(true));
+                    }
+                    self.stop().await;
+                    return true;
+                }
+                self.schedule_data_close(plants, closing_half && was_opening, None);
+            }
+            Command::PeerWatch { peer_id, id, subject, exchange, sink } => {
+                if !self.data.peers.contains_key(&peer_id) {
+                    sink(Live::Lost(Error::Closed));
+                    return false;
+                }
+                match &self.data.phase {
+                    Phase::Off => sink(Live::Lost(Error::Closed)),
+                    Phase::Stopped(error) => sink(Live::Lost(error.clone())),
+                    _ => {
+                        let told_lost = match self.data.watches.now() {
+                            client::State::Down(error) => {
+                                sink(Live::Lost(error));
+                                true
+                            }
+                            _ => false,
+                        };
+                        self.data.watches.watched.insert(
+                            id,
+                            Watched::new(Owner::Peer(peer_id), subject, exchange.clone(), sink, told_lost),
+                        );
+                        if let Some((_, subscriptions)) = &mut self.data.live {
+                            self.data.watches.begin(id, subscriptions);
+                        }
+                        if let Some(contract) = self.data.watches.watched.get(&id).and_then(|w| w.contract.clone()) {
+                            self.forward_contract_meta_to_peers(&contract, &exchange, Some(peer_id));
+                        }
+                    }
+                }
+            }
+            Command::DataEntitlements(exchanges) => {
+                self.data.set_entitlements(&self.login, exchanges);
+            }
+            Command::OpenTrading { generation, pulse, reply } => {
+                if self.weak.upgrade().is_some_and(|inner| !inner.trading_open(generation)) {
+                    let _ = reply.send(Err((Error::Closed, false)));
+                    return false;
+                }
+                let prefetched = self.reset_if_identity_changed(None, Some(generation)).await;
+                self.local_trading_gen = Some(generation);
+                self.trading_evicted = false;
+                self.trading.local_open = true;
                 self.trading.pulse = Some(pulse);
                 match self.trading.phase {
                     // Up, or coming back by itself: the handle is good now.
@@ -762,44 +1586,155 @@ impl Supervisor {
                     Phase::Opening if self.trading.been_up => {
                         let _ = reply.send(Ok(()));
                     }
-                    Phase::Opening => self.trading.waiting.push(reply),
+                    Phase::Opening => self.trading.waiting.push(TradingWaiter {
+                        owner: Owner::Local,
+                        kind: WaitKind::Attach,
+                        reply,
+                    }),
                     Phase::Off | Phase::Stopped(_) => {
                         self.trading.reset();
                         self.trading.phase = Phase::Opening;
-                        self.trading.waiting.push(reply);
-                        self.sign_in(false, true);
+                        self.trading.waiting.push(TradingWaiter {
+                            owner: Owner::Local,
+                            kind: WaitKind::Attach,
+                            reply,
+                        });
+                        self.sign_in(false, true, None, prefetched);
                     }
                 }
             }
             Command::CloseTrading { done } => {
-                self.trading.close().await;
-                let _ = done.send(());
-            }
-            Command::RenewTrading { reply } => match self.trading.phase {
-                // Signed out first: the same login signing in again while
-                // it is still in is logged out by Rithmic.
-                Phase::Up(_) => {
-                    if let Some(plants) = self.trading.live.take() {
-                        plants.close(true).await;
+                self.local_trading_gen = None;
+                let was_opening = matches!(self.trading.phase, Phase::Opening);
+                let plants = self.trading.release_local();
+                let closing_half = !self.trading.has_holders();
+                if closing_half {
+                    self.trading_epoch.fetch_add(1, Ordering::AcqRel);
+                }
+                let stop = !self.data.has_holders() && !self.trading.has_holders() && self.end_connection_if_idle();
+                if stop {
+                    if let Some(plants) = plants {
+                        self.closing.spawn(plants.close(true));
                     }
+                    self.stop().await;
+                    let _ = done.send(());
+                    return true;
+                }
+                self.schedule_trading_close(plants, closing_half && was_opening, Some(done));
+            }
+            Command::PeerOpenTrading { peer_id, sink, reply } => {
+                if self.trading_evicted {
+                    let _ = reply.send(Err((Error::Refused(EVICTED.into()), true)));
+                    return false;
+                }
+                self.trading.peers.insert(peer_id, sink);
+                match self.trading.phase {
+                    Phase::Up(_) => {
+                        let _ = reply.send(Ok(()));
+                    }
+                    Phase::Down => {
+                        if let Some(sink) = self.trading.peers.get(&peer_id) {
+                            let _ = sink.pulses.send(PeerTradingNotice::Pulse(Pulse::Lost(Error::Connection(
+                                "the trading session is reconnecting".into(),
+                            ))));
+                        }
+                        let _ = reply.send(Ok(()));
+                    }
+                    Phase::Opening if self.trading.been_up => {
+                        // Host is actively reconnecting: tell the peer it is down
+                        // so if the retry fails it never falsely shows `Up`.
+                        if let Some(sink) = self.trading.peers.get(&peer_id) {
+                            let _ = sink.pulses.send(PeerTradingNotice::Pulse(Pulse::Lost(Error::Connection(
+                                "the trading session is reconnecting".into(),
+                            ))));
+                        }
+                        let _ = reply.send(Ok(()));
+                    }
+                    Phase::Opening => self.trading.waiting.push(TradingWaiter {
+                        owner: Owner::Peer(peer_id),
+                        kind: WaitKind::Attach,
+                        reply,
+                    }),
+                    Phase::Off | Phase::Stopped(_) => {
+                        self.trading.reset();
+                        self.trading.phase = Phase::Opening;
+                        self.trading.waiting.push(TradingWaiter {
+                            owner: Owner::Peer(peer_id),
+                            kind: WaitKind::Attach,
+                            reply,
+                        });
+                        self.sign_in(false, true, None, None);
+                    }
+                }
+            }
+            Command::PeerCloseTrading { peer_id } => {
+                let was_opening = matches!(self.trading.phase, Phase::Opening);
+                let plants = self.trading.release_peer(peer_id);
+                let closing_half = !self.trading.has_holders();
+                if closing_half {
+                    self.trading_epoch.fetch_add(1, Ordering::AcqRel);
+                }
+                let stop = !self.data.has_holders() && !self.trading.has_holders() && self.end_connection_if_idle();
+                if stop {
+                    if let Some(plants) = plants {
+                        self.closing.spawn(plants.close(true));
+                    }
+                    self.stop().await;
+                    return true;
+                }
+                self.schedule_trading_close(plants, closing_half && was_opening, None);
+            }
+            Command::RenewTrading { caller, reply } => match self.trading.phase {
+                // Signed out first (off the supervisor loop so live charts never
+                // stall during a relist): the same login signing in again while
+                // still signed in is logged out by Rithmic.
+                Phase::Up(_) => {
+                    #[cfg(unix)]
+                    if let Some(remote) = self.trading.live.as_ref().and_then(|p| p.remote_client()).cloned() {
+                        tokio::spawn(async move {
+                            let outcome = remote.relist().await.map_err(|err| (err, false));
+                            let _ = reply.send(outcome);
+                        });
+                        return false;
+                    }
+                    let old_plants = self.trading.live.take();
                     self.trading.phase = Phase::Opening;
-                    self.trading.renew();
-                    self.trading.waiting.push(reply);
-                    self.sign_in(false, true);
+                    self.trading.renew(caller);
+                    self.trading.waiting.push(TradingWaiter {
+                        owner: caller,
+                        kind: WaitKind::Renew,
+                        reply,
+                    });
+                    self.sign_in(false, true, old_plants, None);
                 }
                 // Signing in again already, which is as fresh.
-                Phase::Opening | Phase::Down => self.trading.waiting.push(reply),
+                Phase::Opening | Phase::Down => self.trading.waiting.push(TradingWaiter {
+                    owner: caller,
+                    kind: WaitKind::Renew,
+                    reply,
+                }),
                 Phase::Off | Phase::Stopped(_) => {
                     let _ = reply.send(Err((Error::Closed, false)));
                 }
             },
+            Command::BookMoved => {
+                self.trading.tell(Pulse::Moved);
+            }
             #[cfg(test)]
             Command::ForcedOut => self.evict(),
             #[cfg(test)]
             Command::Rolled(rolled) => {
-                if let Some((_, subscriptions)) = &mut self.data.live {
-                    self.data.watches.heard_roll(&rolled, subscriptions);
+                let resolved = match &mut self.data.live {
+                    Some((_, subscriptions)) => self.data.watches.heard_roll(&rolled, subscriptions),
+                    None => None,
+                };
+                if let Some((root, exchange, contract)) = resolved {
+                    self.data.notify_peers(PeerDataNotice::FrontMonth { root, exchange, contract });
                 }
+            }
+            #[cfg(test)]
+            Command::Trade(trade) => {
+                self.data.watches.trade(&trade);
             }
             Command::Sever => {
                 if let Some((plants, _)) = &self.data.live {
@@ -811,21 +1746,143 @@ impl Supervisor {
             }
             Command::Stop { .. } => unreachable!("the loop stops"),
         }
+        false
     }
 
-    /// Sign every half out, as the connection ends.
+    fn reap_finished(&mut self) {
+        while self.in_flight.try_join_next().is_some() {}
+        while self.closing.try_join_next().is_some() {}
+    }
+
+    /// Wait for any in-flight `open()` and `plants.close()` tasks to finish
+    /// (bounded so a silent gateway cannot hang shutdown), continuously
+    /// discarding newly completed `Round`s from `opened` so their carried
+    /// `OwnedMutexGuard`s are released immediately for any queued tasks.
+    async fn drain_background(&mut self) {
+        let _ = tokio::time::timeout(Duration::from_secs(4), async {
+            while !self.in_flight.is_empty() {
+                tokio::select! {
+                    round = self.opened.recv() => {
+                        if let Some(round) = round {
+                            round.discard().await;
+                        }
+                    }
+                    _ = self.in_flight.join_next() => {}
+                }
+            }
+        })
+        .await;
+        self.in_flight.abort_all();
+        while let Ok(round) = self.opened.try_recv() {
+            round.discard().await;
+        }
+        let _ = tokio::time::timeout(Duration::from_secs(4), async {
+            while self.closing.join_next().await.is_some() {}
+        })
+        .await;
+    }
+
+    /// Take this connection out of the registry when neither local nor remote
+    /// holders remain, synchronized with `Connection` lock ordering (`registry`
+    /// then `halves`).
+    fn end_connection_if_idle(&self) -> bool {
+        let Some(inner) = self.weak.upgrade() else {
+            return true;
+        };
+        let mut reg = registry();
+        let halves = inner.halves.lock().unwrap_or_else(|e| e.into_inner());
+        if halves.data.is_some() || halves.trading.is_some() {
+            return false;
+        }
+        inner.ended.store(true, Ordering::Release);
+        if let Some(connections) = reg.as_mut()
+            && connections.get(&inner.login).is_some_and(|held| Arc::ptr_eq(&held.inner, &inner))
+        {
+            connections.remove(&inner.login);
+        }
+        true
+    }
+
+    /// Release any held `HostClaim` off-thread, AFTER Rithmic sign-out.
+    async fn release_claim(&self) {
+        let old = {
+            let mut role = self.role.lock().await;
+            std::mem::replace(&mut *role, ShareRole::Unassigned)
+        };
+        if let ShareRole::Host(claim) = old {
+            claim.release().await;
+        }
+    }
+
+    /// If neither half is live, opening, or retrying — and we were not evicted
+    /// and have no attached peers — drop `HostClaim` so we do not squat on the
+    /// lock after an initial `NoLogin` or credential refusal.
+    async fn maybe_release_idle_claim(&self) {
+        if self.data_evicted
+            || self.trading_evicted
+            || !self.data.peers.is_empty()
+            || !self.trading.peers.is_empty()
+        {
+            return;
+        }
+        let active = |phase: &Phase| matches!(phase, Phase::Opening | Phase::Up(_) | Phase::Down);
+        if !active(&self.data.phase) && !active(&self.trading.phase) {
+            self.release_claim().await;
+        }
+    }
+
+    /// Sign every half out, drain all in-flight opens and closes, and ONLY THEN
+    /// release any shared-socket host lock so a newly-promoted peer never races
+    /// our logout or a late sign-in.
     async fn stop(&mut self) {
+        self.stopped.store(true, Ordering::Release);
         self.data.close().await;
         self.trading.close().await;
+        self.drain_background().await;
+        self.release_claim().await;
     }
 
     /// Start a round of signing in for the halves named, on a task of its
     /// own, so that what is already up goes on being served meanwhile.
-    fn sign_in(&self, data: bool, trading: bool) {
+    fn sign_in(
+        &mut self,
+        data: bool,
+        trading: bool,
+        close_before: Option<TradingPlants>,
+        prefetched: Option<Result<Login, Error>>,
+    ) {
         let source = self.source.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let (app, dial, rounds, login) = (self.app, self.dial.clone(), self.rounds.clone(), self.login.clone());
-        tokio::spawn(async move {
-            let round = open(app, &login, dial, source, data, trading).await;
+        let rounds = self.rounds.clone();
+        let my_data_epoch = self.data_epoch.load(Ordering::Acquire);
+        let my_trading_epoch = self.trading_epoch.load(Ordering::Acquire);
+        // Enqueue in the FIFO lock queue(s) synchronously on the supervisor
+        // before spawning (always data before trading) so Tokio's LIFO slot
+        // can never reorder an `Open*` ahead of a preceding `Close*`.
+        let data_permit = data.then(|| HalfPermit::enqueue(self.data_open_lock.clone()));
+        let trading_permit = trading.then(|| HalfPermit::enqueue(self.trading_open_lock.clone()));
+        let ctx = OpenCtx {
+            app: self.app,
+            login: self.login.clone(),
+            dial: self.dial.clone(),
+            source,
+            share: self.share.clone(),
+            role: self.role.clone(),
+            stopped: self.stopped.clone(),
+            expected_identity: self.identity.clone(),
+            data_epoch: self.data_epoch.clone(),
+            trading_epoch: self.trading_epoch.clone(),
+            my_data_epoch,
+            my_trading_epoch,
+            data_permit,
+            trading_permit,
+            weak: self.weak.clone(),
+            #[cfg(unix)]
+            book: self.book.clone(),
+            #[cfg(unix)]
+            accounts: self.accounts.clone(),
+        };
+        self.in_flight.spawn(async move {
+            let round = open(ctx, data, trading, close_before, prefetched).await;
             if let Err(mpsc::error::SendError(round)) = rounds.send(round) {
                 round.discard().await;
             }
@@ -843,7 +1900,7 @@ impl Supervisor {
             self.trading.phase = Phase::Opening;
         }
         if data || trading {
-            self.sign_in(data, trading);
+            self.sign_in(data, trading, None, None);
         }
     }
 
@@ -860,59 +1917,98 @@ impl Supervisor {
         }
     }
 
-    fn adopt(&mut self, round: Round) {
+    async fn adopt(&mut self, round: Round) {
+        self.reap_finished();
+        if round.identity_mismatch {
+            // `source` changed to a different `(system, user)` during a
+            // reconnect, peer open, or relist: never dial the new user under
+            // the old user's host lock or peer sockets. Reset everything and
+            // invalidate already-processed stale handles.
+            drop(round.data_guard);
+            drop(round.trading_guard);
+            self.perform_identity_reset(None, None).await;
+            return;
+        }
+        if let Some(id) = round.identity {
+            self.identity = Some(id);
+        }
         if let Some(outcome) = round.data {
-            self.adopt_data(outcome);
+            self.adopt_data(outcome, round.data_epoch, round.data_guard).await;
         }
         if let Some(outcome) = round.trading {
-            self.adopt_trading(outcome);
+            self.adopt_trading(outcome, round.trading_epoch, round.trading_guard).await;
         }
     }
 
-    fn adopt_data(&mut self, outcome: Result<DataPlants, Error>) {
-        if !matches!(self.data.phase, Phase::Opening) {
+    async fn adopt_data(
+        &mut self,
+        outcome: Result<DataPlants, Error>,
+        epoch: u64,
+        guard: Option<tokio::sync::OwnedMutexGuard<()>>,
+    ) {
+        if epoch != self.data_epoch.load(Ordering::Acquire) || !matches!(self.data.phase, Phase::Opening) {
             if let Ok(plants) = outcome {
-                tokio::spawn(plants.close(true));
+                self.closing.spawn(async move {
+                    let _guard = guard;
+                    plants.close(true).await;
+                });
             }
             return;
         }
+        drop(guard);
         match outcome {
             Ok(plants) => {
                 self.data.phase = Phase::Up(Instant::now());
-                self.data.up(plants, &self.login);
+                self.data.up(plants, &self.login, &self.commands);
             }
             Err(error @ (Error::Refused(_) | Error::NoLogin(_))) => {
                 self.data.phase = Phase::Stopped(error.clone());
-                self.data.watches.refuse(error);
+                self.data.watches.refuse(error.clone());
+                self.data.fail_waiting_peers(&error);
+                self.data.notify_peers(PeerDataNotice::Stopped(error));
+                self.maybe_release_idle_claim().await;
             }
             Err(error) => {
                 self.data.phase = Phase::Down;
-                self.data.watches.lose(error);
+                self.data.watches.lose(error.clone());
+                self.data.fail_waiting_peers(&error);
+                self.data.notify_peers(PeerDataNotice::Down(error));
                 self.later(false);
             }
         }
     }
 
-    fn adopt_trading(&mut self, outcome: Result<TradingPlants, Error>) {
-        if !matches!(self.trading.phase, Phase::Opening) {
+    async fn adopt_trading(
+        &mut self,
+        outcome: Result<TradingPlants, Error>,
+        epoch: u64,
+        guard: Option<tokio::sync::OwnedMutexGuard<()>>,
+    ) {
+        if epoch != self.trading_epoch.load(Ordering::Acquire) || !matches!(self.trading.phase, Phase::Opening) {
             if let Ok(plants) = outcome {
-                tokio::spawn(plants.close(true));
+                self.closing.spawn(async move {
+                    let _guard = guard;
+                    plants.close(true).await;
+                });
             }
             return;
         }
+        drop(guard);
         match outcome {
             Ok(plants) => {
                 self.trading.phase = Phase::Up(Instant::now());
-                self.trading.up(plants);
+                self.trading.up(plants, &self.login);
             }
             // Never up: the one who asked hears why, and it is closed.
             Err(error) if !self.trading.been_up => {
                 self.trading.phase = Phase::Off;
                 self.trading.fail(error, true);
+                self.maybe_release_idle_claim().await;
             }
             Err(error @ (Error::Refused(_) | Error::NoLogin(_))) => {
                 self.trading.phase = Phase::Stopped(error.clone());
                 self.trading.fail(error, false);
+                self.maybe_release_idle_claim().await;
             }
             Err(error) => {
                 self.trading.phase = Phase::Down;
@@ -924,16 +2020,17 @@ impl Supervisor {
 
     fn data_lost(&mut self, error: Error) {
         let Some((plants, _)) = self.data.live.take() else { return };
-        tokio::spawn(plants.close(false));
+        self.closing.spawn(plants.close(false));
         let stable = self.data.phase.stable();
         self.data.phase = Phase::Down;
-        self.data.watches.lose(error);
+        self.data.watches.lose(error.clone());
+        self.data.notify_peers(PeerDataNotice::Down(error));
         self.later(stable);
     }
 
     fn trading_lost(&mut self, error: Error) {
         let Some(plants) = self.trading.live.take() else { return };
-        tokio::spawn(plants.close(false));
+        self.closing.spawn(plants.close(false));
         let stable = self.trading.phase.stable();
         self.trading.phase = Phase::Down;
         self.trading.lose(error);
@@ -942,20 +2039,27 @@ impl Supervisor {
 
     /// Rithmic logged a half out, which it does when the same login signs
     /// in somewhere else. Both halves stop: signing straight back in would
-    /// log that one out in turn.
+    /// log that one out in turn. Keeps `HostClaim` held so peers do not
+    /// promote into a kick-fight.
     fn evict(&mut self) {
         let error = Error::Refused(EVICTED.into());
+        self.data_epoch.fetch_add(1, Ordering::AcqRel);
+        self.trading_epoch.fetch_add(1, Ordering::AcqRel);
+        self.data_evicted = true;
+        self.trading_evicted = true;
         self.retry = None;
         if !matches!(self.data.phase, Phase::Off) {
             if let Some((plants, _)) = self.data.live.take() {
-                tokio::spawn(plants.close(false));
+                self.closing.spawn(plants.close(false));
             }
             self.data.phase = Phase::Stopped(error.clone());
             self.data.watches.refuse(error.clone());
+            self.data.fail_waiting_peers(&error);
+            self.data.notify_peers(PeerDataNotice::Stopped(error.clone()));
         }
         if !matches!(self.trading.phase, Phase::Off) {
             if let Some(plants) = self.trading.live.take() {
-                tokio::spawn(plants.close(false));
+                self.closing.spawn(plants.close(false));
             }
             let never = !self.trading.been_up;
             self.trading.phase = if never { Phase::Off } else { Phase::Stopped(error.clone()) };
@@ -1064,6 +2168,11 @@ mod tests {
         ticker: Mutex<Option<broadcast::Sender<rithmic_rs::RithmicResponse>>>,
         orders: Mutex<Option<broadcast::Sender<rithmic_rs::RithmicResponse>>>,
         plant: client::tests::Fake,
+        desk: Arc<trading::FakeDesk>,
+        /// Optional error returned by `dial` on trading (for failed-attach tests).
+        fail_trading: Mutex<Option<Error>>,
+        /// Optional gate held during `dial` for data (tests close/reopen mid-dial).
+        data_dial_gate: Mutex<Option<Arc<Mutex<()>>>>,
         /// The accounts a trading sign-in lists.
         accounts: Mutex<Vec<trading::Account>>,
     }
@@ -1073,6 +2182,10 @@ mod tests {
     impl Gateway {
         pub(crate) fn dial(&self, data: bool, trading: bool) -> Dialled {
             let data = data.then(|| {
+                let gate = self.data_dial_gate.lock().unwrap().clone();
+                if let Some(gate) = gate {
+                    let _g = gate.lock().unwrap();
+                }
                 self.dialled.lock().unwrap().push("data");
                 let (ticker, updates) = broadcast::channel(64);
                 *self.ticker.lock().unwrap() = Some(ticker);
@@ -1080,9 +2193,12 @@ mod tests {
             });
             let trading = trading.then(|| {
                 self.dialled.lock().unwrap().push("trading");
+                if let Some(err) = self.fail_trading.lock().unwrap().clone() {
+                    return Err(err);
+                }
                 let (orders, updates) = broadcast::channel(64);
                 *self.orders.lock().unwrap() = Some(orders);
-                Ok(TradingPlants::fake(updates, self.accounts.lock().unwrap().clone()))
+                Ok(TradingPlants::fake(updates, self.accounts.lock().unwrap().clone(), self.desk.clone()))
             });
             (data, trading)
         }
@@ -1100,18 +2216,27 @@ mod tests {
 
     /// A connection to the gateway, and how many times it read the login.
     fn faked(gateway: &Arc<Gateway>) -> (Connection, Arc<AtomicU64>) {
+        faked_with_share(gateway, "trader", None)
+    }
+
+    fn faked_with_share(
+        gateway: &Arc<Gateway>,
+        user: &str,
+        share: Option<ShareDir>,
+    ) -> (Connection, Arc<AtomicU64>) {
         let reads = Arc::new(AtomicU64::new(0));
         let counted = reads.clone();
+        let user = user.to_string();
         let source: Source = Arc::new(move || {
             counted.fetch_add(1, Ordering::SeqCst);
             Ok(Login::Given(crate::Credentials {
-                user: "trader".into(),
+                user: user.clone(),
                 password: "secret".into(),
                 system: crate::TEST_SYSTEM.into(),
                 url: crate::TEST_URL.into(),
             }))
         });
-        (Connection::start(APP, "fake", source, Dial::Fake(gateway.clone())).unwrap(), reads)
+        (Connection::start(APP, "fake", source, Dial::Fake(gateway.clone()), share).unwrap(), reads)
     }
 
     fn next<T>(heard: &std::sync::mpsc::Receiver<T>) -> T {
@@ -1332,5 +2457,681 @@ mod tests {
             assert!(std::time::Instant::now() < deadline, "in time");
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    #[cfg(unix)]
+    fn temp_share_dir(tag: &str) -> (ShareDir, std::path::PathBuf) {
+        static SEQ: AtomicU64 = AtomicU64::new(1);
+        let n = SEQ.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("rithmic-share-test-{}-{tag}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        (ShareDir::custom(path.clone()), path)
+    }
+
+    #[cfg(unix)]
+    fn push_last_trade(conn: &Connection, symbol: &str, exchange: &str, price: f64, size: i32, ssboe: i32) {
+        let mut trade = rithmic_rs::rti::LastTrade::default();
+        trade.symbol = Some(symbol.into());
+        trade.exchange = Some(exchange.into());
+        trade.trade_price = Some(price);
+        trade.trade_size = Some(size);
+        trade.ssboe = Some(ssboe);
+        trade.usecs = Some(0);
+        conn.inner.commands.send(Command::Trade(trade)).unwrap();
+    }
+
+    /// Two connections sharing a socket dir for the same `(system, user)` elect
+    /// one host; the second attaches over the Unix domain socket without ever
+    /// dialling its own gateway, receives live trades, cached `Live::Last` for
+    /// late-joining watches, front-month rolls, and chunked history replays.
+    #[cfg(unix)]
+    #[test]
+    fn shared_socket_elects_one_host_and_serves_peer_data_without_second_dial() {
+        let (dir, dir_path) = temp_share_dir("data");
+        let host_gw = Arc::new(Gateway::default());
+        let peer_gw = Arc::new(Gateway::default());
+        *host_gw.plant.bars_reply.lock().unwrap() = vec![crate::Bar {
+            start: 1_700_000_000,
+            open: 5000.0,
+            high: 5005.0,
+            low: 4998.0,
+            close: 5002.0,
+            volume: 42,
+        }];
+        *host_gw.plant.trades_reply.lock().unwrap() = vec![crate::Trade {
+            at_nanos: 1_700_000_001_000_000_000,
+            price: 5002.25,
+            size: 3,
+            aggressor: Some(crate::Side::Buy),
+        }];
+
+        let (host, _) = faked_with_share(&host_gw, "shared-data-user", Some(dir.clone()));
+        let (peer, _) = faked_with_share(&peer_gw, "shared-data-user", Some(dir));
+
+        // Host opens data first and wins election.
+        let (host_tx, host_rx) = std::sync::mpsc::channel();
+        let host_watch = host.data().watch("ES", "CME", move |live| host_tx.send(live).unwrap());
+        assert_eq!(next(&host_rx), Live::Watching { contract: "ESZ6".into() });
+        assert_eq!(host_gw.dialled(), ["data"]);
+
+        // Peer opens data and attaches over the Unix socket; zero dials on peer_gw!
+        let (peer_tx, peer_rx) = std::sync::mpsc::channel();
+        let peer_watch = peer.data().watch("ES", "CME", move |live| peer_tx.send(live).unwrap());
+        assert_eq!(next(&peer_rx), Live::Watching { contract: "ESZ6".into() });
+        assert!(peer_gw.dialled().is_empty(), "peer must never dial Rithmic directly");
+
+        // Live trade pushed on host reaches both host and peer.
+        push_last_trade(&host, "ESZ6", "CME", 5010.25, 7, 1_700_000_010);
+        let h_live = next(&host_rx);
+        let p_live = next(&peer_rx);
+        assert!(matches!(h_live, Live::Trade(t) if t.price == 5010.25 && t.size == 7));
+        assert!(matches!(p_live, Live::Trade(t) if t.price == 5010.25 && t.size == 7));
+
+        // Late-joining watch on the peer gets Live::Watching AND cached Live::Last.
+        let (late_tx, late_rx) = std::sync::mpsc::channel();
+        let late_watch = peer.data().watch("ES", "CME", move |live| late_tx.send(live).unwrap());
+        assert_eq!(next(&late_rx), Live::Watching { contract: "ESZ6".into() });
+        assert!(matches!(next(&late_rx), Live::Last(t) if t.price == 5010.25 && t.size == 7));
+
+        // Chunked history and contract listing over the shared socket.
+        let bars = peer.data().bars("ESZ6", "CME", crate::Period::Minutes(1), 1_699_999_900, 1_700_000_100).unwrap();
+        assert_eq!(bars.len(), 1);
+        assert_eq!(bars[0].close, 5002.0);
+        let trades = peer.data().trades("ESZ6", "CME", 1_699_999_900, 1_700_000_100).unwrap();
+        assert_eq!(trades.len(), 1);
+        assert_eq!(trades[0].price, 5002.25);
+        let listed = peer.data().listed("ES", "CME").unwrap();
+        assert_eq!(listed, vec![("ESZ6".into(), (2026, 12, 18))]);
+
+        // Pushed front-month roll on host rolls both host and peer.
+        let mut rolled = rithmic_rs::rti::FrontMonthContractUpdate::default();
+        rolled.symbol = Some("ES".into());
+        rolled.exchange = Some("CME".into());
+        rolled.trading_symbol = Some("ESH7".into());
+        rolled.trading_exchange = Some("CME".into());
+        host.inner.commands.send(Command::Rolled(rolled)).unwrap();
+        assert_eq!(next(&host_rx), Live::Watching { contract: "ESH7".into() });
+        assert_eq!(next(&peer_rx), Live::Watching { contract: "ESH7".into() });
+        assert!(peer_gw.dialled().is_empty());
+
+        drop(late_watch);
+        drop(peer_watch);
+        drop(host_watch);
+        peer.quit();
+        host.quit();
+        let _ = std::fs::remove_dir_all(&dir_path);
+    }
+
+    /// Trading over the shared socket preserves each caller's CME Rule 576
+    /// `automated` flag in BOTH directions (manual host + automated peer, and
+    /// automated host + manual peer) and guarantees read-your-own-writes book
+    /// visibility on the peer immediately after `place`.
+    #[cfg(unix)]
+    #[test]
+    fn shared_socket_trading_preserves_automated_flag_both_ways_and_syncs_book() {
+        let (dir, dir_path) = temp_share_dir("trading");
+        let host_gw = Arc::new(Gateway::default());
+        let peer_gw = Arc::new(Gateway::default());
+        *host_gw.accounts.lock().unwrap() = vec![fake_account("ACCT-1")];
+
+        let (host, _) = faked_with_share(&host_gw, "shared-trade-user", Some(dir.clone()));
+        let (peer, _) = faked_with_share(&peer_gw, "shared-trade-user", Some(dir));
+
+        // Direction 1: Manual host + Automated peer.
+        let host_manual = host.trading(|_| {}).expect("host signed in");
+        let peer_auto = peer.trading(|_| {}).expect("peer attached").automated();
+        assert_eq!(numbers(&peer_auto), ["ACCT-1"]);
+        assert!(peer_gw.dialled().is_empty(), "peer did not dial trading directly");
+
+        let order = trading::Order {
+            account: "ACCT-1".into(),
+            contract: "ESZ6".into(),
+            exchange: "CME".into(),
+            side: crate::Side::Buy,
+            qty: 2,
+            kind: trading::Kind::Limit,
+            price: Some(5000.0),
+            tag: "peer-auto".into(),
+        };
+        let peer_basket = peer_auto.place(&order).expect("peer placed order");
+        // Read-your-own-writes: peer's book immediately contains its placed order!
+        assert!(
+            peer_auto.book().orders.iter().any(|o| o.basket_id == peer_basket),
+            "peer book must reflect placed order before place() returns"
+        );
+
+        let mut manual_order = order.clone();
+        manual_order.tag = "host-manual".into();
+        let _ = host_manual.place(&manual_order).expect("host placed order");
+
+        // Direction 2: Automated host + Manual peer.
+        let host_auto = host_manual.clone().automated();
+        let peer_manual = peer.trading(|_| {}).expect("peer manual handle");
+        let mut peer_manual_order = order.clone();
+        peer_manual_order.tag = "peer-manual".into();
+        let _ = peer_manual.place(&peer_manual_order).expect("peer manual placed");
+        let mut host_auto_order = order.clone();
+        host_auto_order.tag = "host-auto".into();
+        let _ = host_auto.place(&host_auto_order).expect("host auto placed");
+
+        let calls = host_gw.desk.calls.lock().unwrap().clone();
+        let flags: Vec<bool> = calls
+            .iter()
+            .map(|c| match c {
+                trading::FakeOrderCall::Place { automated, .. } => *automated,
+                _ => panic!("expected Place call"),
+            })
+            .collect();
+        assert_eq!(flags, [true, false, false, true], "CME Rule 576 automated flag preserved in both directions");
+        assert!(peer_gw.dialled().is_empty());
+
+        peer.quit();
+        host.quit();
+        let _ = std::fs::remove_dir_all(&dir_path);
+    }
+
+    /// Host closing its local half keeps the plants alive while a peer holds a
+    /// lease; reopening locally reuses the live plants without redialling; and
+    /// when the host exits (`quit()`), the peer promotes itself to host.
+    #[cfg(unix)]
+    #[test]
+    fn host_local_close_keeps_peer_alive_and_host_quit_promotes_peer() {
+        let (dir, dir_path) = temp_share_dir("lifecycle");
+        let host_gw = Arc::new(Gateway::default());
+        let peer_gw = Arc::new(Gateway::default());
+        *host_gw.accounts.lock().unwrap() = vec![fake_account("ACCT-1")];
+        *peer_gw.accounts.lock().unwrap() = vec![fake_account("ACCT-1")];
+
+        let (host, _) = faked_with_share(&host_gw, "lifecycle-user", Some(dir.clone()));
+        let (peer, _) = faked_with_share(&peer_gw, "lifecycle-user", Some(dir));
+
+        let (host_tx, host_rx) = std::sync::mpsc::channel();
+        let host_watch = host.data().watch("ES", "CME", move |live| host_tx.send(live).unwrap());
+        assert_eq!(next(&host_rx), Live::Watching { contract: "ESZ6".into() });
+
+        let (peer_tx, peer_rx) = std::sync::mpsc::channel();
+        let peer_watch = peer.data().watch("ES", "CME", move |live| peer_tx.send(live).unwrap());
+        assert_eq!(next(&peer_rx), Live::Watching { contract: "ESZ6".into() });
+        let (pulse_tx, pulse_rx) = std::sync::mpsc::channel();
+        let peer_trading = peer.trading(move |p| pulse_tx.send(p).unwrap()).expect("peer trading");
+        assert_eq!(host_gw.dialled(), ["data", "trading"]);
+        assert!(peer_gw.dialled().is_empty());
+
+        // Host closes its local data half -> local watch closes, peer keeps receiving live trades!
+        host.close_data();
+        assert_eq!(next(&host_rx), Live::Lost(Error::Closed));
+        push_last_trade(&host, "ESZ6", "CME", 5025.5, 4, 1_700_000_020);
+        assert!(matches!(next(&peer_rx), Live::Trade(t) if t.price == 5025.5));
+
+        // Host reopens local data -> reuses the already-live data plants (zero second dial!).
+        host.data().sign_in().expect("reused live data");
+        assert_eq!(host_gw.dialled(), ["data", "trading"]);
+
+        // Host quits (process exit) -> releases flock & socket -> peer promotes itself to Host!
+        drop(host_watch);
+        host.quit();
+
+        assert!(matches!(next(&peer_rx), Live::Lost(Error::Connection(_))));
+        assert!(matches!(next(&pulse_rx), Pulse::Lost(Error::Connection(_))));
+        assert_eq!(next(&peer_rx), Live::Watching { contract: "ESZ6".into() }, "peer promoted and resubscribed");
+        assert_eq!(next(&pulse_rx), Pulse::Back, "peer trading promoted and came back");
+        assert!(peer_trading.trouble().is_none());
+        assert_eq!(peer_gw.dialled().len(), 2, "peer dialled both halves once promoted");
+
+        drop(peer_watch);
+        peer.quit();
+        let _ = std::fs::remove_dir_all(&dir_path);
+    }
+
+    /// A forced logout (`EVICTED`) on the host stops both halves, keeps the
+    /// host lock held, and notifies peers — so peers stop instead of promoting
+    /// into a kick-fight.
+    #[cfg(unix)]
+    #[test]
+    fn forced_logout_on_host_stops_peer_without_kick_fight() {
+        let (dir, dir_path) = temp_share_dir("evict");
+        let host_gw = Arc::new(Gateway::default());
+        let peer_gw = Arc::new(Gateway::default());
+        *host_gw.accounts.lock().unwrap() = vec![fake_account("ACCT-1")];
+
+        let (host, _) = faked_with_share(&host_gw, "evict-user", Some(dir.clone()));
+        let (peer, _) = faked_with_share(&peer_gw, "evict-user", Some(dir));
+
+        let (host_tx, host_rx) = std::sync::mpsc::channel();
+        let _host_watch = host.data().watch("ES", "CME", move |live| host_tx.send(live).unwrap());
+        assert_eq!(next(&host_rx), Live::Watching { contract: "ESZ6".into() });
+        let _host_trading = host.trading(|_| {}).expect("host trading");
+
+        let (peer_tx, peer_rx) = std::sync::mpsc::channel();
+        let _peer_watch = peer.data().watch("ES", "CME", move |live| peer_tx.send(live).unwrap());
+        assert_eq!(next(&peer_rx), Live::Watching { contract: "ESZ6".into() });
+        let (pulse_tx, pulse_rx) = std::sync::mpsc::channel();
+        let peer_trading = peer.trading(move |p| pulse_tx.send(p).unwrap()).expect("peer trading");
+
+        // Rithmic forces host out.
+        host.inner.commands.send(Command::ForcedOut).unwrap();
+        let evicted = Error::Refused(EVICTED.into());
+        assert_eq!(next(&peer_rx), Live::Lost(evicted.clone()));
+        assert_eq!(next(&pulse_rx), Pulse::Lost(evicted.clone()));
+        assert_eq!(peer_trading.trouble(), Some(evicted));
+
+        // Wait past BACKOFF_FLOOR: neither host nor peer should redial!
+        std::thread::sleep(BACKOFF_FLOOR + Duration::from_millis(500));
+        assert_eq!(host_gw.dialled(), ["data", "trading"]);
+        assert!(peer_gw.dialled().is_empty(), "peer must NOT promote into a kick-fight after eviction");
+
+        peer.quit();
+        host.quit();
+        let _ = std::fs::remove_dir_all(&dir_path);
+    }
+
+    /// A host killed with `SIGKILL` leaves a stale `.sock` file behind, while
+    /// the OS kernel releases its `flock`; a peer immediately promotes to host,
+    /// cleans up the stale socket, and binds a fresh one.
+    #[cfg(unix)]
+    #[test]
+    fn host_sigkill_releases_flock_and_peer_promotes() {
+        const HELPER_ENV: &str = "RITHMIC_TEST_SIGKILL_HOST_DIR";
+        if let Ok(dir_str) = std::env::var(HELPER_ENV) {
+            // Child process role: claim host, open data, print READY, sleep until SIGKILL.
+            let dir = ShareDir::custom(std::path::PathBuf::from(dir_str));
+            let gw = Arc::new(Gateway::default());
+            let (host, _) = faked_with_share(&gw, "sigkill-user", Some(dir));
+            let (tx, rx) = std::sync::mpsc::channel();
+            let _w = host.data().watch("ES", "CME", move |live| tx.send(live).unwrap());
+            assert_eq!(next(&rx), Live::Watching { contract: "ESZ6".into() });
+            println!("HOST_READY");
+            use std::io::Write;
+            let _ = std::io::stdout().flush();
+            loop {
+                std::thread::sleep(Duration::from_secs(60));
+            }
+        }
+
+        let (dir, dir_path) = temp_share_dir("sigkill");
+        let exe = std::env::current_exe().unwrap();
+        let mut child = std::process::Command::new(exe)
+            .arg("--exact")
+            .arg("connection::tests::host_sigkill_releases_flock_and_peer_promotes")
+            .arg("--nocapture")
+            .env(HELPER_ENV, &dir_path)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn child host");
+
+        // Wait for child to announce HOST_READY.
+        let stdout = child.stdout.take().unwrap();
+        use std::io::BufRead;
+        let mut reader = std::io::BufReader::new(stdout);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            let n = reader.read_line(&mut line).unwrap();
+            assert!(n > 0, "child exited before HOST_READY");
+            if line.trim() == "HOST_READY" {
+                break;
+            }
+        }
+
+        // Parent attaches as peer over the real cross-process Unix domain socket!
+        let peer_gw = Arc::new(Gateway::default());
+        let (peer, _) = faked_with_share(&peer_gw, "sigkill-user", Some(dir));
+        let (peer_tx, peer_rx) = std::sync::mpsc::channel();
+        let peer_watch = peer.data().watch("ES", "CME", move |live| peer_tx.send(live).unwrap());
+        assert_eq!(next(&peer_rx), Live::Watching { contract: "ESZ6".into() });
+        assert!(peer_gw.dialled().is_empty(), "parent attached to child host over Unix socket");
+
+        // SIGKILL the child host — no Drop runs, stale .sock remains, OS releases flock.
+        child.kill().unwrap();
+        let _ = child.wait();
+
+        assert!(matches!(next(&peer_rx), Live::Lost(Error::Connection(_))));
+        assert_eq!(next(&peer_rx), Live::Watching { contract: "ESZ6".into() }, "parent promoted after SIGKILL");
+        assert_eq!(peer_gw.dialled(), ["data"]);
+
+        drop(peer_watch);
+        peer.quit();
+        let _ = std::fs::remove_dir_all(&dir_path);
+    }
+
+    /// A failed peer attach must remove the peer from `peers` and release an
+    /// otherwise idle `HostClaim` so another process can become host.
+    #[cfg(unix)]
+    #[test]
+    fn failed_peer_attach_does_not_leak_lease_and_releases_lock() {
+        let (dir, dir_path) = temp_share_dir("failed-attach");
+        let host_gw = Arc::new(Gateway::default());
+        *host_gw.fail_trading.lock().unwrap() = Some(Error::Refused("bad trading password".into()));
+        let peer_gw = Arc::new(Gateway::default());
+        *peer_gw.accounts.lock().unwrap() = vec![fake_account("ACCT-OK")];
+
+        let (host, _) = faked_with_share(&host_gw, "fail-attach-user", Some(dir.clone()));
+        let (peer, _) = faked_with_share(&peer_gw, "fail-attach-user", Some(dir.clone()));
+
+        // Host opens data so it wins the flock, while trading is configured to fail.
+        let (host_tx, host_rx) = std::sync::mpsc::channel();
+        let host_watch = host.data().watch("ES", "CME", move |live| host_tx.send(live).unwrap());
+        assert_eq!(next(&host_rx), Live::Watching { contract: "ESZ6".into() });
+
+        // Peer tries to open trading -> fails with Refused.
+        let err = peer.trading(|_| {}).err().expect("peer trading should fail");
+        assert!(matches!(err, Error::Refused(_)));
+
+        // Host now closes its local data half. Because the failed trading peer
+        // was cleaned up (NOT leaked in `trading.peers`), the host has zero
+        // holders left and shuts down + releases the lock!
+        drop(host_watch);
+        host.close_data();
+        eventually(|| host.inner.ended.load(Ordering::Acquire));
+
+        // Now a fresh process with working credentials immediately elects itself
+        // host and signs in to trading without being locked out.
+        let (fresh, _) = faked_with_share(&peer_gw, "fail-attach-user", Some(dir));
+        let fresh_trading = fresh.trading(|_| {}).expect("fresh host signed in");
+        assert_eq!(numbers(&fresh_trading), ["ACCT-OK"]);
+
+        peer.quit();
+        fresh.quit();
+        let _ = std::fs::remove_dir_all(&dir_path);
+    }
+
+    /// Changing the login's `(system, user)` identity on a host connection must
+    /// never reuse the old user's plants, even while a peer held a lease.
+    #[cfg(unix)]
+    #[test]
+    fn identity_change_on_host_never_reuses_old_users_plants() {
+        let (dir, dir_path) = temp_share_dir("id-change");
+        let host_gw = Arc::new(Gateway::default());
+        let peer_gw = Arc::new(Gateway::default());
+        *host_gw.accounts.lock().unwrap() = vec![fake_account("USER-A-ACCT")];
+
+        let current_user = Arc::new(Mutex::new("user-a".to_string()));
+        let u_clone = current_user.clone();
+        let source: Source = Arc::new(move || {
+            let user = u_clone.lock().unwrap().clone();
+            Ok(Login::Given(crate::Credentials {
+                user,
+                password: "secret".into(),
+                system: crate::TEST_SYSTEM.into(),
+                url: crate::TEST_URL.into(),
+            }))
+        });
+        let host = Connection::start(APP, "id-change", source, Dial::Fake(host_gw.clone()), Some(dir.clone())).unwrap();
+        let (peer, _) = faked_with_share(&peer_gw, "user-a", Some(dir));
+
+        let host_t1 = host.trading(|_| {}).expect("user-a trading");
+        assert_eq!(numbers(&host_t1), ["USER-A-ACCT"]);
+        let _peer_t = peer.trading(|_| {}).expect("peer on user-a");
+
+        // Local host closes trading (peer keeps user-a's plants alive), then
+        // credentials switch to user-b and host opens trading again.
+        host.close_trading();
+        *current_user.lock().unwrap() = "user-b".into();
+        *host_gw.accounts.lock().unwrap() = vec![fake_account("USER-B-ACCT")];
+
+        let host_t2 = host.trading(|_| {}).expect("user-b trading");
+        assert_eq!(numbers(&host_t2), ["USER-B-ACCT"], "must sign in fresh as user-b, never reuse user-a");
+        assert_eq!(host_gw.dialled(), ["trading", "trading"]);
+
+        peer.quit();
+        host.quit();
+        let _ = std::fs::remove_dir_all(&dir_path);
+    }
+
+    /// Overlapping `refresh()` calls from host and peer coalesce into a single
+    /// host refresh so concurrent refreshes never corrupt `positions_pushed`.
+    #[cfg(unix)]
+    #[test]
+    fn overlapping_host_and_peer_refreshes_coalesce_single_flight() {
+        let (dir, dir_path) = temp_share_dir("refresh-coalesce");
+        let host_gw = Arc::new(Gateway::default());
+        let peer_gw = Arc::new(Gateway::default());
+        *host_gw.accounts.lock().unwrap() = vec![fake_account("ACCT-1")];
+        *host_gw.desk.refresh_delay.lock().unwrap() = Some(Duration::from_millis(200));
+
+        let (host, _) = faked_with_share(&host_gw, "coalesce-user", Some(dir.clone()));
+        let (peer, _) = faked_with_share(&peer_gw, "coalesce-user", Some(dir));
+
+        let host_t = host.trading(|_| {}).expect("host trading");
+        let peer_t = peer.trading(|_| {}).expect("peer trading");
+
+        let h_clone = host_t.clone();
+        let p_clone = peer_t.clone();
+        let t1 = std::thread::spawn(move || h_clone.refresh());
+        std::thread::sleep(Duration::from_millis(40));
+        let t2 = std::thread::spawn(move || p_clone.refresh());
+
+        t1.join().unwrap().expect("host refresh ok");
+        t2.join().unwrap().expect("peer refresh ok");
+        assert_eq!(
+            host_gw.desk.refresh_count.load(Ordering::SeqCst),
+            1,
+            "overlapping host + peer refreshes must coalesce into one execution"
+        );
+
+        peer.quit();
+        host.quit();
+        let _ = std::fs::remove_dir_all(&dir_path);
+    }
+
+    /// Flooding the per-peer live trade queue (>4096 trades) drops ONLY live
+    /// trades and never discards reliable control events (`Rolled` / `Stopped`).
+    #[cfg(unix)]
+    #[test]
+    fn trade_flood_overflow_preserves_control_events() {
+        let (dir, dir_path) = temp_share_dir("flood");
+        let host_gw = Arc::new(Gateway::default());
+        let peer_gw = Arc::new(Gateway::default());
+
+        let (host, _) = faked_with_share(&host_gw, "flood-user", Some(dir.clone()));
+        let (peer, _) = faked_with_share(&peer_gw, "flood-user", Some(dir));
+
+        let (host_tx, host_rx) = std::sync::mpsc::channel();
+        let _hw = host.data().watch("ES", "CME", move |live| host_tx.send(live).unwrap());
+        assert_eq!(next(&host_rx), Live::Watching { contract: "ESZ6".into() });
+
+        let (peer_tx, peer_rx) = std::sync::mpsc::channel();
+        let _pw = peer.data().watch("ES", "CME", move |live| peer_tx.send(live).unwrap());
+        assert_eq!(next(&peer_rx), Live::Watching { contract: "ESZ6".into() });
+
+        // Burst 5000 trades (> LIVE_QUEUE_CAP = 4096), immediately followed by a
+        // reliable control event (`ForcedOut` -> `Stopped`).
+        for i in 0..5000 {
+            push_last_trade(&host, "ESZ6", "CME", 5000.0 + (i as f64) * 0.25, 1, 1_700_000_000 + i);
+        }
+        host.inner.commands.send(Command::ForcedOut).unwrap();
+
+        let evicted = Error::Refused(EVICTED.into());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut saw_evicted = false;
+        while Instant::now() < deadline {
+            match peer_rx.recv_timeout(Duration::from_millis(200)) {
+                Ok(Live::Lost(err)) if err == evicted => {
+                    saw_evicted = true;
+                    break;
+                }
+                Ok(_) => continue,
+                Err(_) => break,
+            }
+        }
+        assert!(saw_evicted, "control event `Stopped(EVICTED)` must survive trade queue overflow");
+
+        peer.quit();
+        host.quit();
+        let _ = std::fs::remove_dir_all(&dir_path);
+    }
+
+    /// Quitting while a sign-in is still in flight drains the in-flight open
+    /// and releases the lock cleanly so a peer can elect itself immediately.
+    #[cfg(unix)]
+    #[test]
+    fn quit_mid_sign_in_releases_lock_cleanly() {
+        let (dir, dir_path) = temp_share_dir("quit-mid-open");
+        let host_gw = Arc::new(Gateway::default());
+        let peer_gw = Arc::new(Gateway::default());
+
+        let gate = Arc::new(Mutex::new(()));
+        let hold = gate.lock().unwrap();
+        let gate_c = gate.clone();
+        let source: Source = Arc::new(move || {
+            let _g = gate_c.lock().unwrap();
+            Ok(Login::Given(crate::Credentials {
+                user: "mid-quit-user".into(),
+                password: "secret".into(),
+                system: crate::TEST_SYSTEM.into(),
+                url: crate::TEST_URL.into(),
+            }))
+        });
+        let host = Connection::start(APP, "mid-quit", source, Dial::Fake(host_gw.clone()), Some(dir.clone())).unwrap();
+        let _ = host.data(); // triggers async open(), currently blocked on `gate`
+        std::thread::sleep(Duration::from_millis(50));
+
+        // Release gate right as quit() begins so open() races with stop().
+        let quitter = std::thread::spawn(move || host.quit());
+        std::thread::sleep(Duration::from_millis(30));
+        drop(hold);
+        quitter.join().unwrap();
+
+        // Another connection can immediately become host with no stale lock.
+        let (peer, _) = faked_with_share(&peer_gw, "mid-quit-user", Some(dir));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _w = peer.data().watch("ES", "CME", move |live| tx.send(live).unwrap());
+        assert_eq!(next(&rx), Live::Watching { contract: "ESZ6".into() });
+        assert_eq!(peer_gw.dialled(), ["data"]);
+
+        peer.quit();
+        let _ = std::fs::remove_dir_all(&dir_path);
+    }
+
+    /// A failed relist (`RenewTrading`) on an already-attached peer must NOT
+    /// remove that peer from `peers`: the peer receives `Pulse::Lost`, stays
+    /// attached, and receives `Pulse::Back` + updated accounts once the host
+    /// recovers.
+    #[cfg(unix)]
+    #[test]
+    fn failed_peer_relist_keeps_peer_attached_and_recovers() {
+        let (dir, dir_path) = temp_share_dir("failed-relist");
+        let host_gw = Arc::new(Gateway::default());
+        let peer_gw = Arc::new(Gateway::default());
+        *host_gw.accounts.lock().unwrap() = vec![fake_account("ACCT-1")];
+
+        let (host, _) = faked_with_share(&host_gw, "relist-fail-user", Some(dir.clone()));
+        let (peer, _) = faked_with_share(&peer_gw, "relist-fail-user", Some(dir));
+
+        let _host_t = host.trading(|_| {}).expect("host trading");
+        let (pulse_tx, pulse_rx) = std::sync::mpsc::channel();
+        let peer_t = peer.trading(move |p| pulse_tx.send(p).unwrap()).expect("peer trading");
+        assert_eq!(numbers(&peer_t), ["ACCT-1"]);
+
+        // Make the next trading sign-in fail transiently, then trigger peer relist.
+        *host_gw.fail_trading.lock().unwrap() = Some(Error::Connection("transient relist error".into()));
+        let err = peer_t.relist().expect_err("relist should report transient failure");
+        assert!(matches!(err, Error::Connection(_)));
+        assert!(matches!(next(&pulse_rx), Pulse::Lost(Error::Connection(_))));
+
+        // Clear the transient failure: host reconnects on backoff and peer
+        // (still attached!) receives `Pulse::Back` and the newly opened account!
+        host_gw.accounts.lock().unwrap().push(fake_account("ACCT-2"));
+        *host_gw.fail_trading.lock().unwrap() = None;
+        assert_eq!(next(&pulse_rx), Pulse::Back, "peer stayed attached after failed relist and got Pulse::Back");
+        eventually(|| numbers(&peer_t) == ["ACCT-1", "ACCT-2"]);
+        assert!(peer_gw.dialled().is_empty());
+
+        peer.quit();
+        host.quit();
+        let _ = std::fs::remove_dir_all(&dir_path);
+    }
+
+    /// If `source` changes to a different `(system, user)` before an automatic
+    /// reconnect, the host MUST NOT dial user B while holding user A's lock and
+    /// serving user A's peers; instead it resets both halves and releases A's lock.
+    #[cfg(unix)]
+    #[test]
+    fn identity_change_during_reconnect_never_dials_under_old_host_lock() {
+        let (dir, dir_path) = temp_share_dir("id-reconnect");
+        let host_gw = Arc::new(Gateway::default());
+        let peer_gw = Arc::new(Gateway::default());
+        *host_gw.accounts.lock().unwrap() = vec![fake_account("USER-A")];
+
+        let current_user = Arc::new(Mutex::new("reconnect-user-a".to_string()));
+        let u_clone = current_user.clone();
+        let source: Source = Arc::new(move || {
+            let user = u_clone.lock().unwrap().clone();
+            Ok(Login::Given(crate::Credentials {
+                user,
+                password: "secret".into(),
+                system: crate::TEST_SYSTEM.into(),
+                url: crate::TEST_URL.into(),
+            }))
+        });
+        let host = Connection::start(APP, "id-recon", source, Dial::Fake(host_gw.clone()), Some(dir.clone())).unwrap();
+        let (peer, _) = faked_with_share(&peer_gw, "reconnect-user-a", Some(dir));
+
+        let host_t = host.trading(|_| {}).expect("user-a trading");
+        let (peer_tx, peer_rx) = std::sync::mpsc::channel();
+        let _peer_t = peer.trading(move |p| peer_tx.send(p).unwrap()).expect("peer on user-a");
+        assert_eq!(host_gw.dialled(), ["trading"]);
+
+        // Switch saved login to user-b, then simulate a network drop on host.
+        *current_user.lock().unwrap() = "reconnect-user-b".into();
+        *host_gw.accounts.lock().unwrap() = vec![fake_account("USER-B")];
+        host_gw.cut();
+
+        // Wait past BACKOFF_FLOOR: host must detect mismatch in `open()`, NOT
+        // dial user-b under user-a's lock, and invalidate stale user-a handles.
+        eventually(|| host_t.trouble() == Some(Error::Closed));
+        assert_eq!(host_gw.dialled(), ["trading"], "must not dial user-b under user-a's host lock");
+        // Peer loses connection to old host (and can now promote on user-a's released lock).
+        assert!(matches!(next(&peer_rx), Pulse::Lost(Error::Connection(_))));
+
+        peer.quit();
+        host.quit();
+        let _ = std::fs::remove_dir_all(&dir_path);
+    }
+
+    /// Closing and immediately reopening a half while its sign-in is still in
+    /// flight (with the other half keeping the connection alive) must wait for
+    /// the superseded round to finish and never dial twice concurrently or
+    /// adopt the superseded round.
+    #[cfg(unix)]
+    #[test]
+    fn close_and_reopen_during_in_flight_sign_in_never_overlaps() {
+        let (dir, dir_path) = temp_share_dir("reopen-mid-open");
+        let gw = Arc::new(Gateway::default());
+        *gw.accounts.lock().unwrap() = vec![fake_account("ACCT-1")];
+        let dial_gate = Arc::new(Mutex::new(()));
+        *gw.data_dial_gate.lock().unwrap() = Some(dial_gate.clone());
+
+        let (conn, _) = faked_with_share(&gw, "reopen-mid-user", Some(dir));
+        let _trading = conn.trading(|_| {}).expect("trading up");
+
+        // Block round 1 INSIDE `Gateway::dial` (holding `data_open_lock`), then
+        // call `close_data()` on another thread while round 1 is mid-dial!
+        let hold = dial_gate.lock().unwrap();
+        let first_data = conn.data();
+        std::thread::sleep(Duration::from_millis(60));
+
+        let conn_c = conn.clone();
+        let closer = std::thread::spawn(move || conn_c.close_data());
+        std::thread::sleep(Duration::from_millis(60));
+        // Clear gate so round 2 won't block, then release round 1 from dial.
+        *gw.data_dial_gate.lock().unwrap() = None;
+        drop(hold);
+        closer.join().unwrap();
+
+        // Round 1 finished dialling, saw its epoch was superseded, closed its
+        // own plants BEFORE releasing `data_open_lock`, and only then did
+        // `close_data()` return. Now round 2 opens cleanly without overlap!
+        assert_eq!(first_data.sign_in(), Err(Error::Closed));
+        let second_data = conn.data();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let _watch = second_data.watch("ES", "CME", move |live| tx.send(live).unwrap());
+        assert_eq!(next(&rx), Live::Watching { contract: "ESZ6".into() });
+        assert_eq!(gw.dialled(), ["trading", "data", "data"]);
+
+        conn.quit();
+        let _ = std::fs::remove_dir_all(&dir_path);
     }
 }

@@ -402,7 +402,11 @@ fn run() -> glib::ExitCode {
 
     // The arguments as typed, launch options included: these travel to
     // whichever process holds the window, and the flag is answered there.
-    app.run_with_args(&launch)
+    let exit = app.run_with_args(&launch);
+    if !app.is_remote() {
+        omacharts_engine::providers::quit();
+    }
+    exit
 }
 
 /// End this process, quietly, once nothing reads what it writes: a pipe

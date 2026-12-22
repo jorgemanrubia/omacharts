@@ -44,14 +44,20 @@ mod connection;
 pub mod keyring;
 mod login;
 mod sessions;
+mod share;
 mod systems;
 mod trading;
+
+use serde::{Deserialize, Serialize};
 
 pub use client::{
     choose_front_month_with, entitled_exchanges, on_entitlements, on_front_month, on_reference, price_limits, Client,
     Expiry, Reference, Watch,
 };
-pub use connection::{close, close_data, connection, feeding_login, open_data, open_data_or_any, running, shutdown, Connection, SIGN_OUT_WAIT};
+pub use connection::{
+    close, close_data, connection, feeding_login, open_data, open_data_or_any, quit, running, shutdown, Connection,
+    SIGN_OUT_WAIT,
+};
 pub use login::{Login, DEV_LOGIN};
 pub use sessions::{on_session, Session};
 pub use systems::systems;
@@ -102,7 +108,7 @@ impl std::fmt::Debug for Credentials {
 ///
 /// Built from what Rithmic said and from this crate's own sentences, never
 /// from a login: nothing here can carry a password.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Error {
     /// There is nothing to sign in with: no user saved, or no password for it
     /// in the keyring.
@@ -139,14 +145,14 @@ impl std::fmt::Display for Error {
 impl std::error::Error for Error {}
 
 /// How long each bar of a request lasts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Period {
     Minutes(u32),
     Days(u32),
 }
 
 /// One bar, as the history plant sends it.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Bar {
     /// When it opened, in unix seconds. A daily bar opens at midnight UTC of
     /// the trading date it is named for.
@@ -161,7 +167,7 @@ pub struct Bar {
 /// One minute of volume at price, as the history plant sends it: its bar,
 /// and for each price that traded the volume and trade count on each side.
 /// The arrays run side by side, one entry per price.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct LadderMinute {
     /// When it opened, in unix seconds.
     pub start: i64,
@@ -183,7 +189,7 @@ pub struct LadderMinute {
 }
 
 /// Which side started a trade.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Side {
     /// A buyer lifted the offer.
     Buy,
@@ -192,7 +198,7 @@ pub enum Side {
 }
 
 /// One trade on a watched contract.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Trade {
     pub price: f64,
     pub size: u64,
@@ -203,7 +209,7 @@ pub struct Trade {
 }
 
 /// What a watch hears, in the order the session hears it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Live {
     /// Trades on `contract` follow from here. Sent when the watch starts and
     /// again after every reconnect, and after trades were missed, so it is

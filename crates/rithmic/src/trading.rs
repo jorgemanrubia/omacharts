@@ -36,10 +36,12 @@ use rithmic_rs::{
     TimeInForce,
 };
 use rithmic_rs::FillHistoryRange;
-use tokio::sync::{broadcast, oneshot, watch};
+use serde::{Deserialize, Serialize};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 use crate::client::{self, config, error_of, signed_in, within};
-use crate::connection::{Connection, Inner, Opened, Phase};
+use crate::connection::{Command, Connection, Inner, Opened, Owner, Phase};
+use crate::share::{PeerTradingNotice, PeerTradingSink, RemoteTrading, RemoteTradingEvent};
 use crate::{App, Credentials, Error, Live, Side};
 
 /// How long one request may take.
@@ -50,7 +52,7 @@ const REQUEST: Duration = Duration::from_secs(15);
 const FRONT_PATIENCE: Duration = Duration::from_secs(45);
 
 /// One account inside a login, as the order plant lists it.
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Account {
     /// The account number, such as "951".
     pub id: String,
@@ -74,7 +76,7 @@ impl std::fmt::Debug for Account {
 
 /// How an order is priced. A stop is a stop-market: it becomes a market
 /// order when its price trades.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Kind {
     Market,
     Limit,
@@ -83,7 +85,7 @@ pub enum Kind {
 
 /// An order to place: `qty` of `contract` on `exchange`, for the account
 /// `account`, good for the day, entered by hand.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Order {
     pub account: String,
     pub contract: String,
@@ -98,7 +100,7 @@ pub struct Order {
 }
 
 /// Where an order stands, from what Rithmic last said of it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Status {
     /// Sent, and not yet working at the exchange.
     Pending,
@@ -121,7 +123,7 @@ impl Status {
 
 /// One order this session has heard of: placed here, placed elsewhere on
 /// the same account, or working when it signed in.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WorkingOrder {
     pub account: String,
     /// Rithmic's id for it, which cancelling names.
@@ -156,7 +158,7 @@ pub struct WorkingOrder {
 }
 
 /// Part or all of an order, filled.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Fill {
     /// The order it is part of.
     pub basket_id: String,
@@ -170,7 +172,7 @@ pub struct Fill {
 }
 
 /// What Rithmic's risk system holds an account to, from its RMS info.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Limits {
     /// How far the day may lose before the account stops trading.
     pub loss_limit: Option<f64>,
@@ -183,7 +185,7 @@ pub struct Limits {
 }
 
 /// A position in one contract, as the PnL plant pushed it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Position {
     pub account: String,
     pub contract: String,
@@ -197,7 +199,7 @@ pub struct Position {
 }
 
 /// An account's money, as the PnL plant pushed it.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct AccountPnl {
     pub account: String,
     pub balance: Option<f64>,
@@ -212,7 +214,7 @@ pub struct AccountPnl {
 }
 
 /// Everything a session knows of its accounts' trading.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Book {
     pub accounts: Vec<AccountPnl>,
     /// Only contracts held, flat ones left out.
@@ -303,6 +305,23 @@ impl State {
                 .collect(),
             refreshed: self.refreshed,
         }
+    }
+
+    /// Replace this state with a full [`Book`] snapshot pushed from a sharing host.
+    #[cfg(unix)]
+    pub(crate) fn replace_book(&mut self, book: Book) {
+        self.accounts = book.accounts;
+        self.positions = book.positions;
+        self.fills.clear();
+        let mut orders = book.orders;
+        orders.reverse();
+        for order in &mut orders {
+            for fill in std::mem::take(&mut order.fills) {
+                self.fill(fill);
+            }
+        }
+        self.orders = orders;
+        self.refreshed = book.refreshed;
     }
 
     /// Signed in again after a drop: what is still working, and what is
@@ -809,7 +828,7 @@ impl State {
 
 /// What the trading half tells whoever opened it, on the connection's
 /// thread.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Pulse {
     /// An order, position or balance moved: read the book again.
     Moved,
@@ -880,14 +899,52 @@ impl Desks {
 }
 
 #[derive(Clone)]
+pub(crate) enum TradingBackend {
+    Rithmic(Arc<Desks>),
+    #[cfg(unix)]
+    Remote(Arc<RemoteTrading>),
+    #[cfg(test)]
+    Fake(Arc<FakeDesk>),
+}
+
+#[derive(Clone)]
 pub(crate) enum Standing {
     Connecting,
-    /// Signed in. No desks only in a test, whose plants are fakes.
-    Up(Option<Arc<Desks>>),
+    /// Signed in.
+    Up(TradingBackend),
     /// Lost, and reconnecting by itself.
     Down(Error),
     /// Will not try again by itself.
     Stopped(Error),
+}
+
+#[cfg(test)]
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum FakeOrderCall {
+    Place { order: Order, automated: bool },
+    PlaceBracket { order: Order, targets: Vec<(u32, u32)>, stops: Vec<(u32, u32)>, automated: bool },
+    Cancel { account: String, basket: String, automated: bool },
+    Modify { account: String, basket: String, price: f64, automated: bool },
+    Link { account: String, baskets: Vec<String>, automated: bool },
+    CancelAll { account: String, automated: bool },
+    Flatten { account: String, contract: String, exchange: String, automated: bool },
+}
+
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct FakeDesk {
+    pub(crate) calls: Mutex<Vec<FakeOrderCall>>,
+    next_basket: std::sync::atomic::AtomicU64,
+    pub(crate) refresh_count: std::sync::atomic::AtomicUsize,
+    pub(crate) refresh_delay: Mutex<Option<Duration>>,
+}
+
+#[cfg(test)]
+impl FakeDesk {
+    fn mint(&self) -> String {
+        let n = self.next_basket.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        format!("FAKE-BASKET-{n}")
+    }
 }
 
 /// A login's trading: the order and PnL plants, lent by
@@ -918,10 +975,6 @@ impl Trading {
     /// Whether this handle tags orders as automated (`ManualOrAutoEntry::Auto`).
     pub fn is_automated(&self) -> bool {
         self.automated
-    }
-
-    fn entry_mode(&self) -> ManualOrAutoEntry {
-        entry_mode_of(self.automated)
     }
 
     /// The login's accounts, as the order plant listed them at the last
@@ -1012,67 +1065,26 @@ impl Trading {
         }
     }
 
-    /// The plants' handles, while the half is signed in.
+    /// The backend, while the half is signed in.
     ///
     /// Not signed in, nothing is sent, which is a refusal and not a request
     /// left unanswered: said as one.
-    fn desks(&self) -> Result<Arc<Desks>, Error> {
+    fn backend(&self) -> Result<TradingBackend, Error> {
         if let Some(trouble) = self.trouble() {
             return Err(Error::Rejected(trouble.to_string()));
         }
         match &*self.inner.trading.borrow() {
-            Standing::Up(Some(desks)) => Ok(desks.clone()),
+            Standing::Up(backend) => Ok(backend.clone()),
             _ => Err(Error::Rejected("the trading session is still signing in".into())),
         }
-    }
-
-    /// Run `request` on the order handle of `account`.
-    fn on_desk<T>(
-        &self,
-        account: &str,
-        request: impl AsyncFnOnce(&RithmicOrderPlantHandle) -> Result<T, Error>,
-    ) -> Result<T, Error> {
-        let desks = self.desks()?;
-        let desk = desks.desk(account).ok_or_else(|| Error::NotFound("such account on this login".into()))?;
-        self.inner.handle.block_on(request(&desk))
     }
 
     /// Place `order`, blocking until Rithmic has taken it, and return its
     /// basket id. Taken is not filled: what becomes of it arrives on the
     /// book. Never sent twice: a drop on the way is an error, not a retry.
     pub fn place(&self, order: &Order) -> Result<String, Error> {
-        let side = match order.side {
-            Side::Buy => OrderSide::Buy,
-            Side::Sell => OrderSide::Sell,
-        };
-        let built = RithmicOrder::new()
-            .symbol(&order.contract)
-            .exchange(&order.exchange)
-            .quantity(i32::try_from(order.qty).unwrap_or(1))
-            .transaction_type(side)
-            .duration(TimeInForce::Day)
-            .manual_or_auto(self.entry_mode())
-            .user_tag(&order.tag);
-        let built = match (order.kind, order.price) {
-            (Kind::Market, _) => built.price_type(OrderType::Market),
-            (Kind::Limit, Some(price)) => built.price_type(OrderType::Limit).price(price),
-            (Kind::Stop, Some(price)) => built.price_type(OrderType::StopMarket).trigger_price(price),
-            (_, None) => return Err(Error::Rejected("a limit or stop order needs a price".into())),
-        };
-        let built = built.build().map_err(error_of)?;
-        let replies = self.on_desk(&order.account, async |desk| within(REQUEST, desk.place_order(built)).await)?;
-        if let Some(error) = replies.iter().find_map(|reply| reply.error.clone()) {
-            return Err(error_of(error));
-        }
-        let basket = replies
-            .iter()
-            .find_map(|reply| match &reply.message {
-                RithmicMessage::ResponseNewOrder(placed) => placed.basket_id.clone().filter(|id| !id.is_empty()),
-                _ => None,
-            })
-            .ok_or_else(|| Error::Rejected("Rithmic took the order without naming it".into()))?;
-        self.inner.book.lock().unwrap_or_else(|e| e.into_inner()).placed(order, &basket, now());
-        Ok(basket)
+        let backend = self.backend()?;
+        self.inner.handle.block_on(backend_place(&self.inner, &backend, order, self.automated))
     }
 
     /// Place `order` as Rithmic's own bracket: the entry, and its targets
@@ -1087,72 +1099,19 @@ impl Trading {
         targets: &[(u32, u32)],
         stops: &[(u32, u32)],
     ) -> Result<String, Error> {
-        let side = match order.side {
-            Side::Buy => OrderSide::Buy,
-            Side::Sell => OrderSide::Sell,
-        };
-        let whole = |n: u32| i32::try_from(n).unwrap_or(i32::MAX);
-        let legs = |legs: &[(u32, u32)]| legs.iter().map(|(qty, ticks)| (whole(*qty), whole(*ticks))).collect::<Vec<_>>();
-        let mut built = RithmicBracketOrder::new()
-            .symbol(&order.contract)
-            .exchange(&order.exchange)
-            .quantity(i32::try_from(order.qty).unwrap_or(1))
-            .action(side)
-            .duration(TimeInForce::Day)
-            .manual_or_auto(self.entry_mode())
-            .localid(&order.tag);
-        built = match (order.kind, order.price) {
-            (Kind::Market, _) => built.price_type(OrderType::Market),
-            (Kind::Limit, Some(price)) => built.price_type(OrderType::Limit).price(price),
-            (Kind::Stop, Some(price)) => {
-                built.price_type(OrderType::StopMarket).trigger_price(price)
-            }
-            (_, None) => {
-                return Err(Error::Rejected(
-                    "a limit or stop order needs a price".into(),
-                ));
-            }
-        };
-        if !targets.is_empty() {
-            built = built.targets(legs(targets));
-        }
-        if !stops.is_empty() {
-            built = built.stops(legs(stops));
-        }
-        let built = built.build().map_err(error_of)?;
-        let replies = self.on_desk(&order.account, async |desk| {
-            within(REQUEST, desk.place_bracket_order(built)).await
-        })?;
-        if let Some(error) = replies.iter().find_map(|reply| reply.error.clone()) {
-            return Err(error_of(error));
-        }
-        let basket = replies
-            .iter()
-            .find_map(|reply| match &reply.message {
-                RithmicMessage::ResponseBracketOrder(placed) => {
-                    placed.basket_id.clone().filter(|id| !id.is_empty())
-                }
-                _ => None,
-            })
-            .ok_or_else(|| Error::Rejected("Rithmic took the bracket without naming it".into()))?;
+        let backend = self.backend()?;
         self.inner
-            .book
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .placed(order, &basket, now());
-        Ok(basket)
+            .handle
+            .block_on(backend_place_bracket(&self.inner, &backend, order, targets, stops, self.automated))
     }
 
     /// Cancel the order `basket` on `account`. What becomes of it arrives
     /// on the book.
     pub fn cancel(&self, account: &str, basket: &str) -> Result<(), Error> {
-        let cancel =
-            RithmicCancelOrder::new().id(basket).manual_or_auto(self.entry_mode()).build().map_err(error_of)?;
-        let replies = self.on_desk(account, async |desk| within(REQUEST, desk.cancel_order(cancel)).await)?;
-        match replies.iter().find_map(|reply| reply.error.clone()) {
-            Some(error) => Err(error_of(error)),
-            None => Ok(()),
-        }
+        let backend = self.backend()?;
+        self.inner
+            .handle
+            .block_on(backend_cancel(&backend, account, basket, self.automated))
     }
 
     /// Move the working order `basket` on `account` to `price`, blocking
@@ -1160,28 +1119,10 @@ impl Trading {
     /// everything else is carried over from what the book has of it. What
     /// becomes of it arrives on the book.
     pub fn modify(&self, account: &str, basket: &str, price: f64) -> Result<(), Error> {
-        self.desks()?;
-        let known = self.inner.book.lock().unwrap_or_else(|e| e.into_inner()).order_mut(basket).cloned();
-        let order = known
-            .filter(|order| order.status.working())
-            .ok_or_else(|| Error::NotFound("such working order".into()))?;
-        let modify = RithmicModifyOrder::new()
-            .id(basket)
-            .symbol(&order.contract)
-            .exchange(&order.exchange)
-            .quantity(i32::try_from(order.qty).unwrap_or(1))
-            .manual_or_auto(self.entry_mode());
-        let modify = match order.kind {
-            Kind::Limit => modify.price_type(OrderType::Limit).price(price),
-            Kind::Stop => modify.price_type(OrderType::StopMarket).trigger_price(price),
-            Kind::Market => return Err(Error::Rejected("a market order has no price to move".into())),
-        };
-        let modify = modify.build().map_err(error_of)?;
-        let replies = self.on_desk(account, async |desk| within(REQUEST, desk.modify_order(modify)).await)?;
-        match replies.iter().find_map(|reply| reply.error.clone()) {
-            Some(error) => Err(error_of(error)),
-            None => Ok(()),
-        }
+        let backend = self.backend()?;
+        self.inner
+            .handle
+            .block_on(backend_modify(&self.inner, &backend, account, basket, price, self.automated))
     }
 
     /// Link working orders on `account` into one group, held on Rithmic's
@@ -1189,34 +1130,27 @@ impl Trading {
     /// rest. A stop and a target on one position, so that whichever goes
     /// first takes the other with it.
     pub fn link(&self, account: &str, baskets: &[String]) -> Result<(), Error> {
-        let link = RithmicLinkOrders::new().basket_ids(baskets.iter().cloned()).build().map_err(error_of)?;
-        let reply = self.on_desk(account, async |desk| within(REQUEST, desk.link_orders(link)).await)?;
-        match reply.error {
-            Some(error) => Err(error_of(error)),
-            None => Ok(()),
-        }
+        let backend = self.backend()?;
+        self.inner
+            .handle
+            .block_on(backend_link(&backend, account, baskets, self.automated))
     }
 
     /// Cancel every working order on `account`.
     pub fn cancel_all(&self, account: &str) -> Result<(), Error> {
-        let cancel = RithmicCancelAllOrders::new().manual_or_auto(self.entry_mode()).build().map_err(error_of)?;
-        self.on_desk(account, async |desk| within(REQUEST, desk.cancel_all_orders(cancel)).await).map(|_| ())
+        let backend = self.backend()?;
+        self.inner
+            .handle
+            .block_on(backend_cancel_all(&backend, account, self.automated))
     }
 
     /// Close `account`'s position in `contract`: one request, and Rithmic
     /// places the closing order itself.
     pub fn flatten(&self, account: &str, contract: &str, exchange: &str) -> Result<(), Error> {
-        let exit = RithmicExitPosition::new()
-            .symbol(contract)
-            .exchange(exchange)
-            .manual_or_auto(self.entry_mode())
-            .build()
-            .map_err(error_of)?;
-        let replies = self.on_desk(account, async |desk| within(REQUEST, desk.exit_position(exit)).await)?;
-        match replies.iter().find_map(|reply| reply.error.clone()) {
-            Some(error) => Err(error_of(error)),
-            None => Ok(()),
-        }
+        let backend = self.backend()?;
+        self.inner
+            .handle
+            .block_on(backend_flatten(&backend, account, contract, exchange, self.automated))
     }
 
     /// Ask the order plant again for the login's accounts, as signing in
@@ -1230,20 +1164,13 @@ impl Trading {
     /// it is back. With nothing new, nothing signs out. What the accounts
     /// hold is [`Trading::refresh`]'s.
     pub fn relist(&self) -> Result<(), Error> {
-        let desks = self.desks()?;
-        let listed = self.inner.handle.block_on(async {
-            let listed = within(REQUEST, desks.order.get_account_list()).await?;
-            accounts_of(&listed)
-        })?;
-        if opened_since(&listed, &self.accounts()) {
-            return self.renew();
-        }
-        *self.inner.accounts.lock().unwrap_or_else(|e| e.into_inner()) = listed;
-        Ok(())
+        let backend = self.backend()?;
+        self.inner.handle.block_on(backend_relist(&self.inner, &backend, Owner::Local))
     }
 
     /// Sign the trading half out of its plants and back in, and wait until
     /// it is: see [`Trading::relist`].
+    #[cfg(test)]
     pub(crate) fn renew(&self) -> Result<(), Error> {
         Connection::of(self.inner.clone()).renew_trading(self.generation)
     }
@@ -1260,81 +1187,16 @@ impl Trading {
     /// snapshot does not, what is held is worked out from today's fills,
     /// and the balance stays unknown until the first push.
     pub fn refresh(&self) -> Result<(), Error> {
-        let desks = self.desks()?;
-        let accounts = self.accounts();
-        self.inner.book.lock().unwrap_or_else(|e| e.into_inner()).refreshing();
-        let book = self.inner.book.clone();
-        let started = Instant::now();
-        self.inner.handle.block_on(async {
-            let dates = match within(REQUEST, desks.order.show_order_history_dates()).await {
-                Ok(replies) => today_of(&replies),
-                Err(_) => Vec::new(),
-            };
-            let (from, to) = today_window();
-            for account in &accounts {
-                let Some(desk) = desks.desk(&account.id) else { continue };
-                within(REQUEST, desk.show_orders()).await?;
-                for date in &dates {
-                    let _ = within(REQUEST, desk.show_order_history_summary(date)).await;
-                }
-                if let Ok(replies) = within(REQUEST, desk.show_fill_history(FillHistoryRange::ssboe(from, to), None)).await {
-                    let mut state = book.lock().unwrap_or_else(|e| e.into_inner());
-                    for fill in replies.iter().filter_map(|reply| match &reply.message {
-                        RithmicMessage::ResponseShowFillHistory(fill) => Some(fill),
-                        _ => None,
-                    }) {
-                        state.history_fill(fill);
-                    }
-                }
-                if let Some(pnl) = desks.pnl_desk(&account.id) {
-                    let _ = within(REQUEST, pnl.get_pnl_position_snapshot()).await;
-                }
-            }
-            if let Ok(replies) = within(REQUEST, desks.order.get_account_rms_info()).await {
-                let mut state = book.lock().unwrap_or_else(|e| e.into_inner());
-                for info in replies.iter().filter_map(|reply| match &reply.message {
-                    RithmicMessage::ResponseAccountRmsInfo(info) => Some(info),
-                    _ => None,
-                }) {
-                    if let Some(account) = info.account_id.as_deref().filter(|id| !id.is_empty()) {
-                        state.limits(account, limits_of(info));
-                    }
-                }
-            }
-            Ok::<(), Error>(())
-        })?;
-        // What the requests set off arrives after their answers: wait for
-        // the plants to go quiet, a little at most.
-        loop {
-            let heard = book.lock().unwrap_or_else(|e| e.into_inner()).heard.unwrap_or(started);
-            let quiet = heard.max(started) + SETTLE;
-            let now = Instant::now();
-            if now >= quiet || now >= started + SETTLE_AT_MOST {
-                break;
-            }
-            std::thread::sleep(quiet.min(started + SETTLE_AT_MOST) - now);
-        }
-        book.lock().unwrap_or_else(|e| e.into_inner()).refreshed();
-        Ok(())
+        let backend = self.backend()?;
+        self.inner.handle.block_on(backend_refresh(&self.inner, &backend))
     }
 
     /// The orders on `account` that filled between `from` and `to`, unix
     /// seconds, each with its fills, oldest first: what Rithmic's fill
     /// history says. Nothing of it goes into the book.
     pub fn history(&self, account: &str, from: i64, to: i64) -> Result<Vec<WorkingOrder>, Error> {
-        let clamp = |at: i64| i32::try_from(at).unwrap_or(if at < 0 { 0 } else { i32::MAX });
-        let range = FillHistoryRange::ssboe(clamp(from), clamp(to));
-        let replies = self.on_desk(account, async |desk| within(REQUEST, desk.show_fill_history(range, None)).await)?;
-        let mut state = State::default();
-        for fill in replies.iter().filter_map(|reply| match &reply.message {
-            RithmicMessage::ResponseShowFillHistory(fill) => Some(fill),
-            _ => None,
-        }) {
-            state.history_fill(fill);
-        }
-        let mut orders = state.book().orders;
-        orders.reverse();
-        Ok(orders)
+        let backend = self.backend()?;
+        self.inner.handle.block_on(backend_history(&backend, account, from, to))
     }
 
     /// Sign out of both plants, waiting a few seconds at most. The data
@@ -1351,6 +1213,619 @@ impl Trading {
     }
 }
 
+#[cfg(unix)]
+fn host_backend(inner: &Inner) -> Result<TradingBackend, Error> {
+    match &*inner.trading.borrow() {
+        Standing::Up(backend) => Ok(backend.clone()),
+        Standing::Down(err) | Standing::Stopped(err) => Err(Error::Rejected(err.to_string())),
+        Standing::Connecting => Err(Error::Rejected("the trading session is still signing in".into())),
+    }
+}
+
+async fn backend_place(inner: &Inner, backend: &TradingBackend, order: &Order, automated: bool) -> Result<String, Error> {
+    match backend {
+        TradingBackend::Rithmic(desks) => {
+            let desk = desks
+                .desk(&order.account)
+                .ok_or_else(|| Error::NotFound("such account on this login".into()))?;
+            let side = match order.side {
+                Side::Buy => OrderSide::Buy,
+                Side::Sell => OrderSide::Sell,
+            };
+            let built = RithmicOrder::new()
+                .symbol(&order.contract)
+                .exchange(&order.exchange)
+                .quantity(i32::try_from(order.qty).unwrap_or(1))
+                .transaction_type(side)
+                .duration(TimeInForce::Day)
+                .manual_or_auto(entry_mode_of(automated))
+                .user_tag(&order.tag);
+            let built = match (order.kind, order.price) {
+                (Kind::Market, _) => built.price_type(OrderType::Market),
+                (Kind::Limit, Some(price)) => built.price_type(OrderType::Limit).price(price),
+                (Kind::Stop, Some(price)) => built.price_type(OrderType::StopMarket).trigger_price(price),
+                (_, None) => return Err(Error::Rejected("a limit or stop order needs a price".into())),
+            };
+            let built = built.build().map_err(error_of)?;
+            let replies = within(REQUEST, desk.place_order(built)).await?;
+            if let Some(error) = replies.iter().find_map(|reply| reply.error.clone()) {
+                return Err(error_of(error));
+            }
+            let basket = replies
+                .iter()
+                .find_map(|reply| match &reply.message {
+                    RithmicMessage::ResponseNewOrder(placed) => placed.basket_id.clone().filter(|id| !id.is_empty()),
+                    _ => None,
+                })
+                .ok_or_else(|| Error::Rejected("Rithmic took the order without naming it".into()))?;
+            inner.book.lock().unwrap_or_else(|e| e.into_inner()).placed(order, &basket, now());
+            let _ = inner.commands.send(Command::BookMoved);
+            Ok(basket)
+        }
+        #[cfg(unix)]
+        TradingBackend::Remote(remote) => remote.place(order, automated).await,
+        #[cfg(test)]
+        TradingBackend::Fake(fake) => {
+            fake.calls
+                .lock()
+                .unwrap()
+                .push(FakeOrderCall::Place { order: order.clone(), automated });
+            let basket = fake.mint();
+            inner.book.lock().unwrap_or_else(|e| e.into_inner()).placed(order, &basket, now());
+            let _ = inner.commands.send(Command::BookMoved);
+            Ok(basket)
+        }
+    }
+}
+
+async fn backend_place_bracket(
+    inner: &Inner,
+    backend: &TradingBackend,
+    order: &Order,
+    targets: &[(u32, u32)],
+    stops: &[(u32, u32)],
+    automated: bool,
+) -> Result<String, Error> {
+    match backend {
+        TradingBackend::Rithmic(desks) => {
+            let desk = desks
+                .desk(&order.account)
+                .ok_or_else(|| Error::NotFound("such account on this login".into()))?;
+            let side = match order.side {
+                Side::Buy => OrderSide::Buy,
+                Side::Sell => OrderSide::Sell,
+            };
+            let whole = |n: u32| i32::try_from(n).unwrap_or(i32::MAX);
+            let legs =
+                |legs: &[(u32, u32)]| legs.iter().map(|(qty, ticks)| (whole(*qty), whole(*ticks))).collect::<Vec<_>>();
+            let mut built = RithmicBracketOrder::new()
+                .symbol(&order.contract)
+                .exchange(&order.exchange)
+                .quantity(i32::try_from(order.qty).unwrap_or(1))
+                .action(side)
+                .duration(TimeInForce::Day)
+                .manual_or_auto(entry_mode_of(automated))
+                .localid(&order.tag);
+            built = match (order.kind, order.price) {
+                (Kind::Market, _) => built.price_type(OrderType::Market),
+                (Kind::Limit, Some(price)) => built.price_type(OrderType::Limit).price(price),
+                (Kind::Stop, Some(price)) => built.price_type(OrderType::StopMarket).trigger_price(price),
+                (_, None) => return Err(Error::Rejected("a limit or stop order needs a price".into())),
+            };
+            if !targets.is_empty() {
+                built = built.targets(legs(targets));
+            }
+            if !stops.is_empty() {
+                built = built.stops(legs(stops));
+            }
+            let built = built.build().map_err(error_of)?;
+            let replies = within(REQUEST, desk.place_bracket_order(built)).await?;
+            if let Some(error) = replies.iter().find_map(|reply| reply.error.clone()) {
+                return Err(error_of(error));
+            }
+            let basket = replies
+                .iter()
+                .find_map(|reply| match &reply.message {
+                    RithmicMessage::ResponseBracketOrder(placed) => {
+                        placed.basket_id.clone().filter(|id| !id.is_empty())
+                    }
+                    _ => None,
+                })
+                .ok_or_else(|| Error::Rejected("Rithmic took the bracket without naming it".into()))?;
+            inner.book.lock().unwrap_or_else(|e| e.into_inner()).placed(order, &basket, now());
+            let _ = inner.commands.send(Command::BookMoved);
+            Ok(basket)
+        }
+        #[cfg(unix)]
+        TradingBackend::Remote(remote) => remote.place_bracket(order, targets, stops, automated).await,
+        #[cfg(test)]
+        TradingBackend::Fake(fake) => {
+            fake.calls.lock().unwrap().push(FakeOrderCall::PlaceBracket {
+                order: order.clone(),
+                targets: targets.to_vec(),
+                stops: stops.to_vec(),
+                automated,
+            });
+            let basket = fake.mint();
+            inner.book.lock().unwrap_or_else(|e| e.into_inner()).placed(order, &basket, now());
+            let _ = inner.commands.send(Command::BookMoved);
+            Ok(basket)
+        }
+    }
+}
+
+async fn backend_cancel(backend: &TradingBackend, account: &str, basket: &str, automated: bool) -> Result<(), Error> {
+    match backend {
+        TradingBackend::Rithmic(desks) => {
+            let desk = desks.desk(account).ok_or_else(|| Error::NotFound("such account on this login".into()))?;
+            let cancel =
+                RithmicCancelOrder::new().id(basket).manual_or_auto(entry_mode_of(automated)).build().map_err(error_of)?;
+            let replies = within(REQUEST, desk.cancel_order(cancel)).await?;
+            match replies.iter().find_map(|reply| reply.error.clone()) {
+                Some(error) => Err(error_of(error)),
+                None => Ok(()),
+            }
+        }
+        #[cfg(unix)]
+        TradingBackend::Remote(remote) => remote.cancel(account, basket, automated).await,
+        #[cfg(test)]
+        TradingBackend::Fake(fake) => {
+            fake.calls.lock().unwrap().push(FakeOrderCall::Cancel {
+                account: account.to_string(),
+                basket: basket.to_string(),
+                automated,
+            });
+            Ok(())
+        }
+    }
+}
+
+async fn backend_modify(
+    inner: &Inner,
+    backend: &TradingBackend,
+    account: &str,
+    basket: &str,
+    price: f64,
+    automated: bool,
+) -> Result<(), Error> {
+    match backend {
+        TradingBackend::Rithmic(desks) => {
+            let desk = desks.desk(account).ok_or_else(|| Error::NotFound("such account on this login".into()))?;
+            let known = inner.book.lock().unwrap_or_else(|e| e.into_inner()).order_mut(basket).cloned();
+            let order = known
+                .filter(|order| order.status.working())
+                .ok_or_else(|| Error::NotFound("such working order".into()))?;
+            let modify = RithmicModifyOrder::new()
+                .id(basket)
+                .symbol(&order.contract)
+                .exchange(&order.exchange)
+                .quantity(i32::try_from(order.qty).unwrap_or(1))
+                .manual_or_auto(entry_mode_of(automated));
+            let modify = match order.kind {
+                Kind::Limit => modify.price_type(OrderType::Limit).price(price),
+                Kind::Stop => modify.price_type(OrderType::StopMarket).trigger_price(price),
+                Kind::Market => return Err(Error::Rejected("a market order has no price to move".into())),
+            };
+            let modify = modify.build().map_err(error_of)?;
+            let replies = within(REQUEST, desk.modify_order(modify)).await?;
+            match replies.iter().find_map(|reply| reply.error.clone()) {
+                Some(error) => Err(error_of(error)),
+                None => Ok(()),
+            }
+        }
+        #[cfg(unix)]
+        TradingBackend::Remote(remote) => remote.modify(account, basket, price, automated).await,
+        #[cfg(test)]
+        TradingBackend::Fake(fake) => {
+            fake.calls.lock().unwrap().push(FakeOrderCall::Modify {
+                account: account.to_string(),
+                basket: basket.to_string(),
+                price,
+                automated,
+            });
+            Ok(())
+        }
+    }
+}
+
+async fn backend_link(
+    backend: &TradingBackend,
+    account: &str,
+    baskets: &[String],
+    automated: bool,
+) -> Result<(), Error> {
+    match backend {
+        TradingBackend::Rithmic(desks) => {
+            let _ = automated;
+            let desk = desks.desk(account).ok_or_else(|| Error::NotFound("such account on this login".into()))?;
+            let link = RithmicLinkOrders::new().basket_ids(baskets.iter().cloned()).build().map_err(error_of)?;
+            let reply = within(REQUEST, desk.link_orders(link)).await?;
+            match reply.error {
+                Some(error) => Err(error_of(error)),
+                None => Ok(()),
+            }
+        }
+        #[cfg(unix)]
+        TradingBackend::Remote(remote) => remote.link(account, baskets, automated).await,
+        #[cfg(test)]
+        TradingBackend::Fake(fake) => {
+            fake.calls.lock().unwrap().push(FakeOrderCall::Link {
+                account: account.to_string(),
+                baskets: baskets.to_vec(),
+                automated,
+            });
+            Ok(())
+        }
+    }
+}
+
+async fn backend_cancel_all(backend: &TradingBackend, account: &str, automated: bool) -> Result<(), Error> {
+    match backend {
+        TradingBackend::Rithmic(desks) => {
+            let desk = desks.desk(account).ok_or_else(|| Error::NotFound("such account on this login".into()))?;
+            let cancel = RithmicCancelAllOrders::new()
+                .manual_or_auto(entry_mode_of(automated))
+                .build()
+                .map_err(error_of)?;
+            within(REQUEST, desk.cancel_all_orders(cancel)).await.map(|_| ())
+        }
+        #[cfg(unix)]
+        TradingBackend::Remote(remote) => remote.cancel_all(account, automated).await,
+        #[cfg(test)]
+        TradingBackend::Fake(fake) => {
+            fake.calls.lock().unwrap().push(FakeOrderCall::CancelAll {
+                account: account.to_string(),
+                automated,
+            });
+            Ok(())
+        }
+    }
+}
+
+async fn backend_flatten(
+    backend: &TradingBackend,
+    account: &str,
+    contract: &str,
+    exchange: &str,
+    automated: bool,
+) -> Result<(), Error> {
+    match backend {
+        TradingBackend::Rithmic(desks) => {
+            let desk = desks.desk(account).ok_or_else(|| Error::NotFound("such account on this login".into()))?;
+            let exit = RithmicExitPosition::new()
+                .symbol(contract)
+                .exchange(exchange)
+                .manual_or_auto(entry_mode_of(automated))
+                .build()
+                .map_err(error_of)?;
+            let replies = within(REQUEST, desk.exit_position(exit)).await?;
+            match replies.iter().find_map(|reply| reply.error.clone()) {
+                Some(error) => Err(error_of(error)),
+                None => Ok(()),
+            }
+        }
+        #[cfg(unix)]
+        TradingBackend::Remote(remote) => remote.flatten(account, contract, exchange, automated).await,
+        #[cfg(test)]
+        TradingBackend::Fake(fake) => {
+            fake.calls.lock().unwrap().push(FakeOrderCall::Flatten {
+                account: account.to_string(),
+                contract: contract.to_string(),
+                exchange: exchange.to_string(),
+                automated,
+            });
+            Ok(())
+        }
+    }
+}
+
+async fn backend_relist(inner: &Inner, backend: &TradingBackend, caller: Owner) -> Result<(), Error> {
+    match backend {
+        TradingBackend::Rithmic(desks) => {
+            let listed = within(REQUEST, desks.order.get_account_list()).await?;
+            let listed = accounts_of(&listed)?;
+            let known = inner.accounts.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            if opened_since(&listed, &known) {
+                let (reply, answer) = oneshot::channel();
+                inner.commands.send(Command::RenewTrading { caller, reply }).map_err(|_| Error::Closed)?;
+                return answer.await.unwrap_or(Err((Error::Closed, true))).map_err(|(error, _)| error);
+            }
+            *inner.accounts.lock().unwrap_or_else(|e| e.into_inner()) = listed;
+            Ok(())
+        }
+        #[cfg(unix)]
+        TradingBackend::Remote(remote) => remote.relist().await,
+        #[cfg(test)]
+        TradingBackend::Fake(_) => {
+            let (reply, answer) = oneshot::channel();
+            inner.commands.send(Command::RenewTrading { caller, reply }).map_err(|_| Error::Closed)?;
+            answer.await.unwrap_or(Err((Error::Closed, true))).map_err(|(error, _)| error)
+        }
+    }
+}
+
+/// Coalesces concurrent trading refreshes on a host so two processes (e.g.
+/// host and peer both reacting to `Pulse::Back`) never overlap and clear each
+/// other's `positions_pushed` flag.
+pub(crate) struct RefreshFlight {
+    done: tokio::sync::Notify,
+    result: Mutex<Option<Result<(), Error>>>,
+}
+
+impl RefreshFlight {
+    fn new() -> Self {
+        Self { done: tokio::sync::Notify::new(), result: Mutex::new(None) }
+    }
+
+    fn finish(&self, outcome: Result<(), Error>) {
+        *self.result.lock().unwrap_or_else(|e| e.into_inner()) = Some(outcome);
+        self.done.notify_waiters();
+    }
+
+    async fn wait(&self) -> Result<(), Error> {
+        loop {
+            let notified = self.done.notified();
+            if let Some(outcome) = self.result.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+                return outcome;
+            }
+            notified.await;
+        }
+    }
+}
+
+struct RefreshGuard<'a> {
+    slot: &'a Mutex<Option<Arc<RefreshFlight>>>,
+    flight: Arc<RefreshFlight>,
+    finished: bool,
+}
+
+impl Drop for RefreshGuard<'_> {
+    fn drop(&mut self) {
+        if !self.finished {
+            let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+            if slot.as_ref().is_some_and(|cur| Arc::ptr_eq(cur, &self.flight)) {
+                *slot = None;
+            }
+            drop(slot);
+            self.flight.finish(Err(Error::Closed));
+        }
+    }
+}
+
+async fn backend_refresh(inner: &Inner, backend: &TradingBackend) -> Result<(), Error> {
+    #[cfg(unix)]
+    if let TradingBackend::Remote(remote) = backend {
+        return remote.refresh().await;
+    }
+
+    // Single-flight coalescing on the host: if a refresh is already running,
+    // wait for it and share its outcome instead of starting a second refresh
+    // that would clear `positions_pushed` mid-flight.
+    let flight = {
+        let mut slot = inner.refresh_flight.lock().unwrap_or_else(|e| e.into_inner());
+        match slot.clone() {
+            Some(existing) => Err(existing),
+            None => {
+                let created = Arc::new(RefreshFlight::new());
+                *slot = Some(created.clone());
+                Ok(created)
+            }
+        }
+    };
+    let flight = match flight {
+        Ok(created) => created,
+        Err(existing) => return existing.wait().await,
+    };
+    let mut guard = RefreshGuard { slot: &inner.refresh_flight, flight: flight.clone(), finished: false };
+
+    let outcome = match backend {
+        TradingBackend::Rithmic(desks) => {
+            let accounts = inner.accounts.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            inner.book.lock().unwrap_or_else(|e| e.into_inner()).refreshing();
+            let book = inner.book.clone();
+            let started = Instant::now();
+            let dates = match within(REQUEST, desks.order.show_order_history_dates()).await {
+                Ok(replies) => today_of(&replies),
+                Err(_) => Vec::new(),
+            };
+            let (from, to) = today_window();
+            let mut err = None;
+            for account in &accounts {
+                let Some(desk) = desks.desk(&account.id) else { continue };
+                if let Err(e) = within(REQUEST, desk.show_orders()).await {
+                    err = Some(e);
+                    break;
+                }
+                for date in &dates {
+                    let _ = within(REQUEST, desk.show_order_history_summary(date)).await;
+                }
+                if let Ok(replies) =
+                    within(REQUEST, desk.show_fill_history(FillHistoryRange::ssboe(from, to), None)).await
+                {
+                    let mut state = book.lock().unwrap_or_else(|e| e.into_inner());
+                    for fill in replies.iter().filter_map(|reply| match &reply.message {
+                        RithmicMessage::ResponseShowFillHistory(fill) => Some(fill),
+                        _ => None,
+                    }) {
+                        state.history_fill(fill);
+                    }
+                }
+                if let Some(pnl) = desks.pnl_desk(&account.id) {
+                    let _ = within(REQUEST, pnl.get_pnl_position_snapshot()).await;
+                }
+            }
+            if let Some(e) = err {
+                Err(e)
+            } else {
+                if let Ok(replies) = within(REQUEST, desks.order.get_account_rms_info()).await {
+                    let mut state = book.lock().unwrap_or_else(|e| e.into_inner());
+                    for info in replies.iter().filter_map(|reply| match &reply.message {
+                        RithmicMessage::ResponseAccountRmsInfo(info) => Some(info),
+                        _ => None,
+                    }) {
+                        if let Some(account) = info.account_id.as_deref().filter(|id| !id.is_empty()) {
+                            state.limits(account, limits_of(info));
+                        }
+                    }
+                }
+                loop {
+                    let heard = book.lock().unwrap_or_else(|e| e.into_inner()).heard.unwrap_or(started);
+                    let quiet = heard.max(started) + SETTLE;
+                    let now = Instant::now();
+                    if now >= quiet || now >= started + SETTLE_AT_MOST {
+                        break;
+                    }
+                    tokio::time::sleep(quiet.min(started + SETTLE_AT_MOST) - now).await;
+                }
+                book.lock().unwrap_or_else(|e| e.into_inner()).refreshed();
+                let _ = inner.commands.send(Command::BookMoved);
+                Ok(())
+            }
+        }
+        #[cfg(unix)]
+        TradingBackend::Remote(_) => unreachable!("handled above"),
+        #[cfg(test)]
+        TradingBackend::Fake(desk) => {
+            desk.refresh_count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let delay = *desk.refresh_delay.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(d) = delay {
+                tokio::time::sleep(d).await;
+            }
+            inner.book.lock().unwrap_or_else(|e| e.into_inner()).refreshed();
+            let _ = inner.commands.send(Command::BookMoved);
+            Ok(())
+        }
+    };
+
+    {
+        let mut slot = inner.refresh_flight.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.as_ref().is_some_and(|cur| Arc::ptr_eq(cur, &flight)) {
+            *slot = None;
+        }
+    }
+    guard.finished = true;
+    flight.finish(outcome.clone());
+    outcome
+}
+
+async fn backend_history(
+    backend: &TradingBackend,
+    account: &str,
+    from: i64,
+    to: i64,
+) -> Result<Vec<WorkingOrder>, Error> {
+    match backend {
+        TradingBackend::Rithmic(desks) => {
+            let desk = desks.desk(account).ok_or_else(|| Error::NotFound("such account on this login".into()))?;
+            let clamp = |at: i64| i32::try_from(at).unwrap_or(if at < 0 { 0 } else { i32::MAX });
+            let range = FillHistoryRange::ssboe(clamp(from), clamp(to));
+            let replies = within(REQUEST, desk.show_fill_history(range, None)).await?;
+            let mut state = State::default();
+            for fill in replies.iter().filter_map(|reply| match &reply.message {
+                RithmicMessage::ResponseShowFillHistory(fill) => Some(fill),
+                _ => None,
+            }) {
+                state.history_fill(fill);
+            }
+            let mut orders = state.book().orders;
+            orders.reverse();
+            Ok(orders)
+        }
+        #[cfg(unix)]
+        TradingBackend::Remote(remote) => remote.history(account, from, to).await,
+        #[cfg(test)]
+        TradingBackend::Fake(_) => Ok(Vec::new()),
+    }
+}
+
+#[cfg(unix)]
+pub(crate) async fn host_place(inner: &Inner, order: &Order, automated: bool) -> Result<String, Error> {
+    let backend = host_backend(inner)?;
+    backend_place(inner, &backend, order, automated).await
+}
+
+#[cfg(unix)]
+pub(crate) async fn host_place_bracket(
+    inner: &Inner,
+    order: &Order,
+    targets: &[(u32, u32)],
+    stops: &[(u32, u32)],
+    automated: bool,
+) -> Result<String, Error> {
+    let backend = host_backend(inner)?;
+    backend_place_bracket(inner, &backend, order, targets, stops, automated).await
+}
+
+#[cfg(unix)]
+pub(crate) async fn host_cancel(inner: &Inner, account: &str, basket: &str, automated: bool) -> Result<(), Error> {
+    let backend = host_backend(inner)?;
+    backend_cancel(&backend, account, basket, automated).await
+}
+
+#[cfg(unix)]
+pub(crate) async fn host_modify(
+    inner: &Inner,
+    account: &str,
+    basket: &str,
+    price: f64,
+    automated: bool,
+) -> Result<(), Error> {
+    let backend = host_backend(inner)?;
+    backend_modify(inner, &backend, account, basket, price, automated).await
+}
+
+#[cfg(unix)]
+pub(crate) async fn host_link(
+    inner: &Inner,
+    account: &str,
+    baskets: &[String],
+    automated: bool,
+) -> Result<(), Error> {
+    let backend = host_backend(inner)?;
+    backend_link(&backend, account, baskets, automated).await
+}
+
+#[cfg(unix)]
+pub(crate) async fn host_cancel_all(inner: &Inner, account: &str, automated: bool) -> Result<(), Error> {
+    let backend = host_backend(inner)?;
+    backend_cancel_all(&backend, account, automated).await
+}
+
+#[cfg(unix)]
+pub(crate) async fn host_flatten(
+    inner: &Inner,
+    account: &str,
+    contract: &str,
+    exchange: &str,
+    automated: bool,
+) -> Result<(), Error> {
+    let backend = host_backend(inner)?;
+    backend_flatten(&backend, account, contract, exchange, automated).await
+}
+
+#[cfg(unix)]
+pub(crate) async fn host_relist(inner: &Inner, caller: Owner) -> Result<(), Error> {
+    let backend = host_backend(inner)?;
+    backend_relist(inner, &backend, caller).await
+}
+
+#[cfg(unix)]
+pub(crate) async fn host_refresh(inner: &Inner) -> Result<(), Error> {
+    let backend = host_backend(inner)?;
+    backend_refresh(inner, &backend).await
+}
+
+#[cfg(unix)]
+pub(crate) async fn host_history(
+    inner: &Inner,
+    account: &str,
+    from: i64,
+    to: i64,
+) -> Result<Vec<WorkingOrder>, Error> {
+    let backend = host_backend(inner)?;
+    backend_history(&backend, account, from, to).await
+}
+
 fn rithmic_account(account: &Account) -> RithmicAccount {
     RithmicAccount::new(&account.fcm, &account.ib, &account.id)
 }
@@ -1361,55 +1836,130 @@ pub(crate) struct TradingPlants {
     /// Every account's pushes, and the plants' health.
     pub(crate) order_updates: broadcast::Receiver<RithmicResponse>,
     pub(crate) pnl_updates: broadcast::Receiver<RithmicResponse>,
+    pub(crate) remote_events: Option<mpsc::UnboundedReceiver<RemoteTradingEvent>>,
+    pub(crate) remote_listing: Option<Listing>,
     accounts: Vec<Account>,
     link: TradingLink,
 }
 
 enum TradingLink {
     Rithmic { desks: Arc<Desks> },
+    #[cfg(unix)]
+    Remote { remote: Arc<RemoteTrading> },
     /// A test's, holding its channels open. Never made outside one.
-    #[cfg_attr(not(test), allow(dead_code))]
-    Fake(#[allow(dead_code)] Vec<broadcast::Sender<RithmicResponse>>),
+    #[cfg(test)]
+    Fake {
+        desk: Arc<FakeDesk>,
+        _hold: Vec<broadcast::Sender<RithmicResponse>>,
+    },
 }
 
 impl TradingPlants {
     #[cfg(test)]
-    pub(crate) fn fake(order_updates: broadcast::Receiver<RithmicResponse>, accounts: Vec<Account>) -> TradingPlants {
+    pub(crate) fn fake(
+        order_updates: broadcast::Receiver<RithmicResponse>,
+        accounts: Vec<Account>,
+        desk: Arc<FakeDesk>,
+    ) -> TradingPlants {
         let (pnl, pnl_updates) = broadcast::channel(16);
-        TradingPlants { order_updates, pnl_updates, accounts, link: TradingLink::Fake(vec![pnl]) }
+        TradingPlants {
+            order_updates,
+            pnl_updates,
+            remote_events: None,
+            remote_listing: None,
+            accounts,
+            link: TradingLink::Fake { desk, _hold: vec![pnl] },
+        }
     }
 
-    fn desks(&self) -> Option<Arc<Desks>> {
+    #[cfg(unix)]
+    pub(crate) fn remote(
+        remote: Arc<RemoteTrading>,
+        accounts: Vec<Account>,
+        listing: Option<Listing>,
+        events: mpsc::UnboundedReceiver<RemoteTradingEvent>,
+    ) -> TradingPlants {
+        let (_, order_updates) = broadcast::channel(1);
+        let (_, pnl_updates) = broadcast::channel(1);
+        TradingPlants {
+            order_updates,
+            pnl_updates,
+            remote_events: Some(events),
+            remote_listing: listing,
+            accounts,
+            link: TradingLink::Remote { remote },
+        }
+    }
+
+    pub(crate) fn is_remote(&self) -> bool {
+        #[cfg(unix)]
+        if matches!(self.link, TradingLink::Remote { .. }) {
+            return true;
+        }
+        false
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn remote_client(&self) -> Option<&Arc<RemoteTrading>> {
         match &self.link {
-            TradingLink::Rithmic { desks, .. } => Some(desks.clone()),
-            TradingLink::Fake(_) => None,
+            TradingLink::Remote { remote } => Some(remote),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn backend(&self) -> TradingBackend {
+        match &self.link {
+            TradingLink::Rithmic { desks, .. } => TradingBackend::Rithmic(desks.clone()),
+            #[cfg(unix)]
+            TradingLink::Remote { remote } => TradingBackend::Remote(remote.clone()),
+            #[cfg(test)]
+            TradingLink::Fake { desk, .. } => TradingBackend::Fake(desk.clone()),
         }
     }
 
     /// Cut the plants from underneath, as a network failure would.
     pub(crate) fn abort(&self) {
-        if let TradingLink::Rithmic { desks, .. } = &self.link {
-            desks.order.abort();
-            desks.pnl.abort();
+        match &self.link {
+            TradingLink::Rithmic { desks, .. } => {
+                desks.order.abort();
+                desks.pnl.abort();
+            }
+            #[cfg(unix)]
+            TradingLink::Remote { remote } => remote.abort(),
+            #[cfg(test)]
+            TradingLink::Fake { .. } => {}
         }
     }
 
     /// Sign out, or with `graceful` false only cut the plants, and wait for
     /// them to stop.
     pub(crate) async fn close(self, graceful: bool) {
-        let TradingLink::Rithmic { desks } = self.link else { return };
-        // Taken first, so that no account's handles are made from plants
-        // on their way out.
-        let plants = desks.plants.lock().unwrap_or_else(|e| e.into_inner()).take();
-        if graceful {
-            let _ = within(Duration::from_secs(2), desks.order.disconnect()).await;
-            let _ = within(Duration::from_secs(2), desks.pnl.disconnect()).await;
-        }
-        desks.order.abort();
-        desks.pnl.abort();
-        if let Some((order_plant, pnl_plant)) = plants {
-            let _ = tokio::time::timeout(Duration::from_secs(3), order_plant.await_shutdown()).await;
-            let _ = tokio::time::timeout(Duration::from_secs(3), pnl_plant.await_shutdown()).await;
+        match self.link {
+            TradingLink::Rithmic { desks } => {
+                // Taken first, so that no account's handles are made from plants
+                // on their way out.
+                let plants = desks.plants.lock().unwrap_or_else(|e| e.into_inner()).take();
+                if graceful {
+                    let _ = within(Duration::from_secs(2), desks.order.disconnect()).await;
+                    let _ = within(Duration::from_secs(2), desks.pnl.disconnect()).await;
+                }
+                desks.order.abort();
+                desks.pnl.abort();
+                if let Some((order_plant, pnl_plant)) = plants {
+                    let _ = tokio::time::timeout(Duration::from_secs(3), order_plant.await_shutdown()).await;
+                    let _ = tokio::time::timeout(Duration::from_secs(3), pnl_plant.await_shutdown()).await;
+                }
+            }
+            #[cfg(unix)]
+            TradingLink::Remote { remote } => {
+                if graceful {
+                    remote.detach().await;
+                } else {
+                    remote.abort();
+                }
+            }
+            #[cfg(test)]
+            TradingLink::Fake { .. } => {}
         }
     }
 }
@@ -1487,7 +2037,14 @@ async fn sign_in_trading(
     // Subscribed here, again after every drop; what is held and working now
     // is asked for by `Trading::refresh`.
     desks.open(&accounts).await;
-    Ok(TradingPlants { order_updates, pnl_updates, accounts, link: TradingLink::Rithmic { desks: Arc::new(desks) } })
+    Ok(TradingPlants {
+        order_updates,
+        pnl_updates,
+        remote_events: None,
+        remote_listing: None,
+        accounts,
+        link: TradingLink::Rithmic { desks: Arc::new(desks) },
+    })
 }
 
 /// How long the plants must be quiet after a refresh's last answer before
@@ -1629,21 +2186,40 @@ fn limits_of(info: &ResponseAccountRmsInfo) -> Limits {
     }
 }
 
+/// Why a caller is waiting for the trading half to finish signing in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WaitKind {
+    /// First-time attach (failed attach removes peer from `peers`).
+    Attach,
+    /// Relist/renew on an already-attached holder (failure keeps peer in `peers`).
+    Renew,
+}
+
+pub(crate) struct TradingWaiter {
+    pub(crate) owner: Owner,
+    pub(crate) kind: WaitKind,
+    pub(crate) reply: oneshot::Sender<Opened>,
+}
+
 /// The trading half, as the connection's supervisor keeps it.
 pub(crate) struct TradingHalf {
     pub(crate) phase: Phase,
+    pub(crate) local_open: bool,
     state: watch::Sender<Standing>,
     pub(crate) pulse: Option<PulseSink>,
+    pub(crate) peers: HashMap<u64, PeerTradingSink>,
     /// Who is waiting for it to sign in.
-    pub(crate) waiting: Vec<oneshot::Sender<Opened>>,
+    pub(crate) waiting: Vec<TradingWaiter>,
     book: Arc<Mutex<State>>,
     accounts: Arc<Mutex<Vec<Account>>>,
+    refresh_flight: Arc<Mutex<Option<Arc<RefreshFlight>>>>,
     pub(crate) live: Option<TradingPlants>,
     /// Signed in since it was opened, so that a failure is a drop to come
     /// back from rather than a sign-in that did not work.
     pub(crate) been_up: bool,
-    /// Signing in again because [`TradingHalf::renew`] asked.
-    renewing: bool,
+    /// Signing in again because [`TradingHalf::renew`] asked; holds the caller
+    /// whose `Pulse::Back` is suppressed while everyone else still reconciles.
+    renew_caller: Option<Owner>,
 }
 
 impl TradingHalf {
@@ -1651,30 +2227,63 @@ impl TradingHalf {
         state: watch::Sender<Standing>,
         book: Arc<Mutex<State>>,
         accounts: Arc<Mutex<Vec<Account>>>,
+        refresh_flight: Arc<Mutex<Option<Arc<RefreshFlight>>>>,
     ) -> TradingHalf {
         TradingHalf {
             phase: Phase::Off,
+            local_open: false,
             state,
             pulse: None,
+            peers: HashMap::new(),
             waiting: Vec::new(),
             book,
             accounts,
+            refresh_flight,
             live: None,
             been_up: false,
-            renewing: false,
+            renew_caller: None,
         }
     }
 
-    fn tell(&self, pulse: Pulse) {
-        if let Some(sink) = &self.pulse {
-            sink(pulse);
+    fn clear_refresh_flight(&self) {
+        if let Some(flight) = self.refresh_flight.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            flight.finish(Err(Error::Connection("trading session reset during refresh".into())));
+        }
+    }
+
+    pub(crate) fn has_holders(&self) -> bool {
+        self.local_open || !self.peers.is_empty()
+    }
+
+    pub(crate) fn tell(&self, pulse: Pulse) {
+        self.tell_except(pulse, None);
+    }
+
+    fn tell_except(&self, pulse: Pulse, skip: Option<Owner>) {
+        if skip != Some(Owner::Local)
+            && let Some(sink) = &self.pulse
+        {
+            sink(pulse.clone());
+        }
+        for (&peer_id, sink) in &self.peers {
+            if skip == Some(Owner::Peer(peer_id)) {
+                continue;
+            }
+            // Coalesce `Pulse::Moved` via `book_dirty`: the peer writer snaps
+            // the book at most once per 25ms and sends `Book` + `Pulse::Moved`
+            // together, avoiding unbounded book queues and supervisor stalls.
+            if matches!(pulse, Pulse::Moved) {
+                sink.book_dirty.notify_one();
+            } else {
+                let _ = sink.pulses.send(PeerTradingNotice::Pulse(pulse.clone()));
+            }
         }
     }
 
     /// Opened afresh: nothing is known yet.
     pub(crate) fn reset(&mut self) {
         self.been_up = false;
-        self.renewing = false;
+        self.renew_caller = None;
         *self.book.lock().unwrap_or_else(|e| e.into_inner()) = State::default();
         self.accounts.lock().unwrap_or_else(|e| e.into_inner()).clear();
         let _ = self.state.send(Standing::Connecting);
@@ -1682,51 +2291,107 @@ impl TradingHalf {
 
     /// Signing in again, not dropped: an account was opened since the last
     /// sign-in, and [`Trading::relist`] is waiting.
-    pub(crate) fn renew(&mut self) {
-        self.renewing = true;
+    pub(crate) fn renew(&mut self, caller: Owner) {
+        self.renew_caller = Some(caller);
         let _ = self.state.send(Standing::Connecting);
     }
 
     /// Signed in, for the first time since it was opened or again after a
-    /// drop. Again because [`TradingHalf::renew`] asked, it is not told as
-    /// back: whoever asked refreshes.
-    pub(crate) fn up(&mut self, plants: TradingPlants) {
+    /// drop. Again because [`TradingHalf::renew`] asked, only the caller skips
+    /// `Pulse::Back`; other holders still receive `Pulse::Back` to reconcile.
+    pub(crate) fn up(&mut self, plants: TradingPlants, login: &str) {
+        self.clear_refresh_flight();
         let back = self.been_up;
-        let renewed = std::mem::take(&mut self.renewing);
-        if back {
+        let renew_caller = self.renew_caller.take();
+        // Do not wipe the freshly pushed book on a remote peer reconnect.
+        if back && !plants.is_remote() {
             self.book.lock().unwrap_or_else(|e| e.into_inner()).signed_in_again();
         }
         *self.accounts.lock().unwrap_or_else(|e| e.into_inner()) = plants.accounts.clone();
-        let _ = self.state.send(Standing::Up(plants.desks()));
+        if let Some(listing) = plants.remote_listing.clone() {
+            remember_listing(login, listing);
+        }
+        let mut newly_attached_peers = std::collections::HashSet::new();
+        for waiter in &self.waiting {
+            if waiter.kind == WaitKind::Attach
+                && let Owner::Peer(pid) = waiter.owner
+            {
+                newly_attached_peers.insert(pid);
+            }
+        }
+        for (&pid, sink) in &self.peers {
+            if !newly_attached_peers.contains(&pid) {
+                let _ = sink.pulses.send(PeerTradingNotice::Accounts(plants.accounts.clone()));
+            }
+        }
+        let _ = self.state.send(Standing::Up(plants.backend()));
         self.been_up = true;
         self.live = Some(plants);
-        for waiting in self.waiting.drain(..) {
-            let _ = waiting.send(Ok(()));
+        for waiter in self.waiting.drain(..) {
+            let _ = waiter.reply.send(Ok(()));
         }
-        if back && !renewed {
-            self.tell(Pulse::Back);
+        if back {
+            self.tell_except(Pulse::Back, renew_caller);
+        } else {
+            // Even if `been_up` was reset (e.g. host reopened after `Stopped`),
+            // any peer that was already attached before this sign-in needs `Back`.
+            for (&pid, sink) in &self.peers {
+                if !newly_attached_peers.contains(&pid) && renew_caller != Some(Owner::Peer(pid)) {
+                    let _ = sink.pulses.send(PeerTradingNotice::Pulse(Pulse::Back));
+                }
+            }
         }
     }
 
     /// Dropped: say so, and come back.
     pub(crate) fn lose(&mut self, error: Error) {
+        self.clear_refresh_flight();
         let _ = self.state.send(Standing::Down(error.clone()));
         self.tell(Pulse::Lost(error));
     }
 
+    /// Update standing for a remote host's transient drop/recovery without
+    /// replacing the remote plants themselves.
+    pub(crate) fn remote_pulse(&mut self, pulse: Pulse) {
+        match &pulse {
+            Pulse::Lost(err @ (Error::Refused(_) | Error::NoLogin(_))) => {
+                let _ = self.state.send(Standing::Stopped(err.clone()));
+                self.tell(pulse);
+            }
+            Pulse::Lost(err) => {
+                let _ = self.state.send(Standing::Down(err.clone()));
+                self.tell(pulse);
+            }
+            Pulse::Back => {
+                if let Some(plants) = &self.live {
+                    let _ = self.state.send(Standing::Up(plants.backend()));
+                }
+                self.tell(Pulse::Back);
+            }
+            Pulse::Moved => self.tell(Pulse::Moved),
+        }
+    }
+
     /// Signing in did not work, and the phase says what comes of it: down
     /// and tried again, stopped, or closed (`closed`) because it never was
-    /// up. Whoever waits hears why.
+    /// up. Whoever waits hears why, and ONLY failed first-time peer attaches
+    /// (`WaitKind::Attach`) are removed from `peers` — already-attached peers
+    /// waiting on a `Renew` stay attached so they hear `Lost` and later `Back`.
     pub(crate) fn fail(&mut self, error: Error, closed: bool) {
-        self.renewing = false;
+        self.renew_caller = None;
         let down = matches!(self.phase, Phase::Down);
         let was_down = matches!(&*self.state.borrow(), Standing::Down(_));
         let _ = self.state.send(match down {
             true => Standing::Down(error.clone()),
             false => Standing::Stopped(error.clone()),
         });
-        for waiting in self.waiting.drain(..) {
-            let _ = waiting.send(Err((error.clone(), closed)));
+        for waiter in self.waiting.drain(..) {
+            if waiter.kind == WaitKind::Attach
+                && let Owner::Peer(peer_id) = waiter.owner
+            {
+                self.peers.remove(&peer_id);
+            }
+            let _ = waiter.reply.send(Err((error.clone(), closed)));
         }
         // A retry that failed again is no news.
         if self.been_up && !(down && was_down) {
@@ -1742,18 +2407,67 @@ impl TradingHalf {
         }
     }
 
-    /// Sign out. Whoever was waiting hears it closed.
-    pub(crate) async fn close(&mut self) {
-        if let Some(plants) = self.live.take() {
-            plants.close(true).await;
-        }
-        self.phase = Phase::Off;
+    /// Release only the local holder; keeps plants up if remote peers remain.
+    /// Returns live plants to close off the supervisor loop when idle.
+    pub(crate) fn release_local(&mut self) -> Option<TradingPlants> {
+        self.local_open = false;
         self.pulse = None;
-        for waiting in self.waiting.drain(..) {
-            let _ = waiting.send(Err((Error::Closed, true)));
+        let mut rest = Vec::new();
+        for waiter in self.waiting.drain(..) {
+            if waiter.owner == Owner::Local {
+                let _ = waiter.reply.send(Err((Error::Closed, true)));
+            } else {
+                rest.push(waiter);
+            }
+        }
+        self.waiting = rest;
+        if self.peers.is_empty() {
+            return self.take_close();
+        }
+        None
+    }
+
+    /// Release a single peer's lease; returns live plants to close off the
+    /// supervisor loop when it was the last holder.
+    pub(crate) fn release_peer(&mut self, peer_id: u64) -> Option<TradingPlants> {
+        self.peers.remove(&peer_id);
+        let mut rest = Vec::new();
+        for waiter in self.waiting.drain(..) {
+            if waiter.owner == Owner::Peer(peer_id) {
+                let _ = waiter.reply.send(Err((Error::Closed, true)));
+            } else {
+                rest.push(waiter);
+            }
+        }
+        self.waiting = rest;
+        if !self.local_open && self.peers.is_empty() {
+            return self.take_close();
+        }
+        None
+    }
+
+    /// Reset all state for closing and return the live plants (if any) so the
+    /// caller can close them synchronously (on `stop`) or off-loop.
+    pub(crate) fn take_close(&mut self) -> Option<TradingPlants> {
+        self.clear_refresh_flight();
+        let plants = self.live.take();
+        self.phase = Phase::Off;
+        self.local_open = false;
+        self.pulse = None;
+        self.peers.clear();
+        for waiter in self.waiting.drain(..) {
+            let _ = waiter.reply.send(Err((Error::Closed, true)));
         }
         self.reset();
         let _ = self.state.send(Standing::Stopped(Error::Closed));
+        plants
+    }
+
+    /// Sign out synchronously. Whoever was waiting hears it closed.
+    pub(crate) async fn close(&mut self) {
+        if let Some(plants) = self.take_close() {
+            plants.close(true).await;
+        }
     }
 }
 
@@ -1799,7 +2513,7 @@ fn accounts_in(replies: &[Reply<'_>]) -> Result<Vec<Account>, Error> {
 /// What the order plant said when it was last asked for a login's
 /// accounts, and who asked, for the Log: the user, the system and the
 /// gateway, never the password, and each reply's codes and account.
-#[derive(Clone, Default, PartialEq)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Listing {
     pub user: String,
     pub system: String,
@@ -1810,7 +2524,7 @@ pub struct Listing {
 }
 
 /// One account list reply, as Rithmic sent it.
-#[derive(Clone, Default, PartialEq)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ListReply {
     pub rp_code: Vec<String>,
     pub rq_handler_rp_code: Vec<String>,
@@ -1914,6 +2628,14 @@ fn note_listing(login: &str, change: impl FnOnce(&mut Listing)) {
     if let Some(listing) = listings.get_or_insert_with(HashMap::new).get_mut(login) {
         change(listing);
     }
+}
+
+pub(crate) fn remember_listing(login: &str, listing: Listing) {
+    LISTINGS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_insert_with(HashMap::new)
+        .insert(login.to_string(), listing);
 }
 
 /// What the order plant said when `login` last signed in to trading, if it

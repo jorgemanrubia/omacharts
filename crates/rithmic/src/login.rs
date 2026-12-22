@@ -64,6 +64,15 @@ impl Login {
         }
     }
 
+    /// Who this login signs in as (`(system, user)`), known without reading
+    /// any password from the keyring. Used to key the local sharing socket.
+    pub(crate) fn identity(&self) -> (String, String) {
+        match self {
+            Login::Given(credentials) => (credentials.system.trim().to_string(), credentials.user.trim().to_string()),
+            Login::Keyring { user, system, .. } => (system.trim().to_string(), user.trim().to_string()),
+        }
+    }
+
     /// Everything needed to sign in, reading the keyring if it has to.
     pub(crate) async fn credentials(&self) -> Result<Credentials, Error> {
         match self {

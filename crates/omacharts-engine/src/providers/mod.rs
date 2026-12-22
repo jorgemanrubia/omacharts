@@ -474,6 +474,12 @@ pub fn here() -> bool {
     HERE.load(Ordering::Acquire)
 }
 
+/// Hard-close any active provider connections on process exit so shared-socket
+/// locks are released cleanly after signing out.
+pub fn quit() {
+    ::rithmic::quit();
+}
+
 /// Call `listener`, on any thread, whenever a feed hears that what one of
 /// its logins may chart has changed: Rithmic's entitlements, for one.
 /// Nothing moves until [`adopt_serving`] is called, so whoever listens can
