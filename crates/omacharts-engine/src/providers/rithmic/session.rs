@@ -425,8 +425,9 @@ pub fn can_sign_in(login: &str) -> Result<String, String> {
 /// Check that what is saved for the login can sign in, without signing
 /// in: the session is the window's, and a second one opened here to try
 /// the password would be a second session as far as CME is concerned.
-/// Forgets the login's earlier refusal, and ends its connection so that its
-/// next chart signs in afresh with what is saved now.
+/// Forgets the login's earlier refusal, and ends its data half so that its
+/// next chart signs in afresh with what is saved now without disturbing
+/// its trading half or any peer sharing the connection.
 pub fn sign_in(login: &str, log: impl Fn(&str)) -> Result<(), String> {
     let system = system(login);
     if let Some(development) = rithmic::Login::from_env(&system, &gateway(login)) {
@@ -449,7 +450,7 @@ pub fn sign_in(login: &str, log: impl Fn(&str)) -> Result<(), String> {
     }
     forgive(login);
     mark_signed_out(login, false);
-    rithmic::close(login);
+    rithmic::close_data(login);
     Ok(())
 }
 
