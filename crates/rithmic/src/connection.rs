@@ -3134,4 +3134,106 @@ mod tests {
         conn.quit();
         let _ = std::fs::remove_dir_all(&dir_path);
     }
+
+    /// Signing in the data half right after opening the trading half (the
+    /// Preferences / `Desk::sign_in` sequence: trading opens, `close_data`
+    /// resets only the data half, then data signs in) must reuse the existing
+    /// connection without closing trading, dropping attached peers, or signing
+    /// in to trading a second time.
+    #[cfg(unix)]
+    #[test]
+    fn closing_data_during_sign_in_keeps_trading_and_shared_peer_alive() {
+        let (dir, dir_path) = temp_share_dir("data-signin-keeps-trading");
+        let host_gw = Arc::new(Gateway::default());
+        let peer_gw = Arc::new(Gateway::default());
+        *host_gw.accounts.lock().unwrap() = vec![fake_account("ACCT-1")];
+
+        let (host, _) = faked_with_share(&host_gw, "reuse-signin-user", Some(dir.clone()));
+        let (peer, _) = faked_with_share(&peer_gw, "reuse-signin-user", Some(dir));
+
+        let host_t = host.trading(|_| {}).expect("host trading opens");
+        let (pulse_tx, pulse_rx) = std::sync::mpsc::channel();
+        let peer_t = peer.trading(move |p| pulse_tx.send(p).unwrap()).expect("peer attaches");
+        assert_eq!(numbers(&host_t), ["ACCT-1"]);
+        assert_eq!(numbers(&peer_t), ["ACCT-1"]);
+
+        // Mirror `session::sign_in` followed by `session::connect`:
+        // `close_data` is a no-op on the trading half and host socket, then
+        // `data().sign_in()` opens only the data half on the same connection.
+        host.close_data();
+        let host_d = host.data();
+        host_d.sign_in().expect("data signs in on existing connection");
+
+        assert_eq!(host_t.trouble(), None, "trading half must stay live");
+        assert_eq!(peer_t.trouble(), None, "attached peer must stay live");
+        assert!(pulse_rx.try_recv().is_err(), "peer must not receive a disconnect pulse");
+        assert_eq!(host_gw.dialled(), ["trading", "data"], "trading must not sign in twice");
+        assert!(peer_gw.dialled().is_empty(), "peer must never dial Rithmic directly");
+
+        peer.quit();
+        host.quit();
+        let _ = std::fs::remove_dir_all(&dir_path);
+    }
+
+    /// Two distinct login entries in the same process that resolve to the same
+    /// `(system, user)` must reuse one underlying Rithmic connection over the
+    /// shared socket rather than signing in a second time and evicting the first.
+    #[cfg(unix)]
+    #[test]
+    fn two_login_ids_with_same_identity_in_one_process_share_one_connection() {
+        let (dir, dir_path) = temp_share_dir("same-proc-two-ids");
+        let gw_a = Arc::new(Gateway::default());
+        let gw_b = Arc::new(Gateway::default());
+        *gw_a.accounts.lock().unwrap() = vec![fake_account("ACCT-SHARED")];
+
+        let make_source = |user: &str| -> Source {
+            let user = user.to_string();
+            Arc::new(move || {
+                Ok(Login::Given(crate::Credentials {
+                    user: user.clone(),
+                    password: "secret".into(),
+                    system: crate::TEST_SYSTEM.into(),
+                    url: crate::TEST_URL.into(),
+                }))
+            })
+        };
+        let conn_a = Connection::start(
+            APP,
+            "login-a",
+            make_source("same-proc-user"),
+            Dial::Fake(gw_a.clone()),
+            Some(dir.clone()),
+        )
+        .unwrap();
+        let conn_b = Connection::start(
+            APP,
+            "login-b",
+            make_source("same-proc-user"),
+            Dial::Fake(gw_b.clone()),
+            Some(dir),
+        )
+        .unwrap();
+
+        let t_a = conn_a.trading(|_| {}).expect("login-a trading");
+        let t_b = conn_b.trading(|_| {}).expect("login-b trading attaches as peer");
+        assert_eq!(numbers(&t_a), ["ACCT-SHARED"]);
+        assert_eq!(numbers(&t_b), ["ACCT-SHARED"]);
+
+        let (tx_b, rx_b) = std::sync::mpsc::channel();
+        let _watch_b = conn_b.data().watch("ES", "CME", move |live| tx_b.send(live).unwrap());
+        assert_eq!(next(&rx_b), Live::Watching { contract: "ESZ6".into() });
+
+        assert_eq!(gw_a.dialled(), ["trading", "data"]);
+        assert!(gw_b.dialled().is_empty(), "second login id in same process must not dial Rithmic");
+
+        // Closing login-a's local halves keeps login-b alive via host lease retention.
+        conn_a.close_trading();
+        conn_a.close_data();
+        assert_eq!(t_b.trouble(), None);
+        assert_eq!(numbers(&t_b), ["ACCT-SHARED"]);
+
+        conn_b.quit();
+        conn_a.quit();
+        let _ = std::fs::remove_dir_all(&dir_path);
+    }
 }
