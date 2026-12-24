@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use super::{TradingService, Registry};
 
+mod ibkr;
 mod rithmic;
 mod rithmic_sessions;
 pub mod rithmic_systems;
@@ -27,7 +28,7 @@ pub fn keep_session_records() {
 /// like any other.
 pub fn registry() -> Registry {
     #[allow(unused_mut)]
-    let mut services: Vec<Arc<dyn TradingService>> = vec![Arc::new(rithmic::Rithmic), Arc::new(sierra::Sierra)];
+    let mut services: Vec<Arc<dyn TradingService>> = vec![Arc::new(rithmic::Rithmic), Arc::new(sierra::Sierra), Arc::new(ibkr::Ibkr)];
     #[cfg(any(test, feature = "fakes"))]
     {
         #[allow(unused_mut)]

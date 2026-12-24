@@ -9766,6 +9766,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// With no values, Interactive Brokers is this machine's gateway at its
+    /// usual port; a value replaces its own alone.
+    #[test]
+    fn interactive_brokers_is_set_up_from_a_terminal() {
+        let store = Store::memory().unwrap();
+        let kept = run("provider setup ibkr", &store);
+        assert_eq!(kept.code, 0, "{}", kept.err);
+        assert!(kept.out.starts_with("set up Interactive Brokers: host=127.0.0.1 port=4002"), "{}", kept.out);
+        assert_eq!(run("provider setup ibkr port=4001", &store).code, 0);
+        let saved = crate::feeds::setup_of(&store, "ibkr");
+        assert_eq!((saved.value("host"), saved.value("port")), (Some("127.0.0.1"), Some("4001")));
+        assert_eq!(crate::feeds::stored_order(&store), vec!["ibkr", "yahoo"]);
+        assert_eq!(run("provider setup ibkr user=me", &store).code, EXIT_USAGE);
+        let refused = run("provider setup ibkr port=paper", &store);
+        assert_eq!(refused.code, crate::cli::EXIT_ERROR);
+        assert!(refused.err.contains("paper is not a port"), "{}", refused.err);
+        assert_eq!(crate::feeds::setup_of(&store, "ibkr").value("port"), Some("4001"), "what was there stays");
+    }
+
     #[test]
     fn the_header_is_one_setting_and_a_typo_is_refused() {
         let store = bare();

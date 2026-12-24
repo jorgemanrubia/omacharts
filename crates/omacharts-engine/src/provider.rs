@@ -31,6 +31,9 @@ pub enum ProviderError {
     /// put in front of the user, which is the provider's to write because
     /// only it knows what is missing.
     NeedsSetup(String),
+    /// The account signed in to has no subscription to this symbol's data:
+    /// in the provider's words.
+    NotSubscribed(String),
     /// The provider has no such symbol.
     NotFound,
 }
@@ -43,7 +46,7 @@ impl fmt::Display for ProviderError {
             ProviderError::Offline(e) => write!(f, "offline: {e}"),
             ProviderError::Network(e) => write!(f, "network: {e}"),
             ProviderError::Malformed(e) => write!(f, "unexpected response: {e}"),
-            ProviderError::NeedsSetup(what) => write!(f, "{what}"),
+            ProviderError::NeedsSetup(what) | ProviderError::NotSubscribed(what) => write!(f, "{what}"),
             ProviderError::NotFound => write!(f, "no such symbol"),
         }
     }
@@ -91,6 +94,9 @@ pub enum FetchFailure {
     /// The feed needs signing in to and nobody has. The one failure here with
     /// something the user can do about it.
     NeedsSignIn,
+    /// The feed is signed in, and the account has no subscription to this
+    /// symbol's data. It stays so until one is bought.
+    NotSubscribed,
     /// This feed has no name for this instrument at all, so nothing was
     /// asked. Apart from [`FetchFailure::NoSuchSymbol`], which is a provider
     /// that was asked and said no: this one is known before any request, and
@@ -131,6 +137,7 @@ impl FetchFailure {
             FetchFailure::NeedsSignIn => {
                 "This data feed is not signed in. Open Preferences → Data."
             }
+            FetchFailure::NotSubscribed => "Your account has no market data subscription for this symbol.",
             FetchFailure::Unserved => {
                 "No data feed in Preferences → Data charts this symbol."
             }
@@ -147,6 +154,7 @@ impl From<&ProviderError> for FetchFailure {
             ProviderError::Network(_) => FetchFailure::Unreachable,
             ProviderError::Malformed(_) => FetchFailure::Garbled,
             ProviderError::NeedsSetup(_) => FetchFailure::NeedsSignIn,
+            ProviderError::NotSubscribed(_) => FetchFailure::NotSubscribed,
             ProviderError::Unsupported(_) => FetchFailure::Unsupported,
             ProviderError::NotFound => FetchFailure::NoSuchSymbol,
         }
@@ -956,6 +964,7 @@ mod tests {
             (ProviderError::Unsupported(String::new()), FetchFailure::Unsupported),
             (ProviderError::NotFound, FetchFailure::NoSuchSymbol),
             (ProviderError::NeedsSetup(String::new()), FetchFailure::NeedsSignIn),
+            (ProviderError::NotSubscribed(String::new()), FetchFailure::NotSubscribed),
         ];
         for (error, expected) in &cases {
             assert_eq!(FetchFailure::from(error), *expected, "{error}");

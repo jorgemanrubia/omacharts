@@ -27,6 +27,7 @@ tos-market = { path = "../tos-market", optional = true }
 rithmic = { path = "../rithmic", optional = true }
 # Sierra Chart's DTC server, for what its files cannot say.
 dtc = { path = "../dtc", optional = true }
+ibkr = { path = "../ibkr", optional = true }
 
 [dev-dependencies]
 # The thread's own CPU clock, for the indicator cost test: std has only the
@@ -38,7 +39,7 @@ default = ["feeds"]
 # The data providers (`providers`). On for the app; off for a program that
 # embeds the chart and brings its own bars, which then builds without any
 # network stack.
-feeds = ["dep:ureq", "dep:tos-market", "dep:rithmic", "dep:dtc"]
+feeds = ["dep:ureq", "dep:tos-market", "dep:rithmic", "dep:dtc", "dep:ibkr"]
 # The fake feeds that prove the boundary holds, for tests only: see
 # src/providers/fake.rs.
 fakes = ["feeds"]

@@ -9,6 +9,8 @@
 //! is the only way to them.
 
 // Beside this file rather than under it, where the dialogs have always been.
+#[path = "ibkr_gateway.rs"]
+mod ibkr_gateway;
 #[path = "rithmic_attribution.rs"]
 mod rithmic_attribution;
 #[path = "rithmic_login.rs"]
@@ -40,6 +42,7 @@ pub fn login_dialog(service: &str) -> Option<LoginDialog> {
     match service {
         id if id == omacharts_engine::providers::rithmic::LISTED.id => Some(rithmic_login::ask),
         id if id == omacharts_engine::providers::sierra::LISTED.id => Some(sierra_login::ask),
+        id if id == omacharts_engine::providers::ibkr::LISTED.id => Some(ibkr_gateway::ask),
         #[cfg(any(test, feature = "fakes"))]
         "fake" => Some(fake::login),
         _ => None,
@@ -83,6 +86,7 @@ fn row_titled<Row: IsA<gtk::Widget> + IsA<adw::PreferencesRow>>(widget: &gtk::Wi
 pub fn feed_dialog(feed: &Listed) -> Option<FeedDialog> {
     match feed.kind() {
         id if id == omacharts_engine::providers::sierra::LISTED.id => Some(sierra_setup::dialog),
+        id if id == omacharts_engine::providers::ibkr::LISTED.id => Some(ibkr_gateway::dialog),
         #[cfg(any(test, feature = "fakes"))]
         id if id == omacharts_engine::providers::fake::LISTED.id => Some(fake::dialog),
         _ => None,

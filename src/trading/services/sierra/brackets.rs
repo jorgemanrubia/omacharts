@@ -41,7 +41,7 @@ use omacharts_engine::providers::sierra as feed;
 use omacharts_engine::specs::{self, root_of};
 
 use crate::log_words;
-use crate::trading::brackets::{ExitLeg, Exits};
+use crate::trading::brackets::{segments, ExitLeg, Exits};
 use crate::trading::{Failure, OrderRequest, Session, Side};
 
 use super::SierraSession;
@@ -177,63 +177,6 @@ pub fn slice(legs: &[ExitLeg], from: u32, to: u32) -> Vec<ExitLeg> {
         start = end;
     }
     out
-}
-
-/// One placement of exits: a target and a stop for the same contracts, as
-/// one OCO pair, or one of them alone.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Segment {
-    pub qty: u32,
-    pub target: Option<u32>,
-    pub stop: Option<u32>,
-}
-
-/// The exits paired: walking the targets and the stops side by side, the
-/// contracts both close are cut wherever either changes leg, so that each
-/// piece has one target and one stop, the two never closing more than the
-/// piece. A template with one group only, or a group shorter than the
-/// other, has pieces with one exit.
-pub fn segments(exits: &Exits) -> Vec<Segment> {
-    let mut out = Vec::new();
-    let (mut targets, mut stops) = (exits.targets.iter().copied(), exits.stops.iter().copied());
-    let (mut target, mut stop) = (targets.next(), stops.next());
-    loop {
-        match (&mut target, &mut stop) {
-            (Some(t), Some(s)) => {
-                let qty = t.qty.min(s.qty);
-                out.push(Segment {
-                    qty,
-                    target: Some(t.ticks),
-                    stop: Some(s.ticks),
-                });
-                t.qty -= qty;
-                s.qty -= qty;
-                if t.qty == 0 {
-                    target = targets.next();
-                }
-                if s.qty == 0 {
-                    stop = stops.next();
-                }
-            }
-            (Some(t), None) => {
-                out.push(Segment {
-                    qty: t.qty,
-                    target: Some(t.ticks),
-                    stop: None,
-                });
-                target = targets.next();
-            }
-            (None, Some(s)) => {
-                out.push(Segment {
-                    qty: s.qty,
-                    target: None,
-                    stop: Some(s.ticks),
-                });
-                stop = stops.next();
-            }
-            (None, None) => return out,
-        }
-    }
 }
 
 /// An entry whose exits the app places as it fills.
@@ -670,6 +613,7 @@ impl SierraSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::trading::brackets::Segment;
 
     fn legs(legs: &[(u32, u32)]) -> Vec<ExitLeg> {
         legs.iter()

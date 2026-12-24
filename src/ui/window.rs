@@ -12712,9 +12712,27 @@ impl Window {
                     pane.view.set_loading(false);
                     pane.view.set_trouble(Some(why));
                     pane.set_feed_phase(pane::FeedPhase::Lost(why));
+                    if why == FetchFailure::NotSubscribed {
+                        self.pass_on(&pane, &series.key);
+                    }
                 }
             }
         }
+    }
+
+    /// Show `pane` again from the next feed in the order that has what it
+    /// charts, once the one it was on has said, as `key`, that the account
+    /// has no subscription to it. Not a chart whose feed was chosen.
+    fn pass_on(self: &Rc<Self>, pane: &Rc<ChartPane>, key: &str) {
+        let (window, id, key) = (Rc::downgrade(self), pane.id, key.to_string());
+        glib::idle_add_local_once(move || {
+            let Some(window) = window.upgrade() else { return };
+            let Some(pane) = window.pane(id) else { return };
+            let Some(instrument) = pane.instrument.borrow().clone() else { return };
+            if window.route_pane(&pane, &instrument).is_some_and(|routed| routed.key() != key) {
+                window.show_in(&pane, instrument);
+            }
+        });
     }
 
     /// Chart `id` stopped showing what it was streaming, on any feed.

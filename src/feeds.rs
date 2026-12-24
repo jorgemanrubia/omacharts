@@ -752,6 +752,28 @@ pub(crate) mod tests {
         forget_login(&store, "sierra");
     }
 
+    /// Interactive Brokers added as a trading service adds its feed at the
+    /// same gateway, and one set up elsewhere is left where it is.
+    #[test]
+    fn an_ibkr_service_brings_its_feed_at_the_same_gateway() {
+        use crate::trading::{self, fake::Kept, Typed};
+        use omacharts_engine::providers::ibkr::setup;
+        let (store, kept) = (store(), Kept::default());
+        let typed = |port: &str| Typed {
+            service: "ibkr".into(),
+            name: "Interactive Brokers".into(),
+            user: String::new(),
+            password: String::new(),
+            values: vec![(setup::HOST.into(), "10.0.0.2".into()), (setup::PORT.into(), port.into())],
+        };
+        trading::add_login(&store, &kept, &typed("4001")).unwrap();
+        trading::add_login(&store, &kept, &typed("4002")).unwrap();
+        assert_eq!(stored_order(&store), vec!["ibkr", "yahoo"]);
+        let saved = setup_of(&store, "ibkr");
+        assert_eq!((saved.value(setup::HOST), saved.value(setup::PORT)), (Some("10.0.0.2"), Some("4001")));
+        forget_login(&store, "ibkr");
+    }
+
     /// Sierra Chart set up as a feed and added as a trading service, its
     /// data folder named by a Wine path: a chart of ES, and of a contract
     /// of it, is drawn from its files rather than Yahoo's.
@@ -910,12 +932,13 @@ pub(crate) mod tests {
             // and the registry is the one place that maps a feed to it.
             ("src/ui/rithmic_login.rs", "Rithmic's own login dialog"),
             ("src/ui/rithmic_attribution.rs", "Rithmic's own artwork and notices, which its terms ask for"),
+            ("src/ui/ibkr_gateway.rs", "Interactive Brokers' own dialogs"),
             ("src/ui/sierra_setup.rs", "Sierra Chart's own setup dialog"),
             ("src/ui/sierra_login.rs", "Sierra Chart's own trading login dialog"),
             // The flag table names what each flag switches on.
             ("src/features.rs", "the flag a feed is behind"),
             // A hidden verb's example has to name the one feed it is for.
-            ("src/cli/spec.rs", "the example of `provider setup`, which only a flagged feed has a use for"),
+            ("src/cli/spec.rs", "the example of `provider setup`"),
             ("src/ui/sign_in_dialogs.rs", "which dialog each provider signs in through"),
             // History, for good: a migration says what was stored, under the
             // names it was stored with.
@@ -1036,7 +1059,7 @@ pub(crate) mod tests {
         };
         // The Rithmic Test defaults by name, as well as anything of the
         // feed's: `rithmic::` and `providers::rithmic` are words already.
-        line.contains("thinkorswim") || line.contains("test_system") || line.contains("test_gateway") || word("rithmic") || word("tos") || word("sierra")
+        line.contains("thinkorswim") || line.contains("test_system") || line.contains("test_gateway") || word("rithmic") || word("tos") || word("sierra") || word("ibkr")
     }
 
     #[test]

@@ -1,0 +1,12 @@
+[package]
+name = "ibkr"
+version = "0.1.0"
+edition = "2024"
+description = "An Interactive Brokers client: TWS or IB Gateway's local socket, for market data, accounts, positions, orders and fills."
+license = "MIT"
+
+[dependencies]
+
+[features]
+# The fake gateway, `ibkr::fake`, outside this crate's own tests.
+fake = []

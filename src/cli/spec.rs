@@ -242,9 +242,7 @@ pub const HIDDEN: &[Noun] = &[Noun {
 
 /// Verbs of listed groups that the parser accepts and no listing shows, as
 /// [`HIDDEN`] does for whole groups: for a verb only an experimental part
-/// of the app has a use for. `provider setup` sets up a feed that reads
-/// something on this machine, and the only one is Sierra Chart's, behind
-/// its feature flag; with the flag off it knows no such feed.
+/// of the app has a use for.
 pub const HIDDEN_VERBS: &[(&str, Verb)] = &[
     // Not experimental: the second half of `symbol refresh`, which downloads
     // in the process it was typed in and then hands this to an open window
@@ -259,22 +257,6 @@ pub const HIDDEN_VERBS: &[(&str, Verb)] = &[
             example: "omacharts symbol reload",
             json: true,
             writes: false,
-            workspace: false,
-        },
-    ),
-    (
-        "provider",
-        Verb {
-            name: "setup",
-            about: "Set up a feed that reads something on this machine and add it; with no values, it is looked for",
-            args: &[
-                Arg::req("NAME", "the feed to set up"),
-                Arg::any("VALUE", "what it is set up with, as KEY=VALUE"),
-            ],
-            flags: &[],
-            example: "omacharts provider setup sierra folder=~/SierraChart port=11099",
-            json: true,
-            writes: true,
             workspace: false,
         },
     ),
@@ -1798,6 +1780,19 @@ pub const SURFACE: &[Noun] = &[
                 example: "omacharts provider logout",
                 json: true,
                 writes: false,
+                workspace: false,
+            },
+            Verb {
+                name: "setup",
+                about: "Set up a feed that another program on this machine serves, and add it",
+                args: &[
+                    Arg::req("NAME", "the feed to set up"),
+                    Arg::any("VALUE", "what it is set up with, as KEY=VALUE (default: what is found on this machine)"),
+                ],
+                flags: &[],
+                example: "omacharts provider setup ibkr port=4002",
+                json: true,
+                writes: true,
                 workspace: false,
             },
         ],

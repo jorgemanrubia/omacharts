@@ -271,6 +271,12 @@ pub fn already_flat(source: &str, account: &str, contract: &str) -> Entry {
     Entry::info(source, format!("{account} · Already flat in {contract}"))
 }
 
+/// An entry filled and the orders that would close it were refused, so what
+/// was bought or sold is held with no exit.
+pub fn exits_not_placed(source: &str, contract: &str, why: &str) -> Entry {
+    Entry::warning(source, format!("{contract} · Filled, and its exits were not placed: {why}"))
+}
+
 /// A trading service reported a position or an order in a symbol that is no
 /// futures contract, so it is on no chart.
 pub fn unread_symbol(source: &str, symbol: &str) -> Entry {
