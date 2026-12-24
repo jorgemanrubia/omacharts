@@ -239,3 +239,75 @@ fn a_flatten_counts_a_fill_not_told_yet() {
     until("sold", || trading.book().fills.last().is_some_and(|fill| fill.side == Side::Sell));
     until("flat", || trading.book().positions.is_empty());
 }
+
+/// Another API client opens a bracket and later closes it: IB pushes the
+/// position change live, and this session automatically re-asks `ALL_OPEN_ORDERS`
+/// so the foreign stop and target appear — and disappear once closed — without
+/// disturbing working orders placed by this session itself.
+#[test]
+fn another_clients_position_change_refreshes_working_orders() {
+    let foreign: Arc<Mutex<Vec<(u32, Body)>>> = Arc::default();
+    let foreign_ans = foreign.clone();
+    let base = vec![(corn(), "0.25", 1)];
+    let gateway = Gateway::start(move |id, request| {
+        let first = request.fields().get(1).map_or(0, |value| value.int());
+        match id {
+            POSITIONS => vec![(POSITIONS_END, Body::new())],
+            OPEN_ORDERS => vec![(OPEN_END, Body::new())],
+            ALL_OPEN_ORDERS => {
+                let mut out = lock(&foreign_ans).clone();
+                out.push((OPEN_END, Body::new()));
+                out
+            }
+            EXECUTIONS => vec![(EXECUTIONS_END, Body::new().int(1, first))],
+            SUMMARY => {
+                let row = |tag, value| (SUMMARY_ROW, Body::new().int(1, first).text(2, ACCOUNT).text(3, tag).text(4, value).text(5, "USD"));
+                vec![row("NetLiquidation", "100000"), (SUMMARY_END, Body::new().int(1, first))]
+            }
+            PNL => vec![(PNL_IS, Body::new().int(1, first).double(2, 0.0).double(3, 0.0))],
+            PNL_SINGLE => vec![(PNL_SINGLE_IS, Body::new().int(1, first).double(4, 0.0))],
+            9 => {
+                let details = Body::new().text(2, base[0].1).int(5, base[0].2);
+                vec![(10, Body::new().int(1, first).message(2, &base[0].0).message(3, &details)), (52, Body::new().int(1, first))]
+            }
+            PLACE => {
+                let order = request.fields().get(3).unwrap().fields();
+                let body = order.fold(Body::new(), |body, (tag, value)| match value {
+                    crate::wire::Value::Bytes(_) => body.text(tag, value.text()),
+                    crate::wire::Value::Varint(n) => body.int(tag, n as i64),
+                    _ => body.double(tag, value.double().unwrap_or_default()),
+                });
+                vec![paper::open(&base[0].0, first, 0, &body, "Submitted"), paper::status(first, "Submitted", "0")]
+            }
+            _ => Vec::new(),
+        }
+    });
+    let (trading, _told) = signed_in(&gateway);
+    // Place one order of our own so we verify foreign refresh never prunes it.
+    let own_id = trading.place(&new(Side::Buy, OrderKind::Limit, Some(440.0))).unwrap();
+
+    // Another client (client_id=77) opens +2 with a stop and a target resting.
+    let stop = Body::new().text(5, "SELL").text(6, "2").text(8, "STP").double(10, 442.0).text(11, "GTC").text(12, ACCOUNT);
+    let target = Body::new().text(5, "SELL").text(6, "2").text(8, "LMT").double(9, 455.0).text(11, "GTC").text(12, ACCOUNT);
+    *lock(&foreign) = vec![
+        paper::open(&corn(), 301, 77, &stop, "Submitted"),
+        paper::open(&corn(), 302, 77, &target, "Submitted"),
+    ];
+    gateway.push(POSITION, &position("2", 44_700.0).1);
+
+    until("foreign stop and target appear", || {
+        let orders = trading.book().orders;
+        orders.iter().any(|o| !o.ours && o.kind == OrderKind::Stop && o.price == Some(442.0) && o.stage.working())
+            && orders.iter().any(|o| !o.ours && o.kind == OrderKind::Limit && o.price == Some(455.0) && o.stage.working())
+    });
+
+    // Later the other client flattens and cancels its exits; our own order stays working.
+    lock(&foreign).clear();
+    gateway.push(POSITION, &position("0", 0.0).1);
+
+    until("foreign exits pruned and own order kept", || {
+        let orders = trading.book().orders;
+        !orders.iter().any(|o| !o.ours && o.stage.working())
+            && orders.iter().any(|o| o.id == own_id && o.ours && o.stage.working())
+    });
+}
