@@ -1068,6 +1068,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ibkr"
+version = "0.1.0"
+
+[[package]]
 name = "icu_collections"
 version = "2.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1456,6 +1460,7 @@ dependencies = [
  "flate2",
  "gio",
  "gtk4",
+ "ibkr",
  "libadwaita",
  "omacharts-agent",
  "omacharts-chart",
@@ -1496,6 +1501,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "dtc",
+ "ibkr",
  "libc",
  "memmap2",
  "omacharts-studies",

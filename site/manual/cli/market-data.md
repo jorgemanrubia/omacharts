@@ -1,6 +1,6 @@
 ---
 title: "Market data"
-description: "Choosing the data feed, and signing in to one."
+description: "Choosing the data feed, and signing in to one or setting one up."
 section: agents
 parent: cli
 nav_order: 17
@@ -44,6 +44,20 @@ no saved thinkorswim session to forget
 
 Both take a feed's name and default to the feed in use. `provider logout
 yahoo` is refused with exit 5; Yahoo has no sign-in.
+
+## `provider setup`
+
+`provider setup ibkr` sets up Interactive Brokers and adds it to the feeds, as
+its dialog in Preferences does ([Market data
+feeds](/manual/market-data/#interactive-brokers)). `host=` and `port=` say
+where IB Gateway listens. With neither, it is this computer and port 4002. A
+value left out keeps what it was.
+
+```
+$ omacharts provider setup ibkr port=4002
+set up Interactive Brokers: port=4002 · set up · 127.0.0.1:4002
+  [exit 0]
+```
 
 ## `provider list` and `provider status`
 

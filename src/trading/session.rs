@@ -639,7 +639,7 @@ impl Desk {
                 Some(why) => Standing::Refused(why),
             };
         }
-        if login.signed_out || login.user.is_empty() {
+        if login.signed_out || !self.service_for(login).is_some_and(|service| service.signs_in_saved(login)) {
             return Standing::SignedOut;
         }
         if data && let Some(why) = data_feed_of(login).and_then(|feed| feed.setup).and_then(|setup| setup.refusal()) {

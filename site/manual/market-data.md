@@ -74,6 +74,18 @@ Schwab ends a session after a while. Charts stop updating and say so, and Prefer
 
 The session stays on this machine and is not in backups ([Where your data lives](/manual/your-data/#where-everything-is)).
 
+## Interactive Brokers
+
+Interactive Brokers shows prices from your IB account, through IB Gateway or Trader Workstation running on your computer. It carries futures, stocks and ETFs, some indexes and currencies, but not crypto.
+
+In Preferences › Data, press **Add a data feed…** and choose **Interactive Brokers**. The **Host** is `127.0.0.1` and the **Port** 4002 until you change them ([Trading services](/manual/brokers/#interactive-brokers)).
+
+Live prices need a market data subscription for the exchange, bought in IB's Client Portal. Without one, Interactive Brokers sends prices late and the chart says how many minutes. A paper account has the subscriptions of the live account only once they are shared with it, in the Client Portal's settings.
+
+Charts of 1 to 5 minutes start with the last five days, 15 and 30 minutes with ten, hourly with thirty and daily with two years.
+
+When IB Gateway closes or loses its connection, charts keep the bars they have and carry on once it is back.
+
 ## Bars nobody traded
 
 Now and then a feed serves a bar that nobody could have traded. EXUS.DE on 24 October 2025 is one price, 39.63, with no volume, between days that traded near 34. EURUSD on 27 January 2012 has a low of 0.76 on a day that traded around 1.31.

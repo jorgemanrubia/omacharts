@@ -1,11 +1,11 @@
 ---
 title: "Trading services"
-description: "Signing in to Rithmic for a futures account or a prop firm, the accounts that come with it, and the default account."
+description: "Signing in to Rithmic or Interactive Brokers, the accounts that come with a login, and the default account."
 section: trading
 nav_order: 34
 ---
 
-For now, Rithmic is the only trading service Omacharts supports.
+Omacharts trades through Rithmic and Interactive Brokers. A chart can take its prices from one and trade on an account of the other.
 
 {: .warning }
 Trading is experimental (**Beta**). It places real orders on real accounts, and nothing asks before an order is sent. Try it on a demo or evaluation account first.
@@ -41,6 +41,27 @@ The login is named after its system, such as **Rithmic Paper Trading**, and **Ri
 A Rithmic login also carries market data. Each login becomes a data feed of its own in Preferences › Data, named after it, such as **Rithmic (Rithmic Paper Trading)**; the first login's goes at the top, so charts of what it trades come from it ([Market data feeds](/manual/market-data/)). A chart given an account of another login switches to that login's feed, when it offers the symbol.
 
 Most futures prop firms run their accounts on Rithmic. Choose yours under **System** and sign in with the user it gave you.
+
+## Interactive Brokers
+
+Omacharts reaches Interactive Brokers through its own program, IB Gateway or Trader Workstation (TWS), running on your computer. Sign in there first, to your live or your paper account.
+
+In Preferences › **Trading**, press **Add a trading service…** and choose **Interactive Brokers**.
+
+| Field | What goes in it |
+|---|---|
+| **Host** | The computer IB Gateway runs on. `127.0.0.1`, this one, unless you change it |
+| **Port** | The port it listens on. 4002 unless you change it, which is IB Gateway's for a paper account. Its live port is 4001; TWS uses 7497 for paper and 7496 for live |
+
+The line below says whether IB Gateway answers there and how many accounts it has. **Let programs in** lists the settings it needs, under Configure › Settings › API › Settings: **Read-Only API** off, so that orders can be placed, and in TWS **Enable ActiveX and Socket Clients** on.
+
+There is no password to type. The accounts are the ones IB Gateway is signed in to, and a paper account has *(paper)* after its number.
+
+When IB Gateway closes, restarts or loses its connection, Omacharts keeps trying and carries on by itself once it is back. No order is sent in between. IB Gateway does not have to be running when Omacharts starts.
+
+An Interactive Brokers account trades futures and US stocks and ETFs. Anything else it holds, such as options, is in the [Trading panel](/manual/trading-panel/) and cannot be traded from a chart. An order placed in another program can be seen and not changed.
+
+Adding the login also adds Interactive Brokers as a data feed ([Market data feeds](/manual/market-data/#interactive-brokers)).
 
 ## Logins and accounts
 

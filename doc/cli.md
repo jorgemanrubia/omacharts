@@ -1672,6 +1672,10 @@ frozen application with the browser it is waiting for sitting on top of it.
 `provider logout` forgets the saved session. The browser profile stays, so
 signing in again is usually a click rather than another one-time code.
 
+`provider setup NAME KEY=VALUE…` sets up a feed that another program serves,
+and adds it: `provider setup ibkr port=4002` is Interactive Brokers through the
+IB Gateway listening there. With no values it is `127.0.0.1` and 4002.
+
 Sessions expire. When one does, charts say so rather than claiming the
 provider is unreachable, `provider status` says `Session expired`, and signing
 in again is the fix. All of this is also in Preferences → Market data →

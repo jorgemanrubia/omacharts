@@ -260,14 +260,14 @@ pub fn run(
             };
             let live = live.ok_or_else(no_window)?;
             live.add_login(id)?;
-            said(as_json, json!({"service": id, "dialog": true}), format!("the {label} sign-in is open in the window; the password is typed there"))
+            said(as_json, json!({"service": id, "dialog": true}), format!("the {label} sign-in is open in the window; finish it there"))
         }
         "sign-in" => {
             let login = find_login(store, required(m, "LOGIN")?)?;
             let live = live.ok_or_else(no_window)?;
             let asked = live.sign_in_login(&login.id)?;
             let text = match asked {
-                true => format!("the sign-in for {} is open in the window; its password is typed there", login.name),
+                true => format!("the sign-in for {} is open in the window; finish it there", login.name),
                 false => format!("signing in to {}; `omacharts trading logins` says when it is live", login.name),
             };
             said(as_json, json!({"login": login.name, "dialog": asked}), text)
@@ -644,7 +644,8 @@ fn logins(store: &Store, live: Option<&dyn Live>, as_json: bool) -> Result<Strin
         match &standings {
             Some(standings) => standings.iter().find(|(id, _)| *id == login.id).map(|(_, standing)| standing.clone()).unwrap_or(Standing::Ready),
             // Nothing is signed in with no window open.
-            None if login.signed_out || login.user.is_empty() => Standing::SignedOut,
+            None if login.signed_out => Standing::SignedOut,
+            None if !trading::service_for(&login.service).is_some_and(|service| service.signs_in_saved(login)) => Standing::SignedOut,
             None => Standing::Ready,
         }
     };

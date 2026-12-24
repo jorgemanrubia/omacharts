@@ -63,7 +63,7 @@ A range resolution is typed as a number of ticks and `r`, such as `8r`, and show
 
 ## What volume and range bars need
 
-Volume and range bars are built from single trades, so they need a data feed that has every trade with its size. Rithmic and Sierra Chart have them, for futures. Yahoo Finance and thinkorswim do not.
+Volume and range bars are built from single trades, so they need a data feed that has every trade with its size. Rithmic and Sierra Chart have them, for futures. Yahoo Finance, thinkorswim and Interactive Brokers do not.
 
 On any other feed or instrument the chart draws no bars and says *Volume and range bars are built from single trades. This data feed has none for this symbol.* A chart on such a feed also leaves the volume and range resolutions off its [strip](#the-resolution-strip) and its header's list, and [**Change resolution**](#change-resolution) does not take one.
 

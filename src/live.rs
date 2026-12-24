@@ -617,7 +617,7 @@ impl Live {
 /// provider refuses locally until then, at no network cost.
 pub fn retry_after(why: FetchFailure, attempt: u32) -> Option<Duration> {
     match why {
-        FetchFailure::NoSuchSymbol | FetchFailure::Unsupported | FetchFailure::Unserved => None,
+        FetchFailure::NoSuchSymbol | FetchFailure::Unsupported | FetchFailure::NotSubscribed | FetchFailure::Unserved => None,
         _ => Some((RETRY_FLOOR * 2u32.saturating_pow(attempt.min(16))).min(RETRY_CEILING)),
     }
 }

@@ -50,6 +50,8 @@
 
 #[cfg(any(test, feature = "fakes"))]
 pub mod fake;
+pub mod ibkr;
+mod live;
 pub mod rithmic;
 pub mod sierra;
 pub mod synthetic;
@@ -499,7 +501,7 @@ pub fn adopt_serving() -> bool {
 /// Order is the interface: the first is the default, the panel lists them
 /// like this, and a feed added at the end cannot change what an existing
 /// install is using.
-pub const LISTED: &[Listed] = &[yahoo::LISTED, tos::LISTED, rithmic::LISTED, sierra::LISTED];
+pub const LISTED: &[Listed] = &[yahoo::LISTED, tos::LISTED, rithmic::LISTED, sierra::LISTED, ibkr::LISTED];
 
 /// Feeds that exist only to prove the boundary holds: found by [`listed`],
 /// and so routed to and drawn on the Data page once an order names one, but

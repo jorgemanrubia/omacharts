@@ -4569,6 +4569,92 @@ pub(super) mod tests {
         });
     }
 
+    /// An account and a feed are chosen apart: an Interactive Brokers
+    /// account over Rithmic's and over Sierra Chart's data, and a Sierra
+    /// Chart account over Interactive Brokers', each show the position on
+    /// ES and have Buy and Sell to press.
+    #[test]
+    fn an_interactive_brokers_account_and_feed_go_with_any_other() {
+        use ibkr::fake::{paper, Gateway, ACCOUNT};
+        use omacharts_engine::contracts;
+        crate::ui::on_gtk(|| {
+            let front = contracts::front("ES", contracts::today()).expect("a front month").symbol;
+            let (_, month) = contracts::parse(&front, contracts::today()).expect("a month");
+            let es = paper::future(7, "ES", "CME", &month.first_day().format("%Y%m18").to_string(), &front, 50.0);
+            let standing = vec![paper::position(&es, "2", 370_000.0)];
+            let gateway: Gateway = paper::gateway(vec![(es, "0.25", 1)], standing);
+            let at_sierra = format!("{}{:02}_FUT_CME", &front[..3], month.year.rem_euclid(100));
+            let sierra = dtc::fake::Fake::builder().account("Sim1").position("Sim1", &at_sierra, 2, 7_400.0).start();
+            let _ = adw::init();
+            for (service, port, account, feed) in [
+                ("ibkr", gateway.endpoint().port, ACCOUNT, "rithmic"),
+                ("ibkr", gateway.endpoint().port, ACCOUNT, "sierra"),
+                ("sierra", sierra.port(), "Sim1", "ibkr"),
+            ] {
+                let on = format!("a {service} account over {feed}");
+                let store = Rc::new(Store::memory().expect("a store"));
+                crate::features::set(&store, crate::features::Feature::Sierra, true);
+                crate::features::adopt(&store);
+                let typed = trading::Typed {
+                    service: service.into(),
+                    name: service.into(),
+                    user: String::new(),
+                    password: String::new(),
+                    values: vec![("host".into(), "127.0.0.1".into()), ("port".into(), port.to_string())],
+                };
+                let id = trading::add_login(&store, &Kept::default(), &typed).unwrap();
+                crate::feeds::save_order(&store, &[feed.into(), "yahoo".into()]);
+                let login = trading::logins(&store).into_iter().find(|login| login.id == id).expect("the login");
+                let session = trading::service_for(service).expect(service).sign_in(&login, Box::new(|_| {})).expect("signed in");
+                session.refresh().expect("refreshed");
+                let app = adw::Application::new(None::<&str>, gio::ApplicationFlags::NON_UNIQUE);
+                let feeds = vec![Posing::feed(feed, feed, true), Posing::feed("yahoo", "Yahoo Finance", false)];
+                let window = Window::build_with(&app, &crate::ui::Shared::new(store.clone()), feeds);
+                for feed in window.feeds() {
+                    feed.usable.set(true);
+                }
+                assert!(window.desk.begin(&id));
+                window.desk.opened(&id, Ok(session.clone()));
+                window.desk.note(&store);
+                window.desk.tell();
+                let pane = window.focused_pane();
+                pane.account.replace(Some(format!("{id}/{account}")));
+                window.show_in(&pane, window.index.find("ES", None).expect("ES"));
+                assert_eq!(feed_on(&window, &pane).as_deref(), Some(feed), "{on}");
+                assert!(settle_for(&window, 5, || pane.view.last_price().is_some()), "never drew: {on}");
+                assert!(settle_for(&window, 5, || pane.view.mark_states().0.is_some()), "no position line: {on}");
+                assert!(pane.buy_button.is_sensitive() && pane.sell_button.is_sensitive(), "Buy and Sell greyed: {on}");
+                session.sign_out();
+            }
+        });
+    }
+
+    /// A login with nothing to type signs in at once, and no dialog opens
+    /// to ask for it.
+    #[test]
+    fn a_login_without_a_user_signs_in_with_nothing_asked() {
+        use adw::prelude::*;
+        crate::ui::on_gtk(|| {
+            let gateway = ibkr::fake::paper::gateway(Vec::new(), Vec::new());
+            let store = Rc::new(Store::memory().expect("a store"));
+            let typed = trading::Typed {
+                service: "ibkr".into(),
+                name: "Interactive Brokers".into(),
+                user: String::new(),
+                password: String::new(),
+                values: vec![("port".into(), gateway.endpoint().port.to_string())],
+            };
+            let id = trading::add_login(&store, &Kept::default(), &typed).unwrap();
+            let _ = adw::init();
+            let app = adw::Application::new(None::<&str>, gio::ApplicationFlags::NON_UNIQUE);
+            let feeds = vec![Posing::feed("yahoo", "Yahoo Finance", false)];
+            let window = Window::build_with(&app, &crate::ui::Shared::new(store.clone()), feeds);
+            assert_eq!(window.sign_in_login(&id), Ok(false), "asked for something");
+            assert!(window.window.visible_dialog().is_none());
+            assert!(settle_for(&window, 5, || window.desk.live(&id)), "never signed in");
+        });
+    }
+
     /// What `window` streams now, as symbol and feed pairs.
     fn streamed(window: &Rc<Window>) -> Vec<(String, String)> {
         window

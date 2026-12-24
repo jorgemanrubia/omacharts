@@ -72,13 +72,13 @@ impl Window {
     pub fn sign_in_login(self: &Rc<Self>, id: &str) -> Result<bool, String> {
         let logins = trading::logins(&self.store);
         let login = logins.iter().find(|login| login.id == id).ok_or_else(|| format!("no login {id}"))?;
-        if self.desk.service_for(login).is_none() {
+        let Some(service) = self.desk.service_for(login) else {
             return Err(format!("no trading service called {} in this build", login.service));
-        }
+        };
         if self.desk.live(id) {
             return Err(format!("{} is signed in already", login.name));
         }
-        if login.signed_out || login.user.is_empty() {
+        if login.signed_out || !service.signs_in_saved(login) {
             let dialog = crate::ui::sign_in_dialogs::login_dialog(&login.service)
                 .ok_or_else(|| format!("{} cannot be signed in to from this build", login.service))?;
             let taken = trading::names_taken(&self.store, Some(id));
