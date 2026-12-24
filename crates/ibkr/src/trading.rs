@@ -799,6 +799,7 @@ impl Inner {
             }
             *lock(&self.trouble) = None;
         }
+        self.moved.notify_all();
         (self.told)(Pulse::Moved);
         Ok(())
     }
@@ -1096,6 +1097,7 @@ impl Inner {
             .unwrap_or(Err(Error::Timeout))?;
             lock(&self.state).reconcile_unlisted(true);
         }
+        self.moved.notify_all();
         (self.told)(Pulse::Moved);
         Ok(())
     }
@@ -1165,13 +1167,17 @@ impl State {
                 continue;
             }
             let (mut filled_qty, mut notional) = (0.0, 0.0);
-            for fill in fills.iter().filter(|fill| fill.order == order.id) {
+            for fill in fills.iter().filter(|fill| fill.order == order.id && fill.contract.id == order.contract.id) {
                 filled_qty += fill.qty;
                 notional += fill.qty * fill.price;
             }
             if filled_qty > 0.0 {
+                // `EXECUTIONS` returns today's fills only, so keep any larger
+                // prior fill count/price reported across sessions.
+                if filled_qty >= order.filled {
+                    order.avg_fill_price = Some(notional / filled_qty);
+                }
                 order.filled = order.filled.max(filled_qty);
-                order.avg_fill_price = Some(notional / filled_qty);
             }
             order.stage = if order.qty > 0.0 && order.filled + 1e-9 >= order.qty {
                 Stage::Filled

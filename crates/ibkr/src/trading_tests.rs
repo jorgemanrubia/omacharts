@@ -383,6 +383,11 @@ fn position_change_during_sync_defers_order_refresh() {
             "syncing defers instead of scheduling immediately (synced={synced})"
         );
         assert!(state.orders_dirty, "deferred flag recorded for post-sync refresh (synced={synced})");
+        assert_eq!(
+            state.held[&(ACCOUNT.to_string(), CORN)].ahead.is_some(),
+            synced,
+            "ahead is only tracked once synced (synced={synced})"
+        );
     }
 }
 
