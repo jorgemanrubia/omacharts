@@ -62,6 +62,19 @@ const BACKOFF_CAP: Duration = Duration::from_secs(5);
 const STALE: Duration = Duration::from_secs(4);
 #[cfg(any(test, feature = "fake"))]
 const STALE: Duration = Duration::from_millis(300);
+/// How long to wait after a position moves before asking IB for all working
+/// orders, so multi-leg brackets and immediate exit moves settle into one
+/// listing.
+#[cfg(not(any(test, feature = "fake")))]
+const OTHER_ORDERS: Duration = Duration::from_millis(800);
+#[cfg(any(test, feature = "fake"))]
+const OTHER_ORDERS: Duration = Duration::from_millis(60);
+/// One follow-up order listing after a position move, catching exits placed
+/// or cancelled (or still in `PendingCancel`) slightly after the first listing.
+#[cfg(not(any(test, feature = "fake")))]
+const OTHER_ORDERS_FOLLOWUP: Duration = Duration::from_secs(4);
+#[cfg(any(test, feature = "fake"))]
+const OTHER_ORDERS_FOLLOWUP: Duration = Duration::from_millis(120);
 /// How long a flatten waits for its cancels before it closes what is left.
 const CANCELS: Duration = Duration::from_secs(2);
 const FILLS_KEPT: usize = 1000;
@@ -340,6 +353,9 @@ struct State {
     /// The orders of the listing being heard.
     listing: HashSet<i64>,
     synced: bool,
+    syncing: bool,
+    /// A position moved while a sync was in flight; re-list orders once done.
+    orders_dirty: bool,
 }
 
 /// What the second thread is asked to do.
@@ -350,6 +366,8 @@ enum Job {
     Follow(String, i64),
     /// Ask what is held once what is late has come, a fill just heard.
     Recount,
+    /// Ask again for all working orders after another client moved a position.
+    Orders,
     Return,
     Stop,
 }
@@ -360,6 +378,9 @@ struct Inner {
     moved: Condvar,
     client: Mutex<Option<Arc<Client>>>,
     jobs: Mutex<mpsc::Sender<Job>>,
+    /// Serialises full syncs and order listings so `State::listing` is never
+    /// shared by two concurrent listings.
+    listing_lock: Mutex<()>,
     /// The profit followed for each position, by request.
     followed: Mutex<HashMap<(String, i64), i64>>,
     told: Box<dyn Fn(Pulse) + Send + Sync>,
@@ -411,6 +432,7 @@ impl Trading {
             moved: Condvar::new(),
             client: Mutex::default(),
             jobs: Mutex::new(jobs),
+            listing_lock: Mutex::new(()),
             followed: Mutex::default(),
             told,
             trouble: Mutex::new(down.clone()),
@@ -551,7 +573,7 @@ impl Trading {
         // Read after the cancels, so one that filled instead is counted, and
         // after the fills of whatever IB says has filled: it may say so first.
         self.inner.wait(CANCELS, |state| {
-            let told = |order: &&Order| order.account == account && order.contract.id == contract && now() - order.at < 60;
+            let told = |order: &&Order| order.ours && order.account == account && order.contract.id == contract && now() - order.at < 60;
             let whole = |order: &Order| {
                 let heard: f64 = state.fills.iter().filter(|fill| fill.order == order.id).map(|fill| fill.qty).sum();
                 heard >= order.filled
@@ -729,21 +751,60 @@ impl Inner {
     /// Ask for everything, and wait for it. What a listing leaves out is
     /// gone.
     fn sync(self: &Arc<Self>) -> Result<(), Error> {
-        let client = self.client()?;
-        let (positions, orders, accounts, master) = {
-            let mut state = lock(&self.state);
-            state.round += 1;
-            state.listing.clear();
-            (state.positions_told, state.orders_told, state.accounts.clone(), state.client == MASTER)
-        };
-        client.send(POSITIONS, &Body::new())?;
-        if master {
-            client.send(AUTO_OPEN, &Body::new().flag(1, true))?;
-        }
-        client.send(OPEN_ORDERS, &Body::new())?;
-        client.send(ALL_OPEN_ORDERS, &Body::new())?;
-        self.money(&client, &accounts)?;
+        {
+            let _listing = lock(&self.listing_lock);
+            let client = self.client()?;
+            let (positions, orders, accounts, master) = {
+                let mut state = lock(&self.state);
+                state.syncing = true;
+                state.orders_dirty = false;
+                state.round += 1;
+                state.listing.clear();
+                (state.positions_told, state.orders_told, state.accounts.clone(), state.client == MASTER)
+            };
+            struct SyncGuard<'a>(&'a Inner);
+            impl Drop for SyncGuard<'_> {
+                fn drop(&mut self) {
+                    let dirty = {
+                        let mut state = lock(&self.0.state);
+                        state.syncing = false;
+                        std::mem::take(&mut state.orders_dirty)
+                    };
+                    if dirty {
+                        self.0.job(Job::Orders);
+                    }
+                }
+            }
+            let _guard = SyncGuard(self);
+            client.send(POSITIONS, &Body::new())?;
+            if master {
+                client.send(AUTO_OPEN, &Body::new().flag(1, true))?;
+            }
+            client.send(OPEN_ORDERS, &Body::new())?;
+            client.send(ALL_OPEN_ORDERS, &Body::new())?;
+            self.money(&client, &accounts)?;
 
+            self.fetch_executions(&client)?;
+            self.wait(ANSWER, |state| match state.positions_told > positions && state.orders_told >= orders + 2 {
+                true => Some(Ok(())),
+                // Dropped meanwhile: the rest is not coming.
+                false => client.is_closed().then_some(Err(Error::Closed)),
+            })
+            .unwrap_or(Err(Error::Timeout))?;
+            {
+                let mut state = lock(&self.state);
+                state.listed_alone();
+                state.reconcile_unlisted(false);
+                state.synced = true;
+            }
+            *lock(&self.trouble) = None;
+        }
+        self.moved.notify_all();
+        (self.told)(Pulse::Moved);
+        Ok(())
+    }
+
+    fn fetch_executions(self: &Arc<Self>, client: &Arc<Client>) -> Result<(), Error> {
         let hearing = self.clone();
         client.ask(
             EXECUTIONS,
@@ -756,27 +817,7 @@ impl Inner {
                 message.id == EXECUTIONS_END
             },
             ANSWER,
-        )?;
-        self.wait(ANSWER, |state| match state.positions_told > positions && state.orders_told >= orders + 2 {
-            true => Some(Ok(())),
-            // Dropped meanwhile: the rest is not coming.
-            false => client.is_closed().then_some(Err(Error::Closed)),
-        })
-        .unwrap_or(Err(Error::Timeout))?;
-        {
-            let mut state = lock(&self.state);
-            state.listed_alone();
-            let State { orders, listing, .. } = &mut *state;
-            for (id, order) in orders.iter_mut() {
-                if order.stage.working() && !listing.contains(id) {
-                    order.stage = Stage::Cancelled;
-                }
-            }
-            state.synced = true;
-        }
-        *lock(&self.trouble) = None;
-        (self.told)(Pulse::Moved);
-        Ok(())
+        )
     }
 
     /// The accounts' money and profit, once, and followed from then on.
@@ -935,15 +976,34 @@ fn work(weak: &Weak<Inner>, queue: &mpsc::Receiver<Job>) {
     let mut wait = BACKOFF;
     // When what is held is asked for again, a fill having been heard.
     let mut recount: Option<Instant> = None;
+    // When all working orders are asked for again (primary + one follow-up).
+    let mut orders: Option<(Instant, bool)> = None;
     loop {
-        let job = match recount {
+        let next = match (recount, orders.map(|(at, _)| at)) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        let job = match next {
             None => queue.recv().ok(),
             Some(at) => match queue.recv_timeout(at.saturating_duration_since(Instant::now())) {
                 Err(mpsc::RecvTimeoutError::Timeout) => {
-                    recount = None;
+                    let now = Instant::now();
+                    let do_recount = recount.is_some_and(|at| at <= now);
+                    let do_orders = orders.filter(|(at, _)| *at <= now);
+                    if do_recount {
+                        recount = None;
+                    }
+                    if let Some((_, followup)) = do_orders {
+                        orders = followup.then(|| (now + OTHER_ORDERS_FOLLOWUP, false));
+                    }
                     let Some(inner) = weak.upgrade() else { return };
-                    // Dropped meanwhile, it is all asked for on return.
-                    let _ = inner.recount();
+                    if do_recount {
+                        // Dropped meanwhile, it is all asked for on return.
+                        let _ = inner.recount();
+                    }
+                    if do_orders.is_some() {
+                        let _ = inner.refresh_orders();
+                    }
                     continue;
                 }
                 job => job.ok(),
@@ -959,6 +1019,15 @@ fn work(weak: &Weak<Inner>, queue: &mpsc::Receiver<Job>) {
             Job::Detail(id) => inner.detail(id),
             Job::Follow(account, id) => inner.follow(account, id),
             Job::Recount => recount = Some(Instant::now() + STALE),
+            // Keep the earliest deadline so a burst of moves cannot starve the
+            // listing, while ensuring a follow-up still runs afterwards.
+            Job::Orders => {
+                let first = Instant::now() + OTHER_ORDERS;
+                orders = match orders {
+                    Some((at, _)) if at <= first => Some((at, true)),
+                    _ => Some((first, true)),
+                };
+            }
             Job::Return => {
                 drop(inner);
                 std::thread::sleep(wait);
@@ -990,14 +1059,45 @@ fn work(weak: &Weak<Inner>, queue: &mpsc::Receiver<Job>) {
 impl Inner {
     /// Ask what is held, and hold that.
     fn recount(&self) -> Result<(), Error> {
-        let told = {
-            let mut state = lock(&self.state);
-            state.round += 1;
-            state.positions_told
-        };
-        self.client()?.send(POSITIONS, &Body::new())?;
-        self.wait(ANSWER, |state| (state.positions_told > told).then_some(())).ok_or(Error::Timeout)?;
-        lock(&self.state).listed_alone();
+        {
+            let _listing = lock(&self.listing_lock);
+            let told = {
+                let mut state = lock(&self.state);
+                state.round += 1;
+                state.positions_told
+            };
+            self.client()?.send(POSITIONS, &Body::new())?;
+            self.wait(ANSWER, |state| (state.positions_told > told).then_some(())).ok_or(Error::Timeout)?;
+            lock(&self.state).listed_alone();
+        }
+        (self.told)(Pulse::Moved);
+        Ok(())
+    }
+
+    /// Ask for all working orders and today's executions across every API
+    /// client (IB pushes position changes live across clients, but
+    /// `ALL_OPEN_ORDERS` is a one-shot snapshot). Foreign working orders that
+    /// dropped out of the listing are marked `Filled` when backed by fills,
+    /// otherwise `Cancelled`, leaving this session's own orders untouched.
+    fn refresh_orders(self: &Arc<Self>) -> Result<(), Error> {
+        {
+            let _listing = lock(&self.listing_lock);
+            let client = self.client()?;
+            let told = {
+                let mut state = lock(&self.state);
+                state.listing.clear();
+                state.orders_told
+            };
+            client.send(ALL_OPEN_ORDERS, &Body::new())?;
+            self.fetch_executions(&client)?;
+            self.wait(ANSWER, |state| match state.orders_told > told {
+                true => Some(Ok(())),
+                false => client.is_closed().then_some(Err(Error::Closed)),
+            })
+            .unwrap_or(Err(Error::Timeout))?;
+            lock(&self.state).reconcile_unlisted(true);
+        }
+        self.moved.notify_all();
         (self.told)(Pulse::Moved);
         Ok(())
     }
@@ -1056,6 +1156,37 @@ impl State {
         self.held.retain(|_, held| held.round == round || held.before.iter().any(|(_, at)| at.elapsed() < STALE));
     }
 
+    /// Settle working orders missing from the latest `ALL_OPEN_ORDERS` listing:
+    /// mark `Filled` if today's executions account for them, otherwise
+    /// `Cancelled`. When `foreign_only` is true, orders placed by this session
+    /// are left untouched.
+    fn reconcile_unlisted(&mut self, foreign_only: bool) {
+        let State { orders, listing, fills, .. } = self;
+        for (id, order) in orders.iter_mut() {
+            if !order.stage.working() || listing.contains(id) || (foreign_only && order.ours) {
+                continue;
+            }
+            let (mut filled_qty, mut notional) = (0.0, 0.0);
+            for fill in fills.iter().filter(|fill| fill.order == order.id && fill.contract.id == order.contract.id) {
+                filled_qty += fill.qty;
+                notional += fill.qty * fill.price;
+            }
+            if filled_qty > 0.0 {
+                // `EXECUTIONS` returns today's fills only, so keep any larger
+                // prior fill count/price reported across sessions.
+                if filled_qty >= order.filled {
+                    order.avg_fill_price = Some(notional / filled_qty);
+                }
+                order.filled = order.filled.max(filled_qty);
+            }
+            order.stage = if order.qty > 0.0 && order.filled + 1e-9 >= order.qty {
+                Stage::Filled
+            } else {
+                Stage::Cancelled
+            };
+        }
+    }
+
     fn fold(&mut self, message: Message<'_>, jobs: &mut Vec<Job>) -> bool {
         let fields = message.fields;
         let folded = match message.id {
@@ -1094,23 +1225,39 @@ impl State {
         let key = (account.clone(), contract.id);
         let round = self.round;
         let synced = self.synced;
+        let syncing = self.syncing;
         let fresh = Held { round, ..Held::default() };
         let held = self.held.entry(key.clone()).or_insert(fresh);
         held.round = round;
         held.before.retain(|(_, at)| at.elapsed() < STALE);
-        if qty == held.qty {
+        // Any position change not already accounted for by a local fill
+        // (another client's trade, or IB pushing position before our fill).
+        let position_moved = if qty == held.qty {
             held.before.clear();
+            false
         } else if held.before.iter().any(|(before, _)| *before == qty) {
             return None;
         } else if synced {
             let already = held.ahead.filter(|(_, at)| at.elapsed() < STALE).map_or(0.0, |(ahead, _)| ahead);
             held.ahead = Some((already + qty - held.qty, Instant::now()));
-        }
+            true
+        } else {
+            // During sign-in or reconnect sync, `synced` is still false; record
+            // any position movement so `sync()` schedules a post-sync listing.
+            syncing
+        };
         let was = held.qty != 0.0;
         held.qty = qty;
         held.cost = cost.or(held.cost.filter(|_| qty != 0.0));
         if (qty != 0.0) != was || qty != 0.0 {
             jobs.push(Job::Follow(account, contract.id));
+        }
+        if position_moved {
+            if syncing {
+                self.orders_dirty = true;
+            } else {
+                jobs.push(Job::Orders);
+            }
         }
         if qty == 0.0 && held.before.is_empty() && held.ahead.is_none() {
             self.held.remove(&key);
