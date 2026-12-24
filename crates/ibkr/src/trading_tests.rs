@@ -242,12 +242,15 @@ fn a_flatten_counts_a_fill_not_told_yet() {
 
 /// Another API client opens a bracket and later closes it: IB pushes the
 /// position change live, and this session automatically re-asks `ALL_OPEN_ORDERS`
-/// so the foreign stop and target appear — and disappear once closed — without
-/// disturbing working orders placed by this session itself.
+/// and `EXECUTIONS` so the foreign stop and target appear — and resolve cleanly
+/// to `Filled` vs `Cancelled` once closed — without disturbing working orders
+/// placed by this session itself.
 #[test]
 fn another_clients_position_change_refreshes_working_orders() {
     let foreign: Arc<Mutex<Vec<(u32, Body)>>> = Arc::default();
+    let foreign_fills: Arc<Mutex<Vec<(u32, Body)>>> = Arc::default();
     let foreign_ans = foreign.clone();
+    let fills_ans = foreign_fills.clone();
     let base = vec![(corn(), "0.25", 1)];
     let gateway = Gateway::start(move |id, request| {
         let first = request.fields().get(1).map_or(0, |value| value.int());
@@ -259,7 +262,20 @@ fn another_clients_position_change_refreshes_working_orders() {
                 out.push((OPEN_END, Body::new()));
                 out
             }
-            EXECUTIONS => vec![(EXECUTIONS_END, Body::new().int(1, first))],
+            EXECUTIONS => {
+                let mut out: Vec<(u32, Body)> = lock(&fills_ans)
+                    .iter()
+                    .map(|(mid, body)| {
+                        let req_body = body.fields().fold(Body::new().int(1, first), |acc, (tag, value)| match (tag, value) {
+                            (2 | 3, crate::wire::Value::Bytes(part)) => acc.message(tag, &Body::from(part)),
+                            _ => acc,
+                        });
+                        (*mid, req_body)
+                    })
+                    .collect();
+                out.push((EXECUTIONS_END, Body::new().int(1, first)));
+                out
+            }
             SUMMARY => {
                 let row = |tag, value| (SUMMARY_ROW, Body::new().int(1, first).text(2, ACCOUNT).text(3, tag).text(4, value).text(5, "USD"));
                 vec![row("NetLiquidation", "100000"), (SUMMARY_END, Body::new().int(1, first))]
@@ -286,7 +302,7 @@ fn another_clients_position_change_refreshes_working_orders() {
     // Place one order of our own so we verify foreign refresh never prunes it.
     let own_id = trading.place(&new(Side::Buy, OrderKind::Limit, Some(440.0))).unwrap();
 
-    // Another client (client_id=77) opens +2 with a stop and a target resting.
+    // Another client (client_id=77) opens +2 with a stop (perm 9301) and target (perm 9302).
     let stop = Body::new().text(5, "SELL").text(6, "2").text(8, "STP").double(10, 442.0).text(11, "GTC").text(12, ACCOUNT);
     let target = Body::new().text(5, "SELL").text(6, "2").text(8, "LMT").double(9, 455.0).text(11, "GTC").text(12, ACCOUNT);
     *lock(&foreign) = vec![
@@ -301,13 +317,61 @@ fn another_clients_position_change_refreshes_working_orders() {
             && orders.iter().any(|o| !o.ours && o.kind == OrderKind::Limit && o.price == Some(455.0) && o.stage.working())
     });
 
-    // Later the other client flattens and cancels its exits; our own order stays working.
+    // Later the foreign target (302 -> perm 9302) fills and its paired stop (301 -> perm 9301) is cancelled.
     lock(&foreign).clear();
+    *lock(&foreign_fills) = vec![paper::execution(&corn(), 302, "SLD", "2")];
     gateway.push(POSITION, &position("0", 0.0).1);
 
-    until("foreign exits pruned and own order kept", || {
+    until("foreign target marked filled, paired stop cancelled, and own order kept", || {
         let orders = trading.book().orders;
-        !orders.iter().any(|o| !o.ours && o.stage.working())
+        orders.iter().any(|o| o.id == "9302" && o.stage == Stage::Filled && o.filled == 2.0)
+            && orders.iter().any(|o| o.id == "9301" && o.stage == Stage::Cancelled)
             && orders.iter().any(|o| o.id == own_id && o.ours && o.stage.working())
     });
+
+    // Late-arriving foreign exit placed after the first listing is caught by the follow-up.
+    let late_stop = Body::new().text(5, "SELL").text(6, "1").text(8, "STP").double(10, 441.0).text(11, "GTC").text(12, ACCOUNT);
+    gateway.push(POSITION, &position("1", 22_350.0).1);
+    std::thread::sleep(Duration::from_millis(85));
+    *lock(&foreign) = vec![paper::open(&corn(), 303, 77, &late_stop, "Submitted")];
+
+    until("follow-up listing picks up late foreign exit", || {
+        trading.book().orders.iter().any(|o| o.id == "9303" && !o.ours && o.stage.working())
+    });
+
+    // A burst of position updates keeps the earliest deadline instead of starving the refresh.
+    let burst_stop = Body::new().text(5, "SELL").text(6, "2").text(8, "STP").double(10, 443.0).text(11, "GTC").text(12, ACCOUNT);
+    *lock(&foreign) = vec![paper::open(&corn(), 304, 77, &burst_stop, "Submitted")];
+    for qty in ["2", "3", "2", "3", "2"] {
+        gateway.push(POSITION, &position(qty, 44_700.0).1);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    until("burst of position updates still refreshes promptly", || {
+        trading.book().orders.iter().any(|o| o.id == "9304" && !o.ours && o.stage.working())
+    });
+}
+
+#[test]
+fn foreign_filled_order_without_execution_does_not_stall_flatten() {
+    let theirs = Body::new().text(5, "BUY").text(6, "1").text(8, "LMT").double(9, 447.0).text(11, "GTC").text(12, ACCOUNT);
+    let gateway = gateway(vec![open(71, 99, &theirs, "Filled")]);
+    let (trading, _told) = signed_in(&gateway);
+    // Mark the foreign order as filled with no local execution record.
+    let (id, status) = paper::status(71, "Filled", "1");
+    gateway.push(id, &status);
+    let started = Instant::now();
+    assert_eq!(trading.flatten(ACCOUNT, CORN, "omacharts:4"), Ok(0));
+    assert!(started.elapsed() < Duration::from_secs(1), "foreign order should not stall flatten for 2s: {:?}", started.elapsed());
+}
+
+#[test]
+fn position_change_during_sync_defers_order_refresh() {
+    let mut state = State::default();
+    state.synced = true;
+    state.syncing = true;
+    let body = position("2", 44_700.0).1;
+    let mut jobs = Vec::new();
+    assert!(state.position(body.fields(), &mut jobs).is_some());
+    assert!(!jobs.iter().any(|job| matches!(job, Job::Orders)), "syncing defers instead of scheduling immediately");
+    assert!(state.orders_dirty, "deferred flag recorded for post-sync refresh");
 }
