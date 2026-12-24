@@ -339,16 +339,21 @@ fn another_clients_position_change_refreshes_working_orders() {
         trading.book().orders.iter().any(|o| o.id == "9303" && !o.ours && o.stage.working())
     });
 
-    // A burst of position updates keeps the earliest deadline instead of starving the refresh.
+    // A continuous burst of position updates every 20 ms (well under OTHER_ORDERS = 60 ms)
+    // must still trigger a refresh *while* the burst is ongoing instead of starving it.
     let burst_stop = Body::new().text(5, "SELL").text(6, "2").text(8, "STP").double(10, 443.0).text(11, "GTC").text(12, ACCOUNT);
     *lock(&foreign) = vec![paper::open(&corn(), 304, 77, &burst_stop, "Submitted")];
-    for qty in ["2", "3", "2", "3", "2"] {
+    let mut seen_during_burst = false;
+    for step in 0..40 {
+        let qty = if step % 2 == 0 { "2" } else { "3" };
         gateway.push(POSITION, &position(qty, 44_700.0).1);
         std::thread::sleep(Duration::from_millis(20));
+        if trading.book().orders.iter().any(|o| o.id == "9304" && !o.ours && o.stage.working()) {
+            seen_during_burst = true;
+            break;
+        }
     }
-    until("burst of position updates still refreshes promptly", || {
-        trading.book().orders.iter().any(|o| o.id == "9304" && !o.ours && o.stage.working())
-    });
+    assert!(seen_during_burst, "order refresh was starved while position updates kept arriving");
 }
 
 #[test]
@@ -366,12 +371,74 @@ fn foreign_filled_order_without_execution_does_not_stall_flatten() {
 
 #[test]
 fn position_change_during_sync_defers_order_refresh() {
+    for synced in [false, true] {
+        let mut state = State::default();
+        state.synced = synced;
+        state.syncing = true;
+        let body = position("2", 44_700.0).1;
+        let mut jobs = Vec::new();
+        assert!(state.position(body.fields(), &mut jobs).is_some());
+        assert!(
+            !jobs.iter().any(|job| matches!(job, Job::Orders)),
+            "syncing defers instead of scheduling immediately (synced={synced})"
+        );
+        assert!(state.orders_dirty, "deferred flag recorded for post-sync refresh (synced={synced})");
+    }
+}
+
+#[test]
+fn partial_fill_then_cancel_reconciles_as_cancelled_for_foreign_and_own_orders() {
     let mut state = State::default();
-    state.synced = true;
-    state.syncing = true;
-    let body = position("2", 44_700.0).1;
-    let mut jobs = Vec::new();
-    assert!(state.position(body.fields(), &mut jobs).is_some());
-    assert!(!jobs.iter().any(|job| matches!(job, Job::Orders)), "syncing defers instead of scheduling immediately");
-    assert!(state.orders_dirty, "deferred flag recorded for post-sync refresh");
+    let contract = listed(corn().fields(), None).unwrap();
+    let make_order = |perm: i64, ours: bool| Order {
+        id: perm.to_string(),
+        number: 1,
+        account: ACCOUNT.into(),
+        contract: contract.clone(),
+        side: Side::Buy,
+        qty: 2.0,
+        kind: OrderKind::Limit,
+        price: Some(447.0),
+        stage: Stage::Working,
+        filled: 0.0,
+        avg_fill_price: None,
+        ours,
+        at: 1_700_000_000,
+        tag: String::new(),
+        parent: 0,
+        group: String::new(),
+        group_kind: 0,
+        tif: "DAY".into(),
+        limit: Some(447.0),
+        aux: None,
+    };
+    state.orders.insert(9101, make_order(9101, false));
+    state.orders.insert(9102, make_order(9102, true));
+    for (exec_id, order_id) in [("e1", "9101"), ("e2", "9102")] {
+        state.fills.push(Fill {
+            id: exec_id.into(),
+            order: order_id.into(),
+            account: ACCOUNT.into(),
+            contract: contract.clone(),
+            side: Side::Buy,
+            qty: 1.0,
+            price: 447.25,
+            time: "20261224 05:22:54 US/Central".into(),
+        });
+    }
+
+    // Foreign-only reconcile settles the foreign order as Cancelled (with filled=1) and leaves ours Working.
+    state.reconcile_unlisted(true);
+    let foreign = &state.orders[&9101];
+    assert_eq!(foreign.stage, Stage::Cancelled);
+    assert_eq!(foreign.filled, 1.0);
+    assert_eq!(foreign.avg_fill_price, Some(447.25));
+    assert_eq!(state.orders[&9102].stage, Stage::Working);
+
+    // Full reconcile (as in sync()) also settles our partly-filled unlisted order as Cancelled, never Filled.
+    state.reconcile_unlisted(false);
+    let own = &state.orders[&9102];
+    assert_eq!(own.stage, Stage::Cancelled);
+    assert_eq!(own.filled, 1.0);
+    assert_eq!(own.avg_fill_price, Some(447.25));
 }

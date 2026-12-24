@@ -751,7 +751,7 @@ impl Inner {
     /// Ask for everything, and wait for it. What a listing leaves out is
     /// gone.
     fn sync(self: &Arc<Self>) -> Result<(), Error> {
-        let dirty = {
+        {
             let _listing = lock(&self.listing_lock);
             let client = self.client()?;
             let (positions, orders, accounts, master) = {
@@ -765,7 +765,14 @@ impl Inner {
             struct SyncGuard<'a>(&'a Inner);
             impl Drop for SyncGuard<'_> {
                 fn drop(&mut self) {
-                    lock(&self.0.state).syncing = false;
+                    let dirty = {
+                        let mut state = lock(&self.0.state);
+                        state.syncing = false;
+                        std::mem::take(&mut state.orders_dirty)
+                    };
+                    if dirty {
+                        self.0.job(Job::Orders);
+                    }
                 }
             }
             let _guard = SyncGuard(self);
@@ -784,18 +791,13 @@ impl Inner {
                 false => client.is_closed().then_some(Err(Error::Closed)),
             })
             .unwrap_or(Err(Error::Timeout))?;
-            let dirty = {
+            {
                 let mut state = lock(&self.state);
                 state.listed_alone();
                 state.reconcile_unlisted(false);
                 state.synced = true;
-                std::mem::take(&mut state.orders_dirty)
-            };
+            }
             *lock(&self.trouble) = None;
-            dirty
-        };
-        if dirty {
-            self.job(Job::Orders);
         }
         (self.told)(Pulse::Moved);
         Ok(())
@@ -1170,10 +1172,12 @@ impl State {
             if filled_qty > 0.0 {
                 order.filled = order.filled.max(filled_qty);
                 order.avg_fill_price = Some(notional / filled_qty);
-                order.stage = Stage::Filled;
-            } else {
-                order.stage = Stage::Cancelled;
             }
+            order.stage = if order.qty > 0.0 && order.filled + 1e-9 >= order.qty {
+                Stage::Filled
+            } else {
+                Stage::Cancelled
+            };
         }
     }
 
@@ -1232,7 +1236,9 @@ impl State {
             held.ahead = Some((already + qty - held.qty, Instant::now()));
             true
         } else {
-            false
+            // During sign-in or reconnect sync, `synced` is still false; record
+            // any position movement so `sync()` schedules a post-sync listing.
+            syncing
         };
         let was = held.qty != 0.0;
         held.qty = qty;
