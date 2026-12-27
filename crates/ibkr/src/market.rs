@@ -23,6 +23,8 @@ const MARKET_DATA: u32 = 1;
 const CANCEL_MARKET_DATA: u32 = 2;
 const CONTRACT: u32 = 9;
 const HISTORY: u32 = 20;
+/// IB's error for a contract it does not have.
+const NO_CONTRACT: i64 = 200;
 const CANCEL_HISTORY: u32 = 25;
 const DATA_TYPE: u32 = 59;
 const TICK_BY_TICK: u32 = 97;
@@ -177,6 +179,37 @@ pub(crate) fn asked(instrument: &Instrument) -> Body {
     }
 }
 
+/// Every contract IB has for `instrument`, soonest to expire first.
+///
+/// For a dated future, verifies the returned contract's delivery month matches
+/// the requested month: NYMEX energy contracts (`CL`, `MCL`, `NG`) expire in
+/// the calendar month prior to their delivery month, so IB's `YYYYMM` filter
+/// on `lastTradeDateOrContractMonth` can match the expiry month instead (e.g.
+/// returning March `MCLH7` when February `MCLG7` was asked for). When that
+/// happens, falls back to listing all active months for `(root, exchange)` and
+/// selecting the exact contract month.
+pub(crate) fn look_up_instrument(client: &Client, instrument: &Instrument) -> Result<Vec<Listed>, Error> {
+    if let Instrument::Future { root, exchange, month: Some(target) } = instrument {
+        let matched = |found: Vec<Listed>| -> Vec<Listed> {
+            found.into_iter().filter(|c| c.month.is_none_or(|m| m == *target)).collect()
+        };
+        match look_up(client, &asked(instrument)) {
+            Ok(found) => {
+                let exact = matched(found);
+                if !exact.is_empty() {
+                    return Ok(exact);
+                }
+            }
+            Err(Error::Said { code: NO_CONTRACT, .. }) => {}
+            Err(err) => return Err(err),
+        }
+        let all = Instrument::Future { root: root.clone(), exchange: exchange.clone(), month: None };
+        let found = look_up(client, &asked(&all))?;
+        return Ok(found.into_iter().filter(|c| c.month == Some(*target)).collect());
+    }
+    look_up(client, &asked(instrument))
+}
+
 /// Every contract IB has for `contract`, soonest to expire first.
 pub(crate) fn look_up(client: &Client, contract: &Body) -> Result<Vec<Listed>, Error> {
     let mut found = client.ask(
@@ -317,6 +350,8 @@ struct Inner {
     /// Held while connecting, so that two charts opened at once make one
     /// connection.
     client: Mutex<Option<Arc<Client>>>,
+    /// IB's number for each month of a future asked for so far.
+    months: Mutex<HashMap<Instrument, i64>>,
     watches: Mutex<HashMap<u64, Arc<Watching>>>,
     next: AtomicU64,
     /// A thread is bringing the connection back.
@@ -336,7 +371,9 @@ enum Prints {
 }
 
 struct Watching {
-    contract: Body,
+    instrument: Instrument,
+    /// It is being started: finding its month takes a moment.
+    starting: AtomicBool,
     prints: Prints,
     hear: Mutex<Box<dyn FnMut(Live) + Send>>,
     /// The requests feeding it, and the message that ends each.
@@ -381,6 +418,7 @@ impl Market {
             inner: Arc::new(Inner {
                 endpoint,
                 client: Mutex::default(),
+                months: Mutex::default(),
                 watches: Mutex::default(),
                 next: AtomicU64::new(1),
                 returning: AtomicBool::new(false),
@@ -392,7 +430,7 @@ impl Market {
     /// Every contract IB lists for `instrument`: a root's months, oldest
     /// first, or the one thing it names.
     pub fn listed(&self, instrument: &Instrument) -> Result<Vec<Listed>, Error> {
-        look_up(&*self.inner.client()?, &asked(instrument))
+        look_up_instrument(&*self.inner.client()?, instrument)
     }
 
     /// The month IB's continuous series of `root` is in now. Refused when
@@ -415,7 +453,11 @@ impl Market {
         if let Instrument::Future { month: None, .. } = instrument {
             return Err(Error::Protocol("bars are one contract's: name the month".into()));
         }
-        self.history(asked(instrument), shown(instrument), size, from, until)
+        if until.is_some_and(|until| from >= until) {
+            return Ok(Vec::new());
+        }
+        let contract = self.inner.contract(&*self.inner.client()?, instrument)?;
+        self.history(contract, shown(instrument), size, from, until)
     }
 
     /// IB's own continuous series of `root`, as traded, up to now, for a
@@ -468,7 +510,8 @@ impl Market {
     pub fn watch(&self, instrument: &Instrument, hear: impl FnMut(Live) + Send + 'static) -> Watch {
         let number = self.inner.next.fetch_add(1, Ordering::Relaxed);
         let watching = Arc::new(Watching {
-            contract: asked(instrument),
+            instrument: instrument.clone(),
+            starting: AtomicBool::new(false),
             prints: match instrument {
                 Instrument::Fx { .. } => Prints::Middle,
                 Instrument::Index { .. } => Prints::Levels,
@@ -506,6 +549,29 @@ impl Drop for Market {
 }
 
 impl Inner {
+    /// `instrument` as bars and trades are asked for. One month of a future
+    /// is asked for by IB's number for it, since asked for by its month IB
+    /// may answer the one that expires then: see [`look_up_instrument`].
+    fn contract(&self, client: &Client, instrument: &Instrument) -> Result<Body, Error> {
+        let Instrument::Future { exchange, month: Some(_), .. } = instrument else {
+            return Ok(asked(instrument));
+        };
+        let known = lock(&self.months).get(instrument).copied();
+        let id = match known {
+            Some(id) => id,
+            None => {
+                let found = look_up_instrument(client, instrument)?;
+                let id = found
+                    .first()
+                    .map(|listed| listed.id)
+                    .ok_or_else(|| Error::Said { code: NO_CONTRACT, message: "IB does not list that month".into() })?;
+                lock(&self.months).insert(instrument.clone(), id);
+                id
+            }
+        };
+        Ok(Body::new().int(1, id).text(8, symbols::exchange_at_ib(exchange)))
+    }
+
     /// The connection, made if there is none.
     fn client(self: &Arc<Self>) -> Result<Arc<Client>, Error> {
         let mut held = lock(&self.client);
@@ -602,13 +668,34 @@ impl Inner {
         }
     }
 
-    /// Tick by tick, unless what is watched has no trades.
+    /// Find what is watched and hear it, unless that is under way.
     fn start(self: &Arc<Self>, client: &Arc<Client>, watching: &Arc<Watching>) {
+        if watching.starting.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let found = self.contract(client, &watching.instrument);
+        if let Ok(contract) = &found {
+            self.hear(client, watching, contract);
+        }
+        watching.starting.store(false, Ordering::Release);
+        if let Err(error) = found {
+            // Refused, it would be refused again.
+            let refused = matches!(error, Error::Said { .. });
+            watching.say(Live::Lost(error));
+            if !refused {
+                self.come_back();
+            }
+        }
+    }
+
+    /// Tick by tick, unless what is watched has no trades.
+    fn hear(self: &Arc<Self>, client: &Arc<Client>, watching: &Arc<Watching>, contract: &Body) {
         if watching.prints != Prints::Trades {
-            return self.stream(client, watching);
+            return self.stream(client, watching, contract);
         }
         let request = client.next_id();
         let (weak, held, told) = (Arc::downgrade(self), Arc::downgrade(client), watching.clone());
+        let quoted = contract.clone();
         // IB answers nothing until the first trade, which a quiet contract
         // may not have for hours: said now, and corrected if refused.
         watching.say(Live::Watching { delayed: false });
@@ -623,17 +710,17 @@ impl Inner {
                 if let (Some(inner), Some(client)) = (weak.upgrade(), held.upgrade()) {
                     client.forget(request);
                     lock(&told.requests).retain(|(held, _)| *held != request);
-                    inner.stream(&client, &told);
+                    inner.stream(&client, &told, &quoted);
                 }
             }
             _ => {}
         };
-        let body = Body::new().int(1, request).message(2, &watching.contract).text(3, "AllLast");
+        let body = Body::new().int(1, request).message(2, contract).text(3, "AllLast");
         self.request(client, watching, request, hear, (TICK_BY_TICK, CANCEL_TICK_BY_TICK), &body);
     }
 
     /// From the streaming quotes, live or late.
-    fn stream(self: &Arc<Self>, client: &Arc<Client>, watching: &Arc<Watching>) {
+    fn stream(self: &Arc<Self>, client: &Arc<Client>, watching: &Arc<Watching>, contract: &Body) {
         let request = client.next_id();
         let told = watching.clone();
         let mut quotes = Quotes { prints: watching.prints, ..Quotes::default() };
@@ -651,7 +738,7 @@ impl Inner {
             _ => {}
         };
         let ticks = if watching.prints == Prints::Trades { "233" } else { "" };
-        let body = Body::new().int(1, request).message(2, &watching.contract).text(3, ticks);
+        let body = Body::new().int(1, request).message(2, contract).text(3, ticks);
         self.request(client, watching, request, hear, (MARKET_DATA, CANCEL_MARKET_DATA), &body);
     }
 
@@ -806,6 +893,14 @@ mod tests {
         (4, Body::new().int(1, of).int(3, code).text(4, "not subscribed"))
     }
 
+    /// March of ES, as the gateway lists it: what a chart of it asks for
+    /// before anything else.
+    fn march(of: i64) -> Vec<(u32, Body)> {
+        let listed = Body::new().int(1, 77).text(2, "ES").text(3, "FUT").text(4, "20270319").double(7, 50.0);
+        let listed = listed.text(8, "CME").text(10, "USD").text(11, "ESH7").text(12, "ES");
+        vec![(CONTRACT_ROW, Body::new().int(1, of).message(2, &listed)), (CONTRACT_END, Body::new().int(1, of))]
+    }
+
     #[test]
     fn dates_go_both_ways() {
         for days in [-1, 0, 59, 11_016, 20_811, 20_812, 47_541] {
@@ -842,6 +937,9 @@ mod tests {
     #[test]
     fn bars_come_within_what_was_asked() {
         let gateway = Gateway::start(|id, request| {
+            if id == CONTRACT {
+                return march(number(request));
+            }
             if id != HISTORY {
                 return Vec::new();
             }
@@ -878,6 +976,7 @@ mod tests {
     #[test]
     fn trades_come_tick_by_tick_and_again_after_a_drop() {
         let gateway = Gateway::start(|id, request| match id {
+            CONTRACT => march(number(request)),
             TICK_BY_TICK => vec![(TICK, trade(number(request), 100, 7450.25, "3"))],
             _ => Vec::new(),
         });
@@ -898,6 +997,7 @@ mod tests {
     #[test]
     fn ibs_servers_going_and_coming_back_starts_the_trades_again() {
         let gateway = Gateway::start(|id, request| match id {
+            CONTRACT => march(number(request)),
             TICK_BY_TICK => vec![(TICK, trade(number(request), 100, 7450.25, "3"))],
             _ => Vec::new(),
         });
@@ -923,6 +1023,7 @@ mod tests {
             let at = |t: &str| (TICK_TEXT, Body::new().int(1, of).int(2, 88).text(3, t));
             let price = |p| (TICK_PRICE, Body::new().int(1, of).int(2, 68).double(3, p));
             match id {
+                CONTRACT => march(of),
                 TICK_BY_TICK => vec![refusal(of, 10189)],
                 MARKET_DATA => vec![
                     (DATA_TYPE_IS, Body::new().int(1, of).int(2, 3)),
@@ -960,6 +1061,67 @@ mod tests {
     fn a_trade_that_moves_no_price_is_left_out() {
         let last = Body::new().int(1, 100).message(2, &Body::new().flag(2, true)).double(3, 1.0).text(4, "1");
         assert_eq!(tick(Body::new().int(1, 1).message(3, &last).fields()), None);
+    }
+
+    /// A gateway with two months of micro crude, which answers February with
+    /// March: March stops trading in February.
+    fn crude() -> (Gateway, Arc<Mutex<Vec<(u32, i64)>>>) {
+        let month = |id, expires: &str, local: &str| {
+            let body = Body::new().int(1, id).text(2, "MCL").text(3, "FUT").text(4, expires).double(7, 100.0);
+            body.text(8, "NYMEX").text(10, "USD").text(11, local).text(12, "MCL")
+        };
+        let (feb, mar) = (month(201, "20270119", "MCLG7"), month(202, "20270219", "MCLH7"));
+        // What was asked for, and by which of IB's numbers.
+        let heard: Arc<Mutex<Vec<(u32, i64)>>> = Arc::default();
+        let hears = heard.clone();
+        let gateway = Gateway::start(move |id, request| {
+            let of = number(request);
+            let Some(asked) = request.fields().get(2).map(|asked| asked.fields()) else { return Vec::new() };
+            if matches!(id, CONTRACT | HISTORY | TICK_BY_TICK) {
+                lock(&hears).push((id, asked.get(1).map_or(0, |id| id.int())));
+            }
+            let row = |month: &Body| (CONTRACT_ROW, Body::new().int(1, of).message(2, month));
+            let end = (CONTRACT_END, Body::new().int(1, of));
+            match (id, asked.get(4).map_or("", |month| month.text())) {
+                (CONTRACT, "202702") => vec![row(&mar), end],
+                (CONTRACT, "") => vec![row(&feb), row(&mar), end],
+                (CONTRACT, _) => vec![refusal(of, NO_CONTRACT)],
+                (HISTORY, _) => vec![(BARS, Body::new().int(1, of))],
+                (TICK_BY_TICK, _) => vec![(TICK, trade(of, 100, 61.5, "1"))],
+                _ => Vec::new(),
+            }
+        });
+        (gateway, heard)
+    }
+
+    fn micro_crude(month: u32) -> Instrument {
+        Instrument::Future { root: "MCL".into(), exchange: "NYMEX".into(), month: Some(Month { year: 2027, month }) }
+    }
+
+    #[test]
+    fn a_month_is_its_delivery_not_the_one_that_expires_then() {
+        let (gateway, _) = crude();
+        let market = Market::new(gateway.endpoint());
+        let found = market.listed(&micro_crude(2)).unwrap();
+        assert_eq!(found.iter().map(|listed| listed.local.as_str()).collect::<Vec<_>>(), ["MCLG7"]);
+        assert!(market.listed(&micro_crude(5)).unwrap().is_empty(), "never another month in its place");
+    }
+
+    /// The chart is of the contract the orders go to: its bars and its
+    /// trades are asked for by IB's number, found once.
+    #[test]
+    fn bars_and_trades_are_of_the_very_month() {
+        let (gateway, heard) = crude();
+        let market = Market::new(gateway.endpoint());
+        market.bars(&micro_crude(2), BarSize::Minute, 0, Some(60)).unwrap();
+        market.bars(&micro_crude(2), BarSize::Minute, 60, Some(120)).unwrap();
+        let (tell, told) = mpsc::channel();
+        let _watch = market.watch(&micro_crude(2), move |live| drop(tell.send(live)));
+        while !matches!(told.recv_timeout(SOON).expect("a trade"), Live::Trade(_)) {}
+        assert_eq!(*lock(&heard), [(CONTRACT, 0), (CONTRACT, 0), (HISTORY, 201), (HISTORY, 201), (TICK_BY_TICK, 201)]);
+
+        let refused = market.bars(&micro_crude(5), BarSize::Minute, 0, Some(60));
+        assert!(matches!(refused, Err(Error::Said { code: NO_CONTRACT, .. })), "{refused:?}");
     }
 
     #[test]

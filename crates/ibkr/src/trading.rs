@@ -471,7 +471,7 @@ impl Trading {
         if let Some(found) = lock(&self.inner.found).get(instrument) {
             return Ok(found.clone());
         }
-        let found = market::look_up(&*self.inner.client()?, &market::asked(instrument))?;
+        let found = market::look_up_instrument(&*self.inner.client()?, instrument)?;
         lock(&self.inner.found).insert(instrument.clone(), found.clone());
         Ok(found)
     }
