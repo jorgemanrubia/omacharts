@@ -78,7 +78,22 @@ omacharts chart set --chart pos:2 --template Momentum
 omacharts chart set --chart pos:3 --template Momentum
 ```
 
+## Asking about a stretch of a chart
+
+<kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>C</kbd> copies a stretch of time for
+an agent to read. Drag across the focused chart, write what you want to ask,
+and press **Copy to clipboard** or <kbd>Ctrl</kbd> + <kbd>Enter</kbd>. Then
+paste it to the agent. <kbd>Esc</kbd> puts the tool down.
+
+It copies your note and everything the open chartbook's charts hold over that
+time: settings, bars, indicator values, drawings and fills. The chart you
+dragged on is marked as the selected one. A chart with longer bars brings a
+screenful of them, and one with shorter bars at most the newest 1000. Fills are
+included where the chart shows them. Your account and order settings are left
+out.
+
 ## See also
 
 - [The CLI](/manual/cli/)
+- [`chart context`](/manual/cli/charts/#chart-context), the same from a terminal
 - [Where your data lives](/manual/your-data/#where-everything-is)

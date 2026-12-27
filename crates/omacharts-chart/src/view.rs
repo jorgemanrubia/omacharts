@@ -29,6 +29,7 @@ pub use footprint::{BarPick, FootprintBar, FootprintRead, FootprintRow};
 mod market;
 mod pulse;
 mod selection;
+mod span;
 mod zoom_box;
 pub use executions::{ExecutionMark, Executions, TripLine};
 pub use compare::{CompareLine, Comparing, Reading, Readout};
@@ -500,6 +501,12 @@ struct State {
     /// box follows the pointer from here until a second click lays the view
     /// over it, as a rectangle is drawn click, click.
     zoom_corner: Option<(f64, f64)>,
+    /// The time range tool is in hand: the next drag chooses a stretch of
+    /// time, and then it is put down. See [`span`].
+    span_armed: bool,
+    /// The stretch of time kept lit, from its first moment to the one after
+    /// its last.
+    span: Option<(i64, i64)>,
     /// Where the chart was looking before each zoom, the latest last: what
     /// stepping back returns to. See [`zoom_box`].
     zoom_memory: Vec<Viewport>,
@@ -649,6 +656,9 @@ enum Drag {
     /// The zoom tool's box, dragged out from `from`, in pixels: the view is
     /// laid over it when the hand lets go.
     Zoom { from: (f64, f64), to: (f64, f64) },
+    /// The time range tool's drag, from one side to the other, in pixels
+    /// across.
+    Span { from: f64, to: f64 },
     /// A mark's tab pulled out, or a mark's line taken to another price:
     /// `at` is where the hand has it, on the tick, and `allowed` whether
     /// the mark's rules let it go there. Only a preview until the release;
@@ -1712,6 +1722,8 @@ impl State {
             ruler: None,
             zoom_armed: false,
             zoom_corner: None,
+            span_armed: false,
+            span: None,
             zoom_memory: Vec::new(),
             next_config: 1,
             restyled: None,
@@ -3200,6 +3212,7 @@ impl State {
             // And a view kept to go back to was a view of that series.
             self.zoom_armed = false;
             self.zoom_corner = None;
+            self.span_armed = false;
             self.forget_zooms();
             self.anchored = true;
             self.overhang = RIGHT_MARGIN;
@@ -3687,6 +3700,9 @@ pub struct ChartView {
     /// The tool in hand, or the configuration it will draw with, changed —
     /// so whatever shows the tool can show it.
     on_tool: Handler<dyn Fn()>,
+    /// What hears the stretch of time the time range tool chose. Counted,
+    /// so it can be called with nothing held: it may light another.
+    on_span: RefCell<Option<Rc<dyn Fn(i64, i64)>>>,
     /// Told when a gesture on the chart takes the price scale off automatic
     /// or puts it back — a drag or a wheel on the axis, a double-click to
     /// reset it. Whether the scale is automatic is written down with the
@@ -3748,6 +3764,7 @@ impl ChartView {
             on_indicator: Rc::new(RefCell::new(None)),
             on_typing: Rc::new(RefCell::new(None)),
             on_tool: Rc::new(RefCell::new(None)),
+            on_span: RefCell::new(None),
             on_price_auto: Rc::new(RefCell::new(None)),
             on_hidden: Rc::new(RefCell::new(None)),
             on_history: Rc::new(RefCell::new(None)),
@@ -4025,7 +4042,8 @@ impl ChartView {
             state.ruler = None;
             state.zoom_armed = false;
             state.zoom_corner = None;
-            if matches!(state.drag, Some(Drag::Zoom { .. })) {
+            state.span_armed = false;
+            if matches!(state.drag, Some(Drag::Zoom { .. } | Drag::Span { .. })) {
                 state.drag = None;
             }
             state.tool = kind;
@@ -4053,10 +4071,15 @@ impl ChartView {
     /// pointer. The tool belongs to the window, not to one chart: picking
     /// the line and then clicking into the chart beside draws a line there.
     pub fn hand_over(&self, to: &ChartView) {
-        let (kind, sticky, next, ruler, zoom) = {
+        let (kind, sticky, next, ruler, zoom, span) = {
             let state = self.state.borrow();
-            (state.tool, state.sticky, state.next_config, state.ruler_armed, state.zoom_armed)
+            (state.tool, state.sticky, state.next_config, state.ruler_armed, state.zoom_armed, state.span_armed)
         };
+        if span {
+            self.arm(None);
+            to.arm_span();
+            return;
+        }
         if zoom {
             self.arm(None);
             to.arm_zoom();
@@ -4110,6 +4133,39 @@ impl ChartView {
 
     pub fn zoom_armed(&self) -> bool {
         self.state.borrow().zoom_armed
+    }
+
+    /// Pick up the time range tool: the next drag across the chart chooses
+    /// a stretch of time, told to [`set_span_handler`](Self::set_span_handler),
+    /// and then the tool is put down again.
+    pub fn arm_span(&self) {
+        self.arm(None);
+        {
+            let mut state = self.state.borrow_mut();
+            state.span_armed = true;
+            state.span = None;
+            state.selected.clear();
+            state.drag = None;
+        }
+        self.area.set_cursor_from_name(Some("crosshair"));
+        self.redraw();
+    }
+
+    pub fn span_armed(&self) -> bool {
+        self.state.borrow().span_armed
+    }
+
+    /// What hears the stretch of time a hand chose: when its first bar
+    /// opens, and when its last one ends.
+    pub fn set_span_handler(&self, handler: impl Fn(i64, i64) + 'static) {
+        *self.on_span.borrow_mut() = Some(Rc::new(handler));
+    }
+
+    /// Keep the bars reaching into a stretch of time lit, as the tool does
+    /// with the one it chose, or with `None` light none.
+    pub fn light_span(&self, span: Option<(i64, i64)>) {
+        self.state.borrow_mut().span = span;
+        self.pointer.queue_draw();
     }
 
     /// Show the bars from `from` to `to`, both whole, and hold the price
@@ -4212,6 +4268,7 @@ impl ChartView {
             let mut s = self.state.borrow_mut();
             let busy = s.ruler_armed
                 || s.zoom_armed
+                || s.span_armed
                 || s.ruler.is_some()
                 || s.tool.is_some()
                 || s.placing.is_some()
@@ -4219,7 +4276,7 @@ impl ChartView {
             s.selected.clear();
             // The drag the gesture is still in ends with nothing to commit.
             // A zoom box the same: dropped, and the view left as it was.
-            if matches!(s.drag, Some(Drag::Place { .. } | Drag::Zoom { .. })) {
+            if matches!(s.drag, Some(Drag::Place { .. } | Drag::Zoom { .. } | Drag::Span { .. })) {
                 s.drag = None;
                 self.pointer.queue_draw();
             }
@@ -5676,6 +5733,13 @@ impl ChartView {
         self.state.borrow().compare.is_some()
     }
 
+    /// Each market compared here: its symbol, and its bars.
+    pub fn compared(&self) -> Vec<(String, Vec<Bar>)> {
+        let state = self.state.borrow();
+        let lines = state.compare.iter().flat_map(|overlay| &overlay.spec.lines);
+        lines.map(|line| (line.label.clone(), line.bars.to_vec())).collect()
+    }
+
     /// Told what every compared market reads at the hovered bar, or at the
     /// last on screen with none hovered, whenever that changes.
     pub fn set_compare_readout_handler(&self, handler: impl Fn(Readout) + 'static) {
@@ -6238,6 +6302,24 @@ impl ChartView {
         footprint::pick_range(&self.state.borrow(), pick)
     }
 
+    /// When the first of the bars `range` indexes opens and the last ends.
+    pub fn time_of(&self, range: std::ops::Range<usize>) -> Option<(i64, i64)> {
+        span::lasting(&self.state.borrow(), range)
+    }
+
+    /// What an anchored VWAP drawing reads at each of the bars `range`
+    /// indexes from its anchor on: the bar's time, and the line's value.
+    pub fn anchored_values(&self, drawing: &Drawing, range: std::ops::Range<usize>) -> Vec<(i64, f64)> {
+        let state = self.state.borrow();
+        if drawing.kind != DrawingKind::Vwap {
+            return Vec::new();
+        }
+        let Some((start, line)) = state.anchored_vwap(drawing) else { return Vec::new() };
+        range
+            .filter_map(|i| Some((state.bars.get(i)?.ts, line.get(i.checked_sub(start)?)?.vwap)))
+            .collect()
+    }
+
     /// The large orders indicator `id` would bubble over the bars `range`
     /// indexes, oldest first, from the same book and by the same
     /// [`Book::within`](omacharts_engine::studies::orders::Book::within) its
@@ -6508,7 +6590,8 @@ impl ChartView {
             // it changes the moment the pointer is close enough to grab it.
             let over_edge = {
                 let s = state.borrow();
-                layout(&s, area.width() as f64, area.height() as f64).edge_at(y).is_some()
+                // The time range tool takes a press on an edge too.
+                !s.span_armed && layout(&s, area.width() as f64, area.height() as f64).edge_at(y).is_some()
             };
             let over_control = {
                 let s = state.borrow();
@@ -6517,7 +6600,7 @@ impl ChartView {
             let (armed, over_drawing, over_indicator, holding, over_mark) = {
                 let mut s = state.borrow_mut();
                 let (w, h) = (area.width() as f64, area.height() as f64);
-                let free = s.drag.is_none() && s.tool.is_none() && !s.ruler_armed && !s.zoom_armed;
+                let free = s.drag.is_none() && s.tool.is_none() && !s.ruler_armed && !s.zoom_armed && !s.span_armed;
                 // A mark's handle under the hand is lit; its line is only
                 // said by the cursor.
                 let over_mark = match free && !over_edge && !over_control {
@@ -6561,7 +6644,7 @@ impl ChartView {
                     _ => None,
                 };
                 (
-                    s.tool.is_some() || s.ruler_armed || s.zoom_armed,
+                    s.tool.is_some() || s.ruler_armed || s.zoom_armed || s.span_armed,
                     over.map(|(index, grip)| s.grip_cursor(index, grip, false)),
                     indicator,
                     holding,
@@ -6836,6 +6919,10 @@ impl ChartView {
         let (width, height) = (area.width() as f64, area.height() as f64);
         {
             let mut s = state.borrow_mut();
+            if s.span_press(width, height, x, y) {
+                pointer.queue_draw();
+                return;
+            }
             if s.ruler_armed && let Some(anchor) = s.ruler_anchor(width, height, x, y) {
                 s.ruler_click(anchor);
                 pointer.queue_draw();
@@ -7200,6 +7287,13 @@ impl ChartView {
                     pointer.queue_draw();
                     return;
                 }
+                Drag::Span { from, .. } => {
+                    let Some((to, _)) = hand else { return };
+                    s.drag = Some(Drag::Span { from, to });
+                    drop(s);
+                    pointer.queue_draw();
+                    return;
+                }
                 Drag::Marquee { from, .. } => {
                     let Some((x, y)) = hand else { return };
                     s.drag = Some(Drag::Marquee { from, to: (x, y) });
@@ -7372,7 +7466,7 @@ impl ChartView {
                     s.keep_room_on_screen();
                     s.trim_room(plot_w);
                 }
-                Drag::Place { .. } | Drag::Grip { .. } | Drag::Marquee { .. } | Drag::Zoom { .. } | Drag::Mark { .. } => {
+                Drag::Place { .. } | Drag::Grip { .. } | Drag::Marquee { .. } | Drag::Zoom { .. } | Drag::Span { .. } | Drag::Mark { .. } => {
                     unreachable!("handled above")
                 }
             }
@@ -7440,6 +7534,23 @@ impl ChartView {
                         view.redraw();
                         notify_price_auto(&state, &on_price_auto, was);
                         view.tool_changed();
+                    }
+                    return;
+                }
+                // Let go: the time under it is said, and the tool put down.
+                Some(Drag::Span { from, to }) => {
+                    let Some(view) = view.upgrade() else { return };
+                    view.pointer.queue_draw();
+                    let (width, height) = (view.area.width() as f64, view.area.height() as f64);
+                    let chosen = state.borrow_mut().span_release(width, height, from, to, drag_threshold());
+                    if let Some((from, to)) = chosen {
+                        view.area.set_cursor_from_name(Some("default"));
+                        view.tool_changed();
+                        let handler = view.on_span.borrow().clone();
+                        match handler {
+                            Some(handler) => handler(from, to),
+                            None => view.light_span(None),
+                        }
                     }
                     return;
                 }
@@ -7556,7 +7667,7 @@ impl ChartView {
         let on_price_auto = self.on_price_auto.clone();
         let view = Rc::downgrade(self);
         click.connect_pressed(move |_, presses, x, y| {
-            if presses < 2 || state.borrow().ruler_armed || state.borrow().zoom_armed {
+            if presses < 2 || state.borrow().ruler_armed || state.borrow().zoom_armed || state.borrow().span_armed {
                 return;
             }
             // The press that made this a double-click already ended a
@@ -8071,6 +8182,8 @@ fn draw_pointer(cr: &cairo::Context, width: f64, height: f64, state: &State) {
     if let Some(Drag::Mark { what, at, allowed }) = &state.drag {
         draw_mark_preview(cr, state, &plan, width, what, *at, *allowed, &to_y);
     }
+
+    span::draw(cr, state, &plan);
 
     // The selection box, while a hand drags one out, and the zoom tool's,
     // which is drawn the same: both are a stretch of the chart being
@@ -9843,7 +9956,7 @@ impl State {
     /// `width` by `height`: nothing at all while a tool or the ruler is in
     /// hand, which the press belongs to.
     fn mark_under(&self, width: f64, height: f64, x: f64, y: f64) -> Option<MarkHit> {
-        if self.marks.is_empty() || self.tool.is_some() || self.ruler_armed || self.zoom_armed {
+        if self.marks.is_empty() || self.tool.is_some() || self.ruler_armed || self.zoom_armed || self.span_armed {
             return None;
         }
         let (first, visible, _) = self.view();

@@ -1251,6 +1251,23 @@ pub const SURFACE: &[Noun] = &[
                 workspace: true,
             },
             Verb {
+                name: "context",
+                about: "Everything the open chartbook's charts hold over a stretch of time, as one JSON object for an agent to read: a note, the range, and for each chart its settings, bars, indicator readings, drawings, fills and compared markets. The chart it was asked on is marked as selected, and a chart with longer bars than it brings a screenful of them, with those in the range told apart. The time range tool (Ctrl+Shift+C) copies the same",
+                args: &[],
+                flags: &[
+                    Flag::valued("book", "BOOK", "which chartbook (default: the open one, the only one whose charts hold their bars)"),
+                    Flag::valued("chart", "CHART", CHART_SELECTOR),
+                    Flag::valued("from", "WHEN", "where the range starts, 2026-09-01 or 2026-09-01T14:30 in the chart's clock, or unix seconds; always needed"),
+                    Flag::valued("to", "WHEN", "where it ends, not including that moment (default: the end of the newest bar)"),
+                    Flag::valued("note", "TEXT", "what to say about it, carried in the JSON"),
+                    Flag::switch("clipboard", "put it on the clipboard too"),
+                ],
+                example: "omacharts chart context --from 2026-09-01T09:30 --to 2026-09-01T10:30 --note 'why did it turn here?'",
+                json: true,
+                writes: false,
+                workspace: true,
+            },
+            Verb {
                 name: "stream",
                 about: "A chart's indicators as the market moves, one JSON object a line: a snapshot of the newest bar's readings, then an update each time the bar changes, at most every --every milliseconds, and a close with the final readings of each bar as it closes. The readings are those of `chart values --last 1`, in the same field names. Reads what the chart has already worked out, drawing nothing; runs until --count, --for, the window closing or the reader going away",
                 args: &[],

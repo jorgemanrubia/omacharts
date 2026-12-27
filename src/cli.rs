@@ -31,6 +31,7 @@ use crate::store::{Store, ROOT_SECTION};
 
 pub mod charts;
 pub mod completions;
+pub mod context;
 pub mod exec;
 pub mod parser;
 pub mod skill;
@@ -555,6 +556,19 @@ pub trait Live {
         _last: usize,
     ) -> Result<crate::trading::reading::ChartRead, Fault> {
         Err(Fault::no_window("chart on screen"))
+    }
+    /// Everything chart `chart` holds over a stretch of time: see
+    /// [`context`].
+    fn read_range(
+        &self,
+        _chart: u32,
+        _ask: &crate::trading::reading::RangeAsk,
+    ) -> Result<crate::trading::reading::RangeRead, Fault> {
+        Err(Fault::no_window("a chart is read"))
+    }
+    /// Put `text` on the clipboard.
+    fn copy_text(&self, _text: &str) -> Result<(), Fault> {
+        Err(Fault::no_window("the clipboard is"))
     }
     /// Chart `chart`'s indicators in numbers, as `chart values` asks for
     /// them: see [`crate::trading::reading::ValuesAsk`].
@@ -1832,6 +1846,19 @@ impl Live for Rc<crate::ui::Window> {
         last: usize,
     ) -> Result<crate::trading::reading::ChartRead, Fault> {
         crate::ui::Window::read_chart(self, chart, last)
+    }
+
+    fn read_range(
+        &self,
+        chart: u32,
+        ask: &crate::trading::reading::RangeAsk,
+    ) -> Result<crate::trading::reading::RangeRead, Fault> {
+        crate::ui::Window::read_range(self, chart, ask)
+    }
+
+    fn copy_text(&self, text: &str) -> Result<(), Fault> {
+        self.put_on_clipboard(text);
+        Ok(())
     }
 
     fn read_values(

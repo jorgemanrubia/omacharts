@@ -103,6 +103,7 @@ From anywhere:
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> | Grows the focused chart in that direction, by moving the divider it sits against | [Layouts](/manual/layouts/) |
 | <kbd>Ctrl</kbd> + <kbd>L</kbd> | Links the focused chart to the window's symbol, or unlinks it | [Linking a chart](/manual/watchlists/#linking-a-chart) |
 | <kbd>Ctrl</kbd> + <kbd>O</kbd> | A screenshot of the focused chart, to the clipboard | [Screenshots](/manual/screenshots/) |
+| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>C</kbd> | Drag across a stretch of time to copy it for an agent | [The agent skill](/manual/agent-skill/#asking-about-a-stretch-of-a-chart) |
 
 ## The focused chart
 

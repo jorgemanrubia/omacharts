@@ -62,6 +62,7 @@ mod repaint_tests;
 mod agent;
 mod shared;
 mod several;
+mod time_range;
 use trade::Trade;
 pub use shared::Shared;
 
@@ -229,6 +230,7 @@ const SHORTCUT_SECTIONS: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl+M", "Give this chart the window, or put it back"),
             ("Ctrl+L", "Link this chart to the window's symbol, or unlink it"),
             ("Ctrl+O", "Screenshot this chart"),
+            ("Ctrl+Shift+C", "Copy a time range for an agent"),
             ("Alt+← →", "Focus the previous or next chart, row by row"),
             ("Alt+↑ ↓", "Focus the chart above or below"),
             ("Ctrl+Alt+Shift+← → ↑ ↓", "Resize this chart"),
@@ -6495,6 +6497,12 @@ impl Window {
                 }
             });
         }
+
+        let copier = self.clone();
+        pane.view.set_span_handler(move |from, to| {
+            copier.focus(id);
+            copier.offer_time_range(id, from, to);
+        });
 
         let picker = self.clone();
         pane.view.set_indicator_handler(move |event| picker.indicator_event(id, event));
@@ -15922,6 +15930,11 @@ impl Window {
         let this = self.clone();
         zoom.connect_activate(move |_, _| this.arm_zoom());
         actions.add_action(&zoom);
+
+        let copy_range = gio::SimpleAction::new("copy-range", None);
+        let this = self.clone();
+        copy_range.connect_activate(move |_, _| this.arm_time_range());
+        actions.add_action(&copy_range);
 
         let zoom_back = gio::SimpleAction::new("zoom-back", None);
         let this = self.clone();

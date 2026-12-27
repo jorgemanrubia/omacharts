@@ -1683,11 +1683,12 @@ Provider, which is the same four facts with a button.
 
 ## Reading a chart in numbers
 
-Five commands read a chart on screen back as numbers, for a script or an
+Six commands read a chart on screen back as numbers, for a script or an
 agent: `chart bars` (its last bars, oldest first, or with `--heikin-ashi` the
 Heikin Ashi candles of them), `chart values` (each
 indicator's latest values and the levels read off the chart, or each bar's
-readings over a range), `chart stream` (those readings as the market moves
+readings over a range), `chart context` (everything every chart holds over a
+stretch of time), `chart stream` (those readings as the market moves
 them), `symbol
 quote` (the last price) and `trading snapshot` (the price, the levels and
 the last bars in a few lines, with a token for asking what changed since).
@@ -1719,6 +1720,26 @@ is the low of the most traded row). Large orders give `orders: [{time,
 time_ns, price, size, side, fills, regular}]`, `null` until the trades have
 been read. Something the feed cannot compute has `unmet`. An id or kind the
 chart has not got exits `3`.
+
+`chart context --from WHEN [--to WHEN] [--note TEXT] [--clipboard]` prints one
+JSON object, with or without `--json`, the same the time range tool
+(Ctrl+Shift+C) copies: `{type: "omacharts.time-range", version, app_version,
+about, note, selected, range: {from, to, from_when, to_when, zone},
+chartbook, charts: [...]}`. There is an entry in `charts` for every chart of
+the open chartbook, in `pos:` order: `{chart, selected, symbol, resolution,
+zone, tick_size, settings, held, context, in_range, bars_left_out,
+newest_bar_included, fields, bars, indicators, drawings, fills, trades, compared}`. `bars` are rows
+in the order of `fields`, a bar counting when any of it is in the range.
+`context` is true for a chart with longer bars than the selected one: it
+gives the bars on its screen (50 to 300), or as many leading up to the range
+when it looks elsewhere, and `in_range` sums up those that reach into the
+range. `indicators` are as `chart values` writes them, with their `settings`;
+footprints and large orders are of the range alone. `settings` never says
+anything of the account, the login or how it trades. `fills` and `trades` are
+null on a chart that does not show fills. A chart gives at most the newest
+1000 bars of the range (a footprint 200) and counts the others in
+`bars_left_out`; `in_range` sums them up all the same. `version` goes up when a field changes
+its meaning. No bars of the selected chart in the range exits `3`.
 
 `chart stream` takes the same `--indicator`, `--id`, `--footprint` and
 `--row-ticks`, and writes JSON lines, each flushed as it is written:

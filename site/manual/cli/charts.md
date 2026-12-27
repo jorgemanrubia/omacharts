@@ -200,6 +200,36 @@ volume at price, has `unmet` with the line it draws instead.
 Without `--json` it writes each indicator's label and latest reading on a
 line, or its label and then a line a bar, a profile or an order.
 
+## `chart context`
+
+Prints everything the open chartbook's charts hold over a stretch of time, as
+one JSON object for an agent to read. It is what
+[<kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>C</kbd>](/manual/agent-skill/#asking-about-a-stretch-of-a-chart)
+copies.
+
+| Flag | Takes | For |
+|---|---|---|
+| `--from WHEN` | `2026-09-01`, `2026-09-01T14:30` in the chart's clock, or unix seconds | Where the stretch starts. Always needed |
+| `--to WHEN` | the same | Where it ends, not included. Without it, the end of the newest bar |
+| `--chart CHART` | a chart, such as `pos:0` | The chart marked as selected. The focused one by default |
+| `--note TEXT` | any text | What you want to say about it |
+| `--clipboard` | | Puts it on the clipboard too |
+
+```sh
+omacharts chart context --from 2026-09-01T09:30 --to 2026-09-01T10:30 --note 'why did it turn here?'
+```
+
+`charts` has an entry for each chart, with its settings, `bars`, `indicators`,
+`drawings`, `fills`, `trades` and `compared` markets. The selected one has
+`"selected":true`. A chart with longer bars than the selected one has
+`"context":true`: it brings a screenful of bars, and `in_range` says which of
+them the stretch falls in. A chart gives at most the newest 1000 bars of the
+stretch, a footprint 200, and `bars_left_out` counts the rest. A footprint and
+large orders cover the stretch alone. The `about` field explains the rest to the agent.
+
+Without a window it exits `6`, and `3` when the selected chart has no bars
+there.
+
 ## `chart stream`
 
 Keeps reading a chart's indicators as the market moves, one JSON object a

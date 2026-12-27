@@ -522,6 +522,18 @@ each bar's final readings); `--every MS` throttles it (default 250), and
 `--count` or `--for SECONDS` stop it, so it never hangs a turn.
 `chart indicator kinds` lists every kind and the flags each one takes.
 
+To look into a stretch of time across every chart that is open, `chart
+context --from WHEN [--to WHEN]` gives it all in one JSON object: each chart's
+settings, bars, indicator readings, drawings and fills, with the chart asked
+about marked `"selected":true`. Charts with longer bars bring a screenful
+(`"context":true`), and `in_range` says which bars the stretch falls in. The
+user can make the same by dragging with Ctrl+Shift+C and paste it to you: JSON
+whose `type` is `omacharts.time-range`. Answer its `note`, about its `range`.
+
+```
+omacharts chart context --chart pos:0 --from 2026-09-01T09:30 --to 2026-09-01T10:30
+```
+
 **A volume profile of any span is a drawing.** `profile` (or `vp`) profiles
 the bars between `--from` and `--to`; only their times are read. `--color` is
 its outline, `--fill` its rows' colour, `--width` the outline's thickness,

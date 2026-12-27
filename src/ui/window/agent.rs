@@ -609,12 +609,21 @@ impl Window {
         let range = ask.pick.map(|pick| view.bar_range(pick));
         // The latest is the newest bar, for what is read a bar at a time.
         let pick = ask.pick.unwrap_or(omacharts_chart::BarPick::Last(1));
-        let shown = range.clone().unwrap_or(len.saturating_sub(1)..len);
+        // What trades by price and by print says is long: only of the stretch
+        // asked about, never of the bars around it.
+        let close = match pick {
+            omacharts_chart::BarPick::Around(from, to) => omacharts_chart::BarPick::Reaching(from, to),
+            pick => pick,
+        };
+        let shown = match ask.pick {
+            Some(_) => view.bar_range(close),
+            None => len.saturating_sub(1)..len,
+        };
         let places = base.places;
         let timeframe = view.timeframe();
         let footprint = |id: Option<u32>, label: String, visible: bool| {
             let mut fields = json!({"id": id, "kind": Kind::Footprint.key(), "label": label, "visible": visible});
-            let read = view.read_footprint(pick, ask.row_ticks);
+            let read = view.read_footprint(close, ask.row_ticks);
             if read.is_none() {
                 fields["unmet"] = json!(omacharts_engine::indicators::NEEDS_VOLUME_AT_PRICE);
             }
@@ -684,6 +693,60 @@ impl Window {
             ranged: range.is_some(),
             entries,
             levels: range.is_none().then_some(base.levels),
+        })
+    }
+
+    /// Everything chart `chart` holds over a stretch of time.
+    pub fn read_range(&self, chart: u32, ask: &reading::RangeAsk) -> Result<reading::RangeRead, Fault> {
+        use omacharts_chart::BarPick;
+        let pane = self.agent_pane(chart)?;
+        let view = &pane.view;
+        let close = BarPick::Reaching(ask.from, ask.to);
+        let reached = view.bar_range(close);
+        let around = chart != ask.chosen_on && {
+            let chosen = &self.agent_pane(ask.chosen_on)?.view;
+            let (own, theirs) = (view.timeframe(), chosen.timeframe());
+            // A bar built from trades has no length to compare, so the longer
+            // ones are those there are fewer of.
+            match own.is_built() || theirs.is_built() {
+                true => reached.len() < chosen.bar_range(close).len(),
+                false => own.seconds() > theirs.seconds(),
+            }
+        };
+        let left_out = reached.len().saturating_sub(reading::MOST_BARS);
+        let newest = view.time_of(reached.start + left_out..reached.end);
+        let pick = match (around, newest) {
+            (true, _) if left_out == 0 => BarPick::Around(ask.from, ask.to),
+            (_, Some((from, _))) if left_out > 0 => BarPick::Reaching(from, ask.to),
+            _ => close,
+        };
+        let taken = view.bar_range(pick);
+        let drawings = view.drawings();
+        let anchored = drawings
+            .iter()
+            .map(|drawing| (drawing.id, view.anchored_values(drawing, taken.clone())))
+            .filter(|(_, line)| !line.is_empty())
+            .collect();
+        let settings = view.with_indicators(|drawn| {
+            drawn.iter().map(|one| (one.indicator.id, serde_json::to_value(&one.indicator.params).unwrap_or_default())).collect()
+        });
+        Ok(reading::RangeRead {
+            bars: view.with_bars(|bars| bars.get(taken.clone()).unwrap_or_default().to_vec()),
+            covers: view.time_of(taken.clone()),
+            within: view.with_bars(|bars| bars.get(reached.clone()).unwrap_or_default().to_vec()),
+            span: view.time_of(reached),
+            left_out,
+            around,
+            newest: !taken.is_empty() && taken.end == view.bar_count(),
+            held: view.with_bars(|bars| Some((bars.first()?.ts, bars.last()?.ts))),
+            tick: view.tick(),
+            values: self.read_values(chart, &reading::ValuesAsk { pick: Some(pick), ..Default::default() })?,
+            settings,
+            drawings,
+            looks: view.configurations(),
+            anchored,
+            fills: view.executions(),
+            compared: view.compared(),
         })
     }
 
