@@ -299,6 +299,56 @@ impl ValuesAsk {
     }
 }
 
+/// The most bars of a chart a stretch of time gives, the newest of them. Six
+/// weeks picked on a daily chart are ten thousand five-minute bars, more than
+/// anybody can paste.
+pub const MOST_BARS: usize = 1000;
+
+/// What a stretch of time asks of one chart: see [`crate::cli::context`].
+#[derive(Clone, Copy, Debug)]
+pub struct RangeAsk {
+    /// The chart the stretch was chosen on. One with longer bars than it is
+    /// read with a screenful around them.
+    pub chosen_on: u32,
+    pub from: i64,
+    /// Not included.
+    pub to: i64,
+}
+
+/// What one chart holds over a stretch of time.
+#[derive(Clone, Debug)]
+pub struct RangeRead {
+    /// Its bars over the stretch, oldest first, and those around it.
+    pub bars: Vec<Bar>,
+    /// When the first of those opens and the last ends.
+    pub covers: Option<(i64, i64)>,
+    /// The bars that reach into the stretch, every one of them.
+    pub within: Vec<Bar>,
+    /// When the first of those opens and the last ends.
+    pub span: Option<(i64, i64)>,
+    /// How many of those, the oldest, [`bars`](Self::bars) leaves out: see
+    /// [`MOST_BARS`].
+    pub left_out: usize,
+    /// Read with a screenful around the stretch.
+    pub around: bool,
+    /// The last of the bars is the chart's newest, which may still form.
+    pub newest: bool,
+    /// The first and last bar the chart holds.
+    pub held: Option<(i64, i64)>,
+    pub tick: Option<f64>,
+    /// Each indicator's readings over those bars.
+    pub values: ValuesRead,
+    /// Each indicator's settings, by its id.
+    pub settings: Vec<(u32, Value)>,
+    pub drawings: Vec<omacharts_engine::Drawing>,
+    pub looks: omacharts_engine::Configurations,
+    /// What each anchored VWAP among the drawings reads, by its id.
+    pub anchored: Vec<(i64, Vec<(i64, f64)>)>,
+    pub fills: omacharts_chart::Executions,
+    /// Each compared market's bars.
+    pub compared: Vec<(String, Vec<Bar>)>,
+}
+
 /// What `chart stream` asks of a chart: which indicators, as
 /// [`ValuesAsk`] says without a pick, how often to say them and for how
 /// long, and where to.

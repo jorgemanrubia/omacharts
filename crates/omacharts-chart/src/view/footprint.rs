@@ -395,6 +395,12 @@ pub enum BarPick {
     Last(usize),
     /// The bars opening from the first time up to, not including, the second.
     Between(i64, i64),
+    /// The bars any part of which is from the first time up to, not
+    /// including, the second: the hour a few of its minutes are in.
+    Reaching(i64, i64),
+    /// The same bars, and around them what is on screen: see
+    /// [`span::around`](super::span::around).
+    Around(i64, i64),
 }
 
 /// One row of a bar read out: its lowest tick and each side.
@@ -446,6 +452,8 @@ pub(super) fn pick_range(state: &State, pick: BarPick) -> std::ops::Range<usize>
         }
         BarPick::Last(n) => bars.len().saturating_sub(n)..bars.len(),
         BarPick::Between(from, to) => bars.partition_point(|bar| bar.ts < from)..bars.partition_point(|bar| bar.ts < to),
+        BarPick::Reaching(from, to) => super::span::reaching(state, from, to),
+        BarPick::Around(from, to) => super::span::around(state, from, to),
     }
 }
 

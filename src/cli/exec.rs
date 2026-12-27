@@ -156,6 +156,7 @@ pub fn dispatch(
         ("symbol", "quote") => symbol_quote(store, m, json, live),
         ("chart", "bars") => chart_bars(store, m, json, live),
         ("chart", "values") => chart_values(store, m, json, live),
+        ("chart", "context") => chart_context(store, m, live),
         ("chart", "stream") => chart_stream(store, m, live, caller),
         ("symbol", "contracts") => symbol_contracts(m, json),
 
@@ -903,6 +904,26 @@ fn chart_values(
         out.push_str(&format!("levels {}\n", levels.text(read.places)));
     }
     Ok(out)
+}
+
+/// `chart context`: what every chart holds over a stretch of time, as the
+/// time range tool copies it. See [`super::context`].
+fn chart_context(store: &Store, m: &clap::ArgMatches, live: Option<&dyn Live>) -> Result<String, Fault> {
+    let from = arg(m, "from").ok_or_else(|| Fault::usage("say where the range starts with --from".into()))?;
+    let live = live.ok_or_else(no_chart_window)?;
+    let chart = chart_on_screen(store, m)?;
+    let zone = live.read_chart(chart, 1)?.zone;
+    let from = read_when(from, "from", zone)?;
+    let to = arg(m, "to").map(|to| read_when(to, "to", zone)).transpose()?;
+    if to.is_some_and(|to| to <= from) {
+        return Err(Fault::usage("--to has to be after --from".into()));
+    }
+    let note = arg(m, "note").map_or("", String::as_str);
+    let text = super::context::gather(&Workspace::load(store), live, &super::context::Ask { chart, from, to, note })?;
+    if flag(m, "clipboard") {
+        live.copy_text(&text)?;
+    }
+    Ok(format!("{text}\n"))
 }
 
 fn instrument_json(i: &omacharts_engine::Instrument) -> String {
@@ -4266,7 +4287,7 @@ fn aim_position(
     Ok(())
 }
 
-fn drawing_json(d: &omacharts_engine::Drawing, configs: &omacharts_engine::Configurations, zone: Tz) -> Value {
+pub(super) fn drawing_json(d: &omacharts_engine::Drawing, configs: &omacharts_engine::Configurations, zone: Tz) -> Value {
     let mut out = drawing_json_of(d, configs, zone);
     // Only a risk/reward is a trade, so only a risk/reward says one: the
     // side, the three prices and the reward over the risk they make.
@@ -5435,7 +5456,7 @@ fn on_off(on: bool) -> &'static str {
 
 /// A moment as a person would write it, in the chart's clock: the date alone
 /// when it is midnight there, the minute otherwise.
-fn spell_moment(ts: i64, zone: Tz) -> String {
+pub(super) fn spell_moment(ts: i64, zone: Tz) -> String {
     use chrono::TimeZone;
     match zone.timestamp_opt(ts, 0).single() {
         Some(at) if at.format("%H:%M").to_string() == "00:00" => at.format("%Y-%m-%d").to_string(),
@@ -7275,7 +7296,7 @@ fn chart_feed(
 }
 
 /// A chart as JSON, in a chartbook whose rail is on `rail`.
-fn pane_json(pane: &Value) -> String {
+pub(super) fn pane_json(pane: &Value) -> String {
     json!({
         "id": pane["id"],
         // Null for a chart nobody titled.
@@ -10911,6 +10932,53 @@ mod tests {
             _expand: bool,
         ) -> Result<String, Fault> {
             Ok("pos:0 SPY 1h in Main".into())
+        }
+        /// An hour's bar in September 2026, and nothing drawn on it.
+        fn read_chart(&self, _chart: u32, _last: usize) -> Result<crate::trading::reading::ChartRead, Fault> {
+            let bar = omacharts_engine::Bar { ts: 1_788_269_400, open: 100.0, high: 102.0, low: 99.0, close: 101.0, volume: 10.0 };
+            Ok(crate::trading::reading::ChartRead {
+                label: "pos:0 SPY 1h in Main".into(),
+                symbol: "SPY".into(),
+                timeframe: "1h".into(),
+                intraday: true,
+                places: 2,
+                zone: chrono_tz::America::New_York,
+                bars: vec![bar],
+                values: Vec::new(),
+                levels: Default::default(),
+            })
+        }
+        fn read_range(&self, chart: u32, ask: &crate::trading::reading::RangeAsk) -> Result<crate::trading::reading::RangeRead, Fault> {
+            let read = self.read_chart(chart, 1)?;
+            let span = Some((ask.from, ask.to));
+            Ok(crate::trading::reading::RangeRead {
+                within: read.bars.clone(),
+                bars: read.bars,
+                covers: span,
+                span,
+                left_out: 0,
+                around: false,
+                newest: true,
+                held: span,
+                tick: Some(0.01),
+                values: crate::trading::reading::ValuesRead {
+                    label: read.label,
+                    symbol: read.symbol,
+                    timeframe: read.timeframe,
+                    intraday: true,
+                    places: 2,
+                    zone: read.zone,
+                    ranged: true,
+                    entries: Vec::new(),
+                    levels: None,
+                },
+                settings: Vec::new(),
+                drawings: Vec::new(),
+                looks: Default::default(),
+                anchored: Vec::new(),
+                fills: Default::default(),
+                compared: Vec::new(),
+            })
         }
         fn flush_workspace(&self) {}
         fn reload_workspace(&self) {}

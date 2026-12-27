@@ -80,6 +80,8 @@ pub const BINDINGS: &[Binding] = &[
     // chartbook is the same key with Alt, since trading took Ctrl+Shift+O
     // for its orders.
     global("chart.screenshot", &["<Ctrl>o"]),
+    // No button has it: the menu of shortcuts and the manual say it is there.
+    global("chart.copy-range", &["<Ctrl><Shift>c"]),
     global("win.screenshot", &["<Ctrl><Alt>o"]),
     // The trading panel, each key on its own tab: Accounts, Positions and
     // Orders. With no login there is no action, and the key does nothing.
