@@ -1262,7 +1262,7 @@ pub const SURFACE: &[Noun] = &[
                     Flag::valued("note", "TEXT", "what to say about it, carried in the JSON"),
                     Flag::switch("clipboard", "put it on the clipboard too"),
                 ],
-                example: "omacharts chart context --from 2026-09-01T09:30 --to 2026-09-01T10:30 --note 'why did it turn here?'",
+                example: "omacharts chart context --from 2026-09-01T09:30 --to 2026-09-01T10:30 --note why-the-turn",
                 json: true,
                 writes: false,
                 workspace: true,

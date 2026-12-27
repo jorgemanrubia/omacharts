@@ -10933,6 +10933,53 @@ mod tests {
         ) -> Result<String, Fault> {
             Ok("pos:0 SPY 1h in Main".into())
         }
+        /// An hour's bar in September 2026, and nothing drawn on it.
+        fn read_chart(&self, _chart: u32, _last: usize) -> Result<crate::trading::reading::ChartRead, Fault> {
+            let bar = omacharts_engine::Bar { ts: 1_788_269_400, open: 100.0, high: 102.0, low: 99.0, close: 101.0, volume: 10.0 };
+            Ok(crate::trading::reading::ChartRead {
+                label: "pos:0 SPY 1h in Main".into(),
+                symbol: "SPY".into(),
+                timeframe: "1h".into(),
+                intraday: true,
+                places: 2,
+                zone: chrono_tz::America::New_York,
+                bars: vec![bar],
+                values: Vec::new(),
+                levels: Default::default(),
+            })
+        }
+        fn read_range(&self, chart: u32, ask: &crate::trading::reading::RangeAsk) -> Result<crate::trading::reading::RangeRead, Fault> {
+            let read = self.read_chart(chart, 1)?;
+            let span = Some((ask.from, ask.to));
+            Ok(crate::trading::reading::RangeRead {
+                within: read.bars.clone(),
+                bars: read.bars,
+                covers: span,
+                span,
+                left_out: 0,
+                around: false,
+                newest: true,
+                held: span,
+                tick: Some(0.01),
+                values: crate::trading::reading::ValuesRead {
+                    label: read.label,
+                    symbol: read.symbol,
+                    timeframe: read.timeframe,
+                    intraday: true,
+                    places: 2,
+                    zone: read.zone,
+                    ranged: true,
+                    entries: Vec::new(),
+                    levels: None,
+                },
+                settings: Vec::new(),
+                drawings: Vec::new(),
+                looks: Default::default(),
+                anchored: Vec::new(),
+                fills: Default::default(),
+                compared: Vec::new(),
+            })
+        }
         fn flush_workspace(&self) {}
         fn reload_workspace(&self) {}
         fn reload_watchlists(&self) {}
