@@ -2360,12 +2360,17 @@ impl RemoteTrading {
     /// When an order going now is sent, by the host's clock. Refused unless
     /// the way there answers: the host turns away one that is seconds old,
     /// and one held up for less would still go late.
+    ///
+    /// And watched from here on: there soon, or never.
     async fn stamp(&self) -> Result<i64, Error> {
         if let Some(Far::Tunnel(tunnel)) = &self.far {
             let tunnel: &'static tunnel::Tunnel = tunnel;
             if !tokio::task::spawn_blocking(|| tunnel.alive()).await.unwrap_or(false) {
                 return Err(silent());
             }
+            let at = self.clock.stamp(boot_now_ms())?;
+            tunnel.watch();
+            return Ok(at);
         }
         self.clock.stamp(boot_now_ms())
     }

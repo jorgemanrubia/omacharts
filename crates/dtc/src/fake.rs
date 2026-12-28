@@ -435,7 +435,7 @@ impl Fake {
 
     /// Where it listens, with no credentials.
     pub fn endpoint(&self) -> Endpoint {
-        Endpoint { host: "127.0.0.1".into(), port: self.port, user: None, password: None }
+        Endpoint { host: "127.0.0.1".into(), port: self.port, ..Endpoint::default() }
     }
 
     pub fn port(&self) -> u16 {

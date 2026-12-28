@@ -6,7 +6,7 @@ use std::net::{Shutdown, TcpStream, ToSocketAddrs};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use tunnel::Stream;
+use tunnel::{Stream, Tunnel};
 
 use crate::wire::{Body, Framer, Message};
 use crate::{Endpoint, Error};
@@ -40,11 +40,9 @@ pub(crate) struct Link {
 /// The write half, kept under the gateway's rate.
 pub(crate) struct Sender {
     writing: Mutex<Writing>,
-    /// Is the link to it there right now? For one through another computer.
-    alive: Option<Alive>,
+    /// What it goes through, when that is another computer.
+    through: Option<&'static Tunnel>,
 }
-
-type Alive = Box<dyn Fn() -> bool + Send + Sync>;
 
 struct Writing {
     stream: Stream,
@@ -54,23 +52,37 @@ struct Writing {
 }
 
 impl Sender {
-    fn new(stream: Stream, alive: Option<Alive>) -> Sender {
-        Sender { writing: Mutex::new(Writing { stream, sent: [None; PER_SECOND], at: 0 }), alive }
+    fn new(stream: Stream, through: Option<&'static Tunnel>) -> Sender {
+        Sender { writing: Mutex::new(Writing { stream, sent: [None; PER_SECOND], at: 0 }), through }
     }
 
     fn lock(&self) -> MutexGuard<'_, Writing> {
         self.writing.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// Asked once before anything that changes orders, however many messages
+    /// it takes: through another computer, does it answer? The error means
+    /// nothing was sent, so it cannot be asked half way.
+    pub fn ready(&self) -> Result<(), Error> {
+        match self.through.is_none_or(Tunnel::alive) {
+            true => Ok(()),
+            false => Err(Error::Unreachable("the other computer does not answer: nothing was sent".into())),
+        }
+    }
+
     /// Waits when a second's worth has just been sent.
     ///
-    /// The gateway takes an order whenever it comes, so one written to a
-    /// link that has stalled would be placed when the link came back. What
-    /// changes an order goes only to a link that answers.
+    /// The gateway takes an order whenever it comes, so what changes one is
+    /// watched through another computer: there soon, or never.
     pub fn send(&self, id: u32, body: &Body) -> Result<(), Error> {
-        if matches!(id, PLACE | CANCEL) && self.alive.as_ref().is_some_and(|alive| !alive()) {
-            return Err(Error::Unreachable("the other computer does not answer: nothing was sent".into()));
+        let sent = self.write(id, body);
+        if let Some(tunnel) = self.through.filter(|_| matches!(id, PLACE | CANCEL)) {
+            tunnel.watch();
         }
+        sent
+    }
+
+    fn write(&self, id: u32, body: &Body) -> Result<(), Error> {
         let mut writing = self.lock();
         let at = writing.at;
         if let Some(wait) = writing.sent[at].and_then(|sent| Duration::from_secs(1).checked_sub(sent.elapsed())) {
@@ -89,10 +101,10 @@ impl Sender {
 
 fn connect(endpoint: &Endpoint, timeout: Duration) -> Result<Stream, Error> {
     tunnel::settled().map_err(Error::Unreachable)?;
-    let place = endpoint.place();
     if let Some(tunnel) = tunnel::to(&endpoint.host) {
         return tunnel.dial(endpoint.port).map_err(Error::Unreachable);
     }
+    let place = endpoint.place();
     let unreachable = |why: String| Error::Unreachable(format!("{place}: {why}"));
     let addresses = (endpoint.host.as_str(), endpoint.port).to_socket_addrs().map_err(|e| unreachable(e.to_string()))?;
     let mut last = unreachable("no address".into());
@@ -164,8 +176,7 @@ pub(crate) fn open(endpoint: &Endpoint, client: i32, timeout: Duration) -> Resul
         return Err(Error::Protocol(format!("{place} is too old a version: update TWS or IB Gateway")));
     }
 
-    let alive = tunnel::to(&endpoint.host).filter(|_| through).map(|tunnel| Box::new(|| tunnel.alive()) as Alive);
-    let sender = Sender::new(stream.try_clone().map_err(|error| Error::Unreachable(error.to_string()))?, alive);
+    let sender = Sender::new(stream.try_clone().map_err(|error| Error::Unreachable(error.to_string()))?, tunnel::through().filter(|_| through));
     sender.send(START, &Body::new().int(1, client.into()))?;
     let (mut accounts, mut next_id) = (None, None);
     while accounts.is_none() || next_id.is_none() {

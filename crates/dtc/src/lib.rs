@@ -126,12 +126,15 @@ pub struct Endpoint {
     /// username.
     pub user: Option<String>,
     pub password: Option<String>,
+    /// On this computer whatever trading goes through: what goes with the
+    /// price files read here.
+    pub beside: bool,
 }
 
 impl Default for Endpoint {
     /// Sierra's own default: this computer, port 11099, no credentials.
     fn default() -> Endpoint {
-        Endpoint { host: "127.0.0.1".into(), port: 11099, user: None, password: None }
+        Endpoint { host: "127.0.0.1".into(), port: 11099, user: None, password: None, beside: false }
     }
 }
 
@@ -139,7 +142,15 @@ impl Endpoint {
     /// `host:port`, for words, or the other computer when trading goes
     /// through one.
     pub fn place(&self) -> String {
-        tunnel::place(&self.host, self.port)
+        match self.beside {
+            true => format!("{}:{}", self.host, self.port),
+            false => tunnel::place(&self.host, self.port),
+        }
+    }
+
+    /// The other computer it is reached through, if it is.
+    pub(crate) fn tunnel(&self) -> Option<&'static tunnel::Tunnel> {
+        tunnel::to(&self.host).filter(|_| !self.beside)
     }
 }
 

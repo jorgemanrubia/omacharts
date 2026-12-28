@@ -122,6 +122,11 @@ impl Client {
         self.inner.next.fetch_add(1, Ordering::Relaxed)
     }
 
+    /// [`link::Sender::ready`].
+    pub fn ready(&self) -> Result<(), Error> {
+        self.inner.sender.ready()
+    }
+
     /// Send message `id`, whose answers are for the one who hears the rest.
     pub fn send(&self, id: u32, body: &Body) -> Result<(), Error> {
         match self.is_closed() {

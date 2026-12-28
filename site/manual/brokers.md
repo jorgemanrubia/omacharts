@@ -100,20 +100,20 @@ Under each login are its accounts, each with its currency and balance. One accou
 
 ## Trading through another computer
 
-Omacharts can trade through IB Gateway, TWS or a Rithmic login on another computer, over ssh. Hold <kbd>Alt</kbd> while Omacharts starts and type the computer's name, or start it with:
+Omacharts can trade through IB Gateway, TWS or a Rithmic login on another computer, over ssh. Hold <kbd>Alt</kbd> until the window opens and type the computer's name. <kbd>Esc</kbd> there quits. A window that opens on another workspace does not see the key, so start it with this instead:
 
 ```
 omacharts --trading-host desk
 ```
 
-`desk` is any name `ssh` knows, such as `desk`, `me@desk` or an entry in `~/.ssh/config`. `ssh desk` has to work from a terminal without asking anything first: connect once by hand to accept the computer's key, and add a key that has a passphrase to your ssh agent.
+`desk` is any name `ssh` knows, such as `desk`, `me@desk` or an entry in `~/.ssh/config`. `ssh desk` has to work from a terminal without asking anything first: connect once by hand to accept the computer's key, and add a key that has a passphrase to your ssh agent. The same goes for a computer you jump through to reach it.
 
 | Login | What the other computer needs |
 |---|---|
 | **Interactive Brokers** | IB Gateway or TWS running there, on the port the login has. It keeps accepting connections from its own computer only |
 | **Rithmic** | Omacharts 0.3.34 or newer open there, signed in to the same system with the same user. The password stays there: add the login here with just the user ID |
 
-The row under the charts says **Trading through desk**, in every window. When the connection is lost it says **desk · not connected**, and Omacharts connects again by itself. No order is sent in between, and none is kept to be sent later. Orders already with your broker stay there.
+The row under the charts says **Trading through desk**, in every window. When the connection is lost it says **desk · not connected**, and Omacharts connects again by itself. No order is sent in between, and none is kept to be sent later: one that has not reached the other computer within a couple of seconds is dropped, and the connection made again. Orders already with your broker stay there. An order sent just as the connection was lost may or may not have reached it: look at the orders once it is back.
 
 It lasts until you quit. **Restart to update** keeps it; opening Omacharts again as usual trades from this computer. A login whose **Host** is already another computer is reached as before.
 

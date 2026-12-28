@@ -66,6 +66,18 @@ fn interactive_brokers(tunnel: &'static tunnel::Tunnel) {
     let still = trading.book().orders.into_iter().find(|order| order.id == resting).unwrap();
     assert_eq!((still.price, still.stage), (Some(430.0), ibkr::Stage::Working));
 
+    // A group is asked for once: nothing of it went.
+    let held = Held::hold(tunnel);
+    let exit = |kind, price| NewOrder { side: Side::Sell, kind, price: Some(price), ..order.clone() };
+    let pair = [exit(OrderKind::Limit, 450.0), exit(OrderKind::Stop, 440.0)];
+    let working = trading.book().orders.len();
+    assert!(matches!(trading.place_group(&pair), Err(ibkr::Error::Unreachable(_))));
+    assert!(matches!(trading.flatten(ACCOUNT, 5, "omacharts:9"), Err(ibkr::Error::Unreachable(_))));
+    drop(held);
+    std::thread::sleep(ARRIVED);
+    assert_eq!(trading.book().orders.len(), working);
+    assert!(trading.book().orders.iter().any(|order| order.id == resting && order.stage == ibkr::Stage::Working), "its stop is still there");
+
     // Lost, and back by itself: the login with it, and orders after it.
     until("signed in again", || trading.book().synced && tunnel.alive());
     tunnel::desk::cut(tunnel);

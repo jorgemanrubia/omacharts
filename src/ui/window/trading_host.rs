@@ -43,7 +43,11 @@ impl Elsewhere {
             Standing::Down(why) => {
                 let news = self.up || self.lost.is_none();
                 (self.up, self.lost) = (false, Some(why.clone()));
-                news.then(|| log_words::trouble("Trading", &format!("{} cannot be reached · orders are not sent to it", self.host), &why))
+                // The mark says it for as long as it lasts, so this passes.
+                news.then(|| {
+                    omacharts_engine::log::Entry::warning("Trading", format!("{} is not connected, so no orders are sent to it", self.host))
+                        .detail(why)
+                })
             }
             _ => None,
         }
@@ -109,7 +113,8 @@ impl Shared {
     }
 
     /// Ask for the computer to trade through. It has to be reached before the
-    /// dialog closes on it; closed any other way, trading is from here.
+    /// dialog closes on it. Trading is from here only when that is chosen:
+    /// Escape, or closing the window, ends the app with nothing connected.
     fn ask_trading_host(
         self: &Rc<Self>,
         window: &Rc<Window>,
@@ -130,6 +135,7 @@ impl Shared {
         why.set_wrap(true);
         why.set_visible(false);
         why.set_max_width_chars(40);
+        why.set_xalign(0.0);
 
         let here = gtk::Button::with_label("Trade from here");
         let connect = gtk::Button::with_label("Connect");
@@ -155,6 +161,19 @@ impl Shared {
         content.append(&buttons);
         let dialog = adw::Dialog::builder().title("Trade through another computer").content_width(400).child(&content).build();
         dialog.set_default_widget(Some(&connect));
+        dialog.set_can_close(false);
+        dialog.connect_close_attempt({
+            let shared = Rc::downgrade(self);
+            move |_| {
+                // After the close it is part of.
+                let shared = shared.clone();
+                glib::idle_add_local_once(move || {
+                    if let Some(shared) = shared.upgrade() {
+                        shared.quit();
+                    }
+                });
+            }
+        });
 
         host.connect_changed({
             let (connect, why) = (connect.clone(), why.clone());
@@ -175,7 +194,7 @@ impl Shared {
             let dialog = dialog.downgrade();
             move |_| {
                 if let Some(dialog) = dialog.upgrade() {
-                    dialog.close();
+                    dialog.force_close();
                 }
             }
         });
@@ -244,6 +263,7 @@ impl Shared {
     pub(super) fn watch_trading_host(self: &Rc<Self>) {
         let Some(tunnel) = tunnel::through().filter(|_| self.elsewhere.borrow().is_none()) else { return };
         *self.elsewhere.borrow_mut() = Some(Elsewhere::new(tunnel.host()));
+        self.each_window(|window| window.rebuild_book_strip());
         let (said, heard) = async_channel::unbounded::<()>();
         let _ = said.try_send(());
         tunnel.on_change(move || {
@@ -260,11 +280,15 @@ impl Shared {
     }
 
     fn trading_host_stands(&self, standing: Standing) {
+        let before = self.elsewhere.borrow().clone();
         let news = self.elsewhere.borrow_mut().as_mut().and_then(|elsewhere| elsewhere.hear(standing));
         if let Some(entry) = news {
             crate::log_words::say(entry);
         }
-        self.each_window(|window| window.rebuild_book_strip());
+        // A tab may be being renamed there.
+        if *self.elsewhere.borrow() != before {
+            self.each_window(|window| window.rebuild_book_strip());
+        }
     }
 
     pub(super) fn trades_elsewhere(&self) -> bool {

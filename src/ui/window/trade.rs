@@ -1861,7 +1861,14 @@ impl Window {
                 if !flat.flatten {
                     return failed.map_or(Ok(0), Err);
                 }
-                session.flatten(number, &contract, &exchange).map(|left| left + uncancelled)
+                let cancelled = flat.cancel.len() - uncancelled;
+                session.flatten(number, &contract, &exchange).map(|left| left + uncancelled).map_err(|failure| match failure {
+                    // Whatever kept it from closing, its stops are gone.
+                    Failure::Refused(why) if cancelled > 0 => {
+                        Failure::Refused(format!("the orders on it were cancelled and the position is still open. {why}"))
+                    }
+                    failure => failure,
+                })
             },
             move |this, outcome| {
                 if matches!(&outcome, Err(Failure::Refused(_)) | Ok(1..)) {

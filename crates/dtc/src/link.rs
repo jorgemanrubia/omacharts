@@ -56,12 +56,27 @@ const ORDERS: [u16; 5] = [
 ];
 
 impl Sender {
-    /// Written to a link that has stalled, an order would be placed when the
-    /// link came back: it goes only to one that answers.
-    pub fn send(&self, message: &Message) -> Result<(), Error> {
-        if ORDERS.contains(&message.kind()) && self.through.is_some_and(|tunnel| !tunnel.alive()) {
-            return Err(Error::Rejected("the other computer does not answer: nothing was sent".into()));
+    /// Asked once before anything that changes orders, however many messages
+    /// it takes: through another computer, does it answer? The error means
+    /// nothing was sent.
+    pub fn ready(&self) -> Result<(), Error> {
+        match self.through.is_none_or(Tunnel::alive) {
+            true => Ok(()),
+            false => Err(Error::Rejected("the other computer does not answer: nothing was sent".into())),
         }
+    }
+
+    /// What changes an order is watched through another computer: there
+    /// soon, or never.
+    pub fn send(&self, message: &Message) -> Result<(), Error> {
+        let sent = self.write(message);
+        if let Some(tunnel) = self.through.filter(|_| ORDERS.contains(&message.kind())) {
+            tunnel.watch();
+        }
+        sent
+    }
+
+    fn write(&self, message: &Message) -> Result<(), Error> {
         let mut stream = self.stream.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         stream.write_all(&message.frame()).map_err(|_| Error::Closed)
     }
@@ -106,7 +121,7 @@ fn connect(endpoint: &Endpoint, timeout: Duration) -> Result<Stream, Unopened> {
 pub(crate) fn open(endpoint: &Endpoint, client_name: &str, heartbeat: Duration, timeout: Duration) -> Result<Link, Unopened> {
     let place = endpoint.place();
     tunnel::settled().map_err(Unopened::Nothing)?;
-    let through = tunnel::to(&endpoint.host);
+    let through = endpoint.tunnel();
     let mut stream = match through {
         Some(tunnel) => tunnel.dial(endpoint.port).map_err(Unopened::Nothing)?,
         None => connect(endpoint, timeout)?,

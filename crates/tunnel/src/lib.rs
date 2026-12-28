@@ -10,9 +10,10 @@
 //! only its owner can open, in a directory only its owner can read. A port
 //! would be open to every program and person on this computer.
 //!
-//! **A dead link is known to be dead.** ssh gives up on a silent one in
-//! about ten seconds, and [`Tunnel::alive`] asks the other end to answer
-//! now, for whoever is about to send something that must not arrive late.
+//! **Nothing arrives late.** [`Tunnel::alive`] asks the other end to answer
+//! now, for whoever is about to send an order; and [`Tunnel::watch`], once it
+//! is sent, ends the link unless the other end answers again, dropping
+//! whatever had not left. See [`grip`].
 //!
 //! **It ends with the process.** ssh runs `cat` at the other end, reading
 //! from this process, so it ends however this one does.
@@ -21,6 +22,7 @@
 
 #[cfg(feature = "desk")]
 pub mod desk;
+mod grip;
 mod settle;
 mod stream;
 
@@ -31,10 +33,12 @@ use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
+use std::net::{IpAddr, ToSocketAddrs, UdpSocket};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
+use grip::Grip;
 pub use settle::{hold, is_settled, never, settle, settled};
 pub use stream::Stream;
 
@@ -81,23 +85,49 @@ pub fn through() -> Option<&'static Tunnel> {
 }
 
 /// The tunnel a connection to `host` goes by: none when there is none, or
-/// when `host` is not this computer.
+/// when `host` is not this computer. May look the name up: not on the thread
+/// that draws.
 pub fn to(host: &str) -> Option<&'static Tunnel> {
-    through().filter(|_| is_here(host))
+    through().filter(|_| {
+        if is_here(host) {
+            return true;
+        }
+        let here = (host.trim(), 0u16).to_socket_addrs().is_ok_and(|mut found| found.any(|found| is_own(found.ip())));
+        if here {
+            lock(&NAMES).push(host.to_string());
+        }
+        here
+    })
 }
+
+/// The names that have turned out to be this computer's.
+static NAMES: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// Where a connection to `host` and `port` really goes, in words.
 pub fn place(host: &str, port: u16) -> String {
-    match to(host) {
+    match through().filter(|_| is_here(host)) {
         Some(tunnel) => format!("{}, port {port}", tunnel.host),
         None => format!("{host}:{port}"),
     }
 }
 
-/// Is `host` this computer, by any of its names for itself?
+/// Is `host` this computer, by any of its names and addresses? Without
+/// looking a name up: one [`to`] has is known.
 pub fn is_here(host: &str) -> bool {
-    let host = host.trim().trim_start_matches('[').trim_end_matches(']');
-    host.eq_ignore_ascii_case("localhost") || host.parse::<std::net::IpAddr>().is_ok_and(|address| address.is_loopback())
+    let named = host.trim();
+    let host = named.trim_start_matches('[').trim_end_matches(']').trim_end_matches('.');
+    if let Ok(address) = host.parse::<IpAddr>() {
+        return is_own(address);
+    }
+    let own = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
+    host.eq_ignore_ascii_case("localhost") || host.eq_ignore_ascii_case(own.trim()) || lock(&NAMES).iter().any(|known| known.trim() == named)
+}
+
+/// Loopback, no address in particular, or one of this computer's own, which
+/// are the ones it can take a socket on.
+fn is_own(address: IpAddr) -> bool {
+    let address = address.to_canonical();
+    address.is_loopback() || address.is_unspecified() || UdpSocket::bind((address, 0)).is_ok()
 }
 
 /// `host` as ssh is given it: a name, an address or `user@name`. One that
@@ -244,6 +274,23 @@ impl Tunnel {
         echo.answers()
     }
 
+    /// Called once something has been sent that must not arrive late. Unless
+    /// the other end answers within [`ANSWER`], which it cannot before it has
+    /// what was sent, the link is ended and what is still here is dropped.
+    /// Does not wait for it.
+    pub fn watch(&self) {
+        let Some(echo) = lock(&self.echo).clone() else { return };
+        let watching = echo.clone();
+        let watch = move || {
+            if !watching.asked() {
+                watching.end();
+            }
+        };
+        if std::thread::Builder::new().name("tunnel watch".into()).spawn(watch).is_err() {
+            echo.end();
+        }
+    }
+
     /// Connect now, if it is not. Blocks while ssh does.
     pub fn reach(&self) -> Result<(), String> {
         self.linked(&mut lock(&self.link)).map(|_| ())
@@ -266,8 +313,9 @@ impl Tunnel {
     pub fn close(&self) {
         self.closed.store(true, Ordering::Release);
         lock(&self.echo).take();
-        if let Ok(mut link) = self.link.try_lock() {
-            *link = None;
+        match self.link.try_lock() {
+            Ok(mut link) => *link = None,
+            Err(_) => clear(std::process::id()),
         }
         self.standing.set(Standing::Idle);
     }
@@ -368,10 +416,19 @@ impl Tunnel {
         command.arg("--").arg(&self.host).arg(FAR);
         // Its own process group, so Ctrl+C in the terminal the app was
         // started from is for the app to act on.
-        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).process_group(0);
+        command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        // And no terminal or dialog for it, or a jump host's ssh, to ask in.
+        command.env("SSH_ASKPASS_REQUIRE", "never");
+        // SAFETY: setsid is safe to call between fork and exec.
+        unsafe {
+            command.pre_exec(|| {
+                setsid();
+                Ok(())
+            })
+        };
         let mut child = command.spawn().map_err(|error| format!("ssh could not be started: {error}"))?;
         let (input, output, errors) = (child.stdin.take(), child.stdout.take(), child.stderr.take());
-        let echo = Arc::new(Echo { input: Mutex::new(input), heard: Mutex::default(), changed: Condvar::new() });
+        let echo = Arc::new(Echo { input: Mutex::new(input), heard: Mutex::default(), changed: Condvar::new(), grip: OnceLock::new() });
         // Ends ssh on every way out from here.
         let mut link = Link { child, echo: echo.clone(), shares: String::new(), ways: HashMap::new(), home };
 
@@ -404,6 +461,8 @@ impl Tunnel {
         match echo.hello(Instant::now() + CONNECT) {
             Some(shares) => {
                 link.shares = shares;
+                let grip = Grip::of(link.child.id()).map_err(|why| format!("{}: {why}", self.host))?;
+                let _ = echo.grip.set(grip);
                 Ok(link)
             }
             None if link.is_over() => {
@@ -414,6 +473,10 @@ impl Tunnel {
             None => Err(format!("{} does not answer", self.host)),
         }
     }
+}
+
+unsafe extern "C" {
+    fn setsid() -> i32;
 }
 
 fn lost(host: &str) -> String {
@@ -484,7 +547,7 @@ impl Link {
 
 impl Drop for Link {
     fn drop(&mut self) {
-        lock(&self.echo.input).take();
+        self.echo.end();
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
@@ -495,6 +558,8 @@ struct Echo {
     input: Mutex<Option<ChildStdin>>,
     heard: Mutex<Heard>,
     changed: Condvar,
+    /// Once connected.
+    grip: OnceLock<Grip>,
 }
 
 #[derive(Default)]
@@ -531,14 +596,31 @@ impl Echo {
         self.wait(deadline, |heard| heard.hello.clone())
     }
 
+    /// End ssh, dropping what it had not sent.
+    fn end(&self) {
+        if let Some(grip) = self.grip.get() {
+            grip.end();
+        }
+        // Not waited for: something may be stuck writing to it.
+        if let Ok(mut input) = self.input.try_lock() {
+            input.take();
+        }
+    }
+
     fn answers(&self) -> bool {
+        let known = {
+            let heard = lock(&self.heard);
+            !heard.over && heard.fresh.is_some_and(|put| put.elapsed() < FRESH)
+        };
+        known || self.asked()
+    }
+
+    /// Ask, and wait for the answer to this very question.
+    fn asked(&self) -> bool {
         let (number, put) = {
             let mut heard = lock(&self.heard);
             if heard.over {
                 return false;
-            }
-            if heard.fresh.is_some_and(|put| put.elapsed() < FRESH) {
-                return true;
             }
             heard.asked += 1;
             (heard.asked, Instant::now())
@@ -595,6 +677,16 @@ impl Drop for Home {
     }
 }
 
+/// Remove what is left of process `pid`'s connections.
+fn clear(pid: u32) {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").unwrap_or_default();
+    for entry in std::fs::read_dir(Path::new(&runtime).join("omacharts")).into_iter().flatten().flatten() {
+        if entry.file_name().to_string_lossy().starts_with(&format!("ssh-{pid}-")) {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
 /// Remove what processes that are gone left behind.
 fn sweep(kept: &Path) {
     let gone = |name: &OsStr| {
@@ -614,10 +706,10 @@ mod tests {
 
     #[test]
     fn this_computer_goes_by_several_names() {
-        for here in ["localhost", "LOCALHOST", "127.0.0.1", "127.0.1.1", "::1", "[::1]", " 127.0.0.1 "] {
+        for here in ["localhost", "LOCALHOST", "127.0.0.1", "127.0.1.1", "::1", "[::1]", " 127.0.0.1 ", "localhost.", "0.0.0.0", "::", "::ffff:127.0.0.1"] {
             assert!(is_here(here), "{here}");
         }
-        for elsewhere in ["desk", "192.168.1.4", "10.0.0.1", "", "localhost.example.com"] {
+        for elsewhere in ["desk", "192.0.2.4", "198.51.100.1", "", "localhost.example.com"] {
             assert!(!is_here(elsewhere), "{elsewhere}");
         }
     }
