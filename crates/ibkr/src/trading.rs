@@ -24,8 +24,7 @@ use crate::symbols::Instrument;
 use crate::wire::{Body, Fields, Message};
 use crate::{Endpoint, Error};
 
-pub(crate) const PLACE: u32 = 3;
-pub(crate) const CANCEL: u32 = 4;
+pub(crate) use crate::link::{CANCEL, PLACE};
 pub(crate) const OPEN_ORDERS: u32 = 5;
 pub(crate) const EXECUTIONS: u32 = 7;
 const AUTO_OPEN: u32 = 15;
@@ -550,36 +549,49 @@ impl Trading {
             OrderKind::Stop => order.aux = Some(price),
             _ => return Err(Error::Protocol(format!("an order of kind {} is not moved here", order.kind.name()))),
         }
+        self.inner.client()?.ready()?;
         self.inner.send_order(order.number, &order.contract, &again(&order))
     }
 
     /// Cancel a working order, and wait until it is.
     pub fn cancel(&self, id: &str) -> Result<(), Error> {
         let order = self.working(id)?;
-        self.inner.client()?.send(CANCEL, &Body::new().int(1, order.number))?;
+        let client = self.inner.client()?;
+        client.ready()?;
+        client.send(CANCEL, &Body::new().int(1, order.number))?;
         self.settled(&[order.number], ANSWER).then_some(()).ok_or(Error::Timeout)
     }
 
     /// Cancel what `account` has working, of `contract` alone when one is
     /// given, that this session may cancel. How many are working still.
     pub fn cancel_all(&self, account: &str, contract: Option<i64>, within: Duration) -> Result<usize, Error> {
+        self.cancel_these(account, contract, within).map(|cancels| cancels.left)
+    }
+
+    /// [`Trading::cancel_all`], and what became of the cancels.
+    fn cancel_these(&self, account: &str, contract: Option<i64>, within: Duration) -> Result<Cancels, Error> {
         let client = self.inner.client()?;
         let working = |state: &State| -> Vec<(i64, bool)> {
             let on = |order: &&Order| order.stage.working() && order.account == account && contract.is_none_or(|id| order.contract.id == id);
             state.orders.values().filter(on).map(|order| (order.number, order.ours)).collect()
         };
         let ours: Vec<i64> = working(&lock(&self.inner.state)).into_iter().filter_map(|(number, ours)| ours.then_some(number)).collect();
+        if !ours.is_empty() {
+            client.ready()?;
+        }
         for number in &ours {
             client.send(CANCEL, &Body::new().int(1, *number))?;
         }
         self.settled(&ours, within);
-        Ok(working(&lock(&self.inner.state)).len())
+        let left = working(&lock(&self.inner.state));
+        let open = left.iter().filter(|(number, _)| ours.contains(number)).count();
+        Ok(Cancels { sent: ours.len(), done: ours.len() - open, left: left.len() })
     }
 
     /// Close what `account` holds of `contract` at the market, its working
     /// orders cancelled first. How many of those are working still.
     pub fn flatten(&self, account: &str, contract: i64, tag: &str) -> Result<usize, Error> {
-        let left = self.cancel_all(account, Some(contract), CANCELS)?;
+        let cancels = self.cancel_these(account, Some(contract), CANCELS)?;
         // Read after the cancels, so one that filled instead is counted, and
         // after the fills of whatever IB says has filled: it may say so first.
         self.inner.wait(CANCELS, |state| {
@@ -591,7 +603,7 @@ impl Trading {
             state.orders.values().filter(told).all(whole).then_some(())
         });
         let held = lock(&self.inner.state).book().positions.into_iter().find(|held| held.account == account && held.contract.id == contract);
-        let Some(held) = held else { return Ok(left) };
+        let Some(held) = held else { return Ok(cancels.left) };
         self.place(&NewOrder {
             account: account.to_string(),
             side: if held.qty > 0.0 { Side::Sell } else { Side::Buy },
@@ -601,8 +613,15 @@ impl Trading {
             price: None,
             time_in_force: TimeInForce::Day,
             tag: tag.to_string(),
+        })
+        .map_err(|error| match error {
+            Error::Unreachable(_) | Error::Timeout | Error::Closed if cancels.sent > 0 => {
+                let placed = !matches!(error, Error::Unreachable(_));
+                Error::Partly(cancels.half_closed(placed, &error.to_string()))
+            }
+            error => error,
         })?;
-        Ok(left)
+        Ok(cancels.left)
     }
 
     pub fn sign_out(&self) {
@@ -629,6 +648,23 @@ impl Trading {
 impl Drop for Trading {
     fn drop(&mut self) {
         self.inner.end();
+    }
+}
+
+/// What became of cancelling several orders.
+struct Cancels {
+    sent: usize,
+    /// Seen to have stopped working.
+    done: usize,
+    /// Working still, those of other programs too.
+    left: usize,
+}
+
+impl Cancels {
+    /// [`tunnel::half_closed`], a stop another program placed, which cannot
+    /// be cancelled from here, being one that still works.
+    fn half_closed(&self, placed: bool, why: &str) -> String {
+        tunnel::half_closed(self.done + self.left, self.done, placed, why)
     }
 }
 
@@ -951,6 +987,7 @@ impl Inner {
     /// and all taken back when one is refused.
     fn place(&self, orders: &[(NewOrder, Place)]) -> Result<Vec<String>, Error> {
         let client = self.client()?;
+        client.ready()?;
         let numbers: Vec<i64> = orders.iter().map(|_| client.next_id()).collect();
         let tied = orders.iter().any(|(_, place)| place.child);
         lock(&self.state).answers.extend(numbers.iter().map(|number| (*number, None)));

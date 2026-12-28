@@ -433,6 +433,9 @@ pub fn sign_in(login: &str, log: impl Fn(&str)) -> Result<(), String> {
     if let Some(development) = rithmic::Login::from_env(&system, &gateway(login)) {
         development.map_err(|error| error.to_string())?;
         log(&format!("using the development login {} names", rithmic::DEV_LOGIN));
+    } else if let (Some(tunnel), Some(_)) = (tunnel::through(), user(login)) {
+        // Signed in by the program over there, which holds the password.
+        log(&format!("{} is signed in to {system}", tunnel.host()));
     } else {
         let Some(user) = user(login) else {
             return Err(can_sign_in(login).err().unwrap_or_default());

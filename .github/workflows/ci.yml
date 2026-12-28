@@ -30,7 +30,12 @@ jobs:
       - name: Install GTK
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-4-dev libadwaita-1-dev
+          sudo apt-get install -y libgtk-4-dev libadwaita-1-dev openssh-server
+          # The tests of trading through another computer skip without it.
+          # One of them needs a network of its own to cut, which Ubuntu keeps
+          # from programs unless told.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          test -x /usr/sbin/sshd && test -d "$XDG_RUNTIME_DIR"
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
@@ -40,6 +45,8 @@ jobs:
       # OpenSSL fails to start wherever another OpenSSL is installed.
       - run: bin/check-links target/debug/omacharts target/debug/omacharts-launch
       - run: cargo test --workspace --locked
+        env:
+          TUNNEL_TESTS_MUST_RUN: 1
       # An embedder takes the chart crate with the engine's feeds off and
       # brings its own bars and ladders: the chart, its order flow too, has
       # to build that way. Alone, the chart crate's engine has no feeds.

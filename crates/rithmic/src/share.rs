@@ -9,6 +9,12 @@
 //! No password ever crosses the socket: the host authenticates with its own
 //! credentials, and both sides verify `SO_PEERCRED` (same effective UID) plus
 //! exact `(system, user)` identity in the handshake.
+//!
+//! **Through another computer.** With a [`tunnel`], the host is always the
+//! process signed in over there, reached at a socket here that leads to its
+//! own. Nothing is ever elected or dialled on this side: were the link to
+//! drop and this process to sign in instead, it would put the other out. An
+//! order still says when it was sent, in the host's clock: see [`HostClock`].
 
 #[cfg(unix)]
 use std::collections::HashMap;
@@ -123,20 +129,99 @@ pub(crate) struct ShareDir {
     /// True when resolved from `$XDG_RUNTIME_DIR/omacharts` (owned by us, safe
     /// to tighten permissions to `0700`); false when user-specified via `ENV_DIR`.
     pub(crate) managed: bool,
+    /// The other computer every login is hosted on, when there is one.
+    #[cfg(unix)]
+    pub(crate) far: Option<Far>,
+    /// How far ahead of this machine's a host's clock runs.
+    #[cfg(test)]
+    pub(crate) skew_ms: i64,
+}
+
+/// Where a login hosted on another computer is reached.
+#[cfg(unix)]
+#[derive(Clone, Debug)]
+pub(crate) enum Far {
+    Tunnel(&'static tunnel::Tunnel),
+    /// A directory here, standing in for one there.
+    #[cfg(test)]
+    Dir(PathBuf),
+}
+
+#[cfg(unix)]
+impl Far {
+    /// The way to the login's host, which is never this process. Waits for
+    /// ssh to connect.
+    pub(crate) async fn elect(&self, system: &str, user: &str) -> Election {
+        let name = sock_name(system, user);
+        let far = self.clone();
+        let found = tokio::task::spawn_blocking(move || match far {
+            Far::Tunnel(tunnel) => tunnel.shared(&name),
+            #[cfg(test)]
+            Far::Dir(dir) => Ok(dir.join(name)),
+        });
+        match found.await {
+            Ok(Ok(path)) => Election::Remote(path),
+            Ok(Err(why)) => Election::Failed(Error::Connection(why)),
+            Err(why) => Election::Failed(Error::Connection(why.to_string())),
+        }
+    }
+
+    /// Said of a socket that leads nowhere: ssh takes the connection whether
+    /// or not anything is there.
+    fn nobody(&self, system: &str) -> Error {
+        Error::Connection(format!("no program on {} is signed in to {system} as this user", self.name()))
+    }
+
+    fn name(&self) -> &str {
+        match self {
+            Far::Tunnel(tunnel) => tunnel.host(),
+            #[cfg(test)]
+            Far::Dir(_) => "desk",
+        }
+    }
 }
 
 impl ShareDir {
     #[cfg(test)]
     pub(crate) fn custom(path: PathBuf) -> Self {
-        ShareDir { path, managed: true }
+        ShareDir { path, managed: true, far: None, skew_ms: 0 }
+    }
+
+    /// Reached by `far`.
+    #[cfg(test)]
+    pub(crate) fn reached(far: Far) -> Self {
+        ShareDir { path: PathBuf::new(), managed: false, far: Some(far), skew_ms: 0 }
+    }
+
+    fn of(path: PathBuf, managed: bool) -> Self {
+        ShareDir {
+            path,
+            managed,
+            #[cfg(unix)]
+            far: None,
+            #[cfg(test)]
+            skew_ms: 0,
+        }
+    }
+
+    /// What is shared on the computer trading goes through, if it does.
+    #[cfg(unix)]
+    pub(crate) fn through() -> Option<Self> {
+        let tunnel = tunnel::through()?;
+        Some(ShareDir { far: Some(Far::Tunnel(tunnel)), ..ShareDir::of(PathBuf::new(), false) })
     }
 
     /// Resolve the sharing directory from the environment:
+    /// - trading through another computer -> what is shared over there
     /// - `OMACHARTS_RITHMIC_SOCKET_DIR=off|0|none` -> `None` (direct unshared)
     /// - `OMACHARTS_RITHMIC_SOCKET_DIR=<path>` -> `Some(<path>)`
     /// - `$XDG_RUNTIME_DIR/omacharts` -> `Some(...)`
     /// - otherwise `None` (direct unshared)
     pub(crate) fn from_env() -> Option<Self> {
+        #[cfg(unix)]
+        if let Some(far) = ShareDir::through() {
+            return Some(far);
+        }
         if let Some(raw) = std::env::var_os(ENV_DIR) {
             let text = raw.to_string_lossy();
             let trimmed = text.trim();
@@ -147,13 +232,13 @@ impl ShareDir {
             {
                 return None;
             }
-            return Some(ShareDir { path: PathBuf::from(trimmed), managed: false });
+            return Some(ShareDir::of(PathBuf::from(trimmed), false));
         }
         let runtime = std::env::var_os("XDG_RUNTIME_DIR")?;
         if runtime.is_empty() {
             return None;
         }
-        Some(ShareDir { path: PathBuf::from(runtime).join("omacharts"), managed: true })
+        Some(ShareDir::of(PathBuf::from(runtime).join("omacharts"), true))
     }
 
     #[cfg(unix)]
@@ -163,8 +248,13 @@ impl ShareDir {
 
     #[cfg(unix)]
     fn sock_path(&self, system: &str, user: &str) -> PathBuf {
-        self.path.join(format!("rithmic-{}.sock", identity_hash(system, user)))
+        self.path.join(sock_name(system, user))
     }
+}
+
+#[cfg(unix)]
+fn sock_name(system: &str, user: &str) -> String {
+    format!("rithmic-{}.sock", identity_hash(system, user))
 }
 
 /// Deterministic 64-bit FNV-1a hash of `(system, user)` — independent of Rust
@@ -229,13 +319,86 @@ fn boot_now_ms() -> i64 {
 }
 
 #[cfg(unix)]
-fn check_fresh_order(sent_at_ms: i64) -> Result<(), Error> {
-    let now = boot_now_ms();
+fn check_fresh_order(now: i64, sent_at_ms: i64) -> Result<(), Error> {
     let age = now.saturating_sub(sent_at_ms);
     if age < 0 || age > ORDER_FRESH_MS {
         return Err(Error::Rejected("order request expired before dispatch".into()));
     }
     Ok(())
+}
+
+/// The clock a host stamps and checks by: this machine's, except in a test
+/// standing in for another machine.
+#[cfg(unix)]
+#[derive(Clone, Copy)]
+struct OwnClock {
+    skew_ms: i64,
+}
+
+#[cfg(unix)]
+impl OwnClock {
+    fn now(self) -> i64 {
+        boot_now_ms() + self.skew_ms
+    }
+}
+
+#[cfg(unix)]
+fn silent() -> Error {
+    Error::Rejected("the other computer does not answer: nothing was sent".into())
+}
+
+/// How often a host on another computer is asked the time, how many of its
+/// answers count, and how old the newest may be for an order to be sent.
+#[cfg(unix)]
+const CLOCK_EVERY: Duration = Duration::from_secs(15);
+#[cfg(unix)]
+const CLOCK_ANSWERS: usize = 4;
+#[cfg(unix)]
+const CLOCK_GOOD_MS: i64 = 60_000;
+
+/// The host's clock, which an order's age is counted by.
+///
+/// Two computers were started at different times, so their clocks have
+/// nothing in common. What the host said it was, less what it was here when
+/// that arrived, is how far ahead it runs, or a little less: by however long
+/// the answer was on its way. So an order stamped with it looks as old as it
+/// is, or a little older, and never newer. The largest of the last few is
+/// the closest.
+#[cfg(unix)]
+struct HostClock {
+    /// Nothing to work out for a host on this machine.
+    far: bool,
+    /// When each answer came, by this machine's clock, and how far ahead the
+    /// host was by it.
+    answers: Mutex<std::collections::VecDeque<(i64, i64)>>,
+}
+
+#[cfg(unix)]
+impl HostClock {
+    fn new(far: bool) -> HostClock {
+        HostClock { far, answers: Mutex::default() }
+    }
+
+    fn heard(&self, host_now: i64, now: i64) {
+        let mut answers = self.answers.lock().unwrap_or_else(|e| e.into_inner());
+        answers.push_back((now, host_now - now));
+        while answers.len() > CLOCK_ANSWERS {
+            answers.pop_front();
+        }
+    }
+
+    /// What to stamp an order sent at `now` with.
+    fn stamp(&self, now: i64) -> Result<i64, Error> {
+        if !self.far {
+            return Ok(now);
+        }
+        let answers = self.answers.lock().unwrap_or_else(|e| e.into_inner());
+        let recent = answers.iter().filter(|(at, _)| now - at <= CLOCK_GOOD_MS);
+        match recent.map(|(_, ahead)| *ahead).max() {
+            Some(ahead) => Ok(now + ahead),
+            None => Err(silent()),
+        }
+    }
 }
 
 /// Verify that `dir` is a real directory (not a symlink) owned by our effective
@@ -477,7 +640,13 @@ struct ClientHello {
 
 #[derive(Serialize, Deserialize)]
 enum ServerHello {
-    Ok { peer_id: u64 },
+    Ok {
+        peer_id: u64,
+        /// The host's [`boot_now_ms`]: absent from one that serves only its
+        /// own machine.
+        #[serde(default)]
+        now_ms: Option<i64>,
+    },
     Err(Error),
 }
 
@@ -556,6 +725,8 @@ enum TradingReqBody {
     Relist,
     Refresh,
     History { account: String, from: i64, to: i64 },
+    /// What time is it there? Only asked of a host whose hello said.
+    Clock,
     Detach,
 }
 
@@ -565,6 +736,7 @@ enum TradingResp {
     Attached { accounts: Vec<Account>, listing: Option<Listing> },
     Basket(String),
     History(Vec<WorkingOrder>),
+    Clock(i64),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -671,6 +843,7 @@ struct HostContext {
     system: String,
     user: String,
     expected_uid: u32,
+    clock: OwnClock,
     next_peer: AtomicU64,
     history_gate: Arc<Semaphore>,
     active_peers: Arc<AtomicUsize>,
@@ -764,6 +937,12 @@ pub(crate) fn elect(dir: &ShareDir, system: &str, user: &str, inner: Weak<Inner>
         system: system.trim().to_string(),
         user: user.trim().to_string(),
         expected_uid: current_uid(),
+        clock: OwnClock {
+            #[cfg(test)]
+            skew_ms: dir.skew_ms,
+            #[cfg(not(test))]
+            skew_ms: 0,
+        },
         next_peer: AtomicU64::new(1),
         history_gate: Arc::new(Semaphore::new(1)),
         active_peers: active_peers.clone(),
@@ -875,13 +1054,13 @@ async fn handle_peer(mut stream: UnixStream, ctx: Arc<HostContext>) {
         return;
     };
     let peer_id = ctx.next_peer.fetch_add(1, Ordering::Relaxed);
-    if write_stream_frame(&mut stream, &ServerHello::Ok { peer_id }).await.is_err() {
+    if write_stream_frame(&mut stream, &ServerHello::Ok { peer_id, now_ms: Some(ctx.clock.now()) }).await.is_err() {
         return;
     }
 
     match hello.role {
         StreamRole::Data => serve_data_peer(stream, inner, peer_id).await,
-        StreamRole::Trading => serve_trading_peer(stream, inner, peer_id).await,
+        StreamRole::Trading => serve_trading_peer(stream, inner, peer_id, ctx.clock).await,
         StreamRole::History => serve_history_peer(stream, inner, ctx.history_gate.clone()).await,
     }
 }
@@ -1329,7 +1508,7 @@ enum TradingMutation {
 }
 
 #[cfg(unix)]
-async fn serve_trading_peer(stream: UnixStream, inner: Arc<Inner>, peer_id: u64) {
+async fn serve_trading_peer(stream: UnixStream, inner: Arc<Inner>, peer_id: u64, clock: OwnClock) {
     let (mut reader, mut writer) = stream.into_split();
     let (reply_tx, mut reply_rx) = mpsc::unbounded_channel::<TradingOutbound>();
     let (pulse_tx, mut pulse_rx) = mpsc::unbounded_channel::<PeerTradingNotice>();
@@ -1344,7 +1523,7 @@ async fn serve_trading_peer(stream: UnixStream, inner: Arc<Inner>, peer_id: u64)
         while let Some(op) = mut_rx.recv().await {
             match op {
                 TradingMutation::Place { id, order, automated, sent_at_ms } => {
-                    let result = match check_fresh_order(sent_at_ms) {
+                    let result = match check_fresh_order(clock.now(), sent_at_ms) {
                         Ok(()) => trading::host_place(&inner_mut, &order, automated)
                             .await
                             .map(TradingResp::Basket),
@@ -1358,7 +1537,7 @@ async fn serve_trading_peer(stream: UnixStream, inner: Arc<Inner>, peer_id: u64)
                     });
                 }
                 TradingMutation::PlaceBracket { id, order, targets, stops, automated, sent_at_ms } => {
-                    let result = match check_fresh_order(sent_at_ms) {
+                    let result = match check_fresh_order(clock.now(), sent_at_ms) {
                         Ok(()) => trading::host_place_bracket(&inner_mut, &order, &targets, &stops, automated)
                             .await
                             .map(TradingResp::Basket),
@@ -1372,7 +1551,7 @@ async fn serve_trading_peer(stream: UnixStream, inner: Arc<Inner>, peer_id: u64)
                     });
                 }
                 TradingMutation::Cancel { id, account, basket, automated, sent_at_ms } => {
-                    let result = match check_fresh_order(sent_at_ms) {
+                    let result = match check_fresh_order(clock.now(), sent_at_ms) {
                         Ok(()) => trading::host_cancel(&inner_mut, &account, &basket, automated)
                             .await
                             .map(|()| TradingResp::Unit),
@@ -1385,7 +1564,7 @@ async fn serve_trading_peer(stream: UnixStream, inner: Arc<Inner>, peer_id: u64)
                     });
                 }
                 TradingMutation::Modify { id, account, basket, price, automated, sent_at_ms } => {
-                    let result = match check_fresh_order(sent_at_ms) {
+                    let result = match check_fresh_order(clock.now(), sent_at_ms) {
                         Ok(()) => trading::host_modify(&inner_mut, &account, &basket, price, automated)
                             .await
                             .map(|()| TradingResp::Unit),
@@ -1398,7 +1577,7 @@ async fn serve_trading_peer(stream: UnixStream, inner: Arc<Inner>, peer_id: u64)
                     });
                 }
                 TradingMutation::Link { id, account, baskets, automated, sent_at_ms } => {
-                    let result = match check_fresh_order(sent_at_ms) {
+                    let result = match check_fresh_order(clock.now(), sent_at_ms) {
                         Ok(()) => trading::host_link(&inner_mut, &account, &baskets, automated)
                             .await
                             .map(|()| TradingResp::Unit),
@@ -1411,7 +1590,7 @@ async fn serve_trading_peer(stream: UnixStream, inner: Arc<Inner>, peer_id: u64)
                     });
                 }
                 TradingMutation::CancelAll { id, account, automated, sent_at_ms } => {
-                    let result = match check_fresh_order(sent_at_ms) {
+                    let result = match check_fresh_order(clock.now(), sent_at_ms) {
                         Ok(()) => trading::host_cancel_all(&inner_mut, &account, automated)
                             .await
                             .map(|()| TradingResp::Unit),
@@ -1424,7 +1603,7 @@ async fn serve_trading_peer(stream: UnixStream, inner: Arc<Inner>, peer_id: u64)
                     });
                 }
                 TradingMutation::Flatten { id, account, contract, exchange, automated, sent_at_ms } => {
-                    let result = match check_fresh_order(sent_at_ms) {
+                    let result = match check_fresh_order(clock.now(), sent_at_ms) {
                         Ok(()) => trading::host_flatten(&inner_mut, &account, &contract, &exchange, automated)
                             .await
                             .map(|()| TradingResp::Unit),
@@ -1570,6 +1749,13 @@ async fn serve_trading_peer(stream: UnixStream, inner: Arc<Inner>, peer_id: u64)
                     msg: TradingMsg::Reply { id: req.id, result },
                 });
             }
+            TradingReqBody::Clock => {
+                let _ = reply_tx.send(TradingOutbound {
+                    book_before: false,
+                    accounts_before: false,
+                    msg: TradingMsg::Reply { id: req.id, result: Ok(TradingResp::Clock(clock.now())) },
+                });
+            }
             TradingReqBody::Place { order, automated, sent_at_ms } => {
                 let _ = mut_tx.send(TradingMutation::Place { id: req.id, order, automated, sent_at_ms });
             }
@@ -1681,6 +1867,17 @@ async fn serve_trading_peer(stream: UnixStream, inner: Arc<Inner>, peer_id: u64)
 
 #[cfg(unix)]
 async fn dial_socket(path: &Path, system: &str, user: &str, role: StreamRole) -> Result<UnixStream, Error> {
+    dial_telling_time(path, system, user, role).await.map(|(stream, _)| stream)
+}
+
+/// [`dial_socket`], with what the host said its clock was.
+#[cfg(unix)]
+async fn dial_telling_time(
+    path: &Path,
+    system: &str,
+    user: &str,
+    role: StreamRole,
+) -> Result<(UnixStream, Option<i64>), Error> {
     let expected_uid = current_uid();
     let deadline = Instant::now() + CONNECT_WAIT;
     let mut stream = loop {
@@ -1712,7 +1909,7 @@ async fn dial_socket(path: &Path, system: &str, user: &str, role: StreamRole) ->
         .await
         .map_err(|_| Error::Timeout)??;
     match reply {
-        ServerHello::Ok { .. } => Ok(stream),
+        ServerHello::Ok { now_ms, .. } => Ok((stream, now_ms)),
         ServerHello::Err(err) => Err(err),
     }
 }
@@ -1739,8 +1936,12 @@ impl RemoteData {
         sock_path: PathBuf,
         system: String,
         user: String,
+        far: Option<Far>,
     ) -> Result<(Arc<Self>, Option<Vec<String>>, mpsc::UnboundedReceiver<RemoteDataEvent>), Error> {
-        let stream = dial_socket(&sock_path, &system, &user, StreamRole::Data).await?;
+        let stream = match dial_socket(&sock_path, &system, &user, StreamRole::Data).await {
+            Err(Error::Connection(_)) if let Some(far) = &far => return Err(far.nobody(&system)),
+            dialled => dialled?,
+        };
         let (mut reader, mut writer) = stream.into_split();
         let (out_tx, mut out_rx) = mpsc::unbounded_channel::<DataReq>();
         let (ev_tx, ev_rx) = mpsc::unbounded_channel::<RemoteDataEvent>();
@@ -2001,9 +2202,25 @@ impl RemoteData {
     }
 }
 
+/// Ask a host on another computer the time, for as long as `client` is used.
+#[cfg(unix)]
+async fn keep_time(client: Weak<RemoteTrading>) {
+    loop {
+        tokio::time::sleep(CLOCK_EVERY).await;
+        let Some(client) = client.upgrade() else { return };
+        match client.call(TradingReqBody::Clock, CLIENT_REQUEST).await {
+            Ok(TradingResp::Clock(host_now)) => client.clock.heard(host_now, boot_now_ms()),
+            Err(Error::Connection(_)) => return,
+            _ => {}
+        }
+    }
+}
+
 /// Remote trading plant client communicating with a host process over Unix socket.
 #[cfg(unix)]
 pub(crate) struct RemoteTrading {
+    clock: HostClock,
+    far: Option<Far>,
     out_tx: mpsc::UnboundedSender<TradingReq>,
     pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Result<TradingResp, Error>>>>>,
     next_req: AtomicU64,
@@ -2022,8 +2239,21 @@ impl RemoteTrading {
         user: String,
         local_book: Arc<Mutex<trading::State>>,
         local_accounts: Arc<Mutex<Vec<Account>>>,
+        far: Option<Far>,
     ) -> Result<(Arc<Self>, Vec<Account>, Option<Listing>, mpsc::UnboundedReceiver<RemoteTradingEvent>), Error> {
-        let stream = dial_socket(&sock_path, &system, &user, StreamRole::Trading).await?;
+        let (stream, host_now) = match dial_telling_time(&sock_path, &system, &user, StreamRole::Trading).await {
+            Err(Error::Connection(_)) if let Some(far) = &far => return Err(far.nobody(&system)),
+            dialled => dialled?,
+        };
+        let clock = HostClock::new(far.is_some());
+        match (&far, host_now) {
+            (_, Some(host_now)) => clock.heard(host_now, boot_now_ms()),
+            // Its orders could not be told late from fresh.
+            (Some(far), None) => {
+                return Err(Error::Refused(format!("the program signed in on {} is too old for this: update it", far.name())));
+            }
+            (None, None) => {}
+        }
         let (mut reader, mut writer) = stream.into_split();
         let (out_tx, mut out_rx) = mpsc::unbounded_channel::<TradingReq>();
         let (ev_tx, ev_rx) = mpsc::unbounded_channel::<RemoteTradingEvent>();
@@ -2082,6 +2312,8 @@ impl RemoteTrading {
         });
 
         let client = Arc::new(RemoteTrading {
+            clock,
+            far: far.clone(),
             out_tx,
             pending,
             next_req: AtomicU64::new(1),
@@ -2090,7 +2322,12 @@ impl RemoteTrading {
         });
 
         match client.call(TradingReqBody::Attach, CLIENT_REQUEST).await {
-            Ok(TradingResp::Attached { accounts, listing }) => Ok((client, accounts, listing, ev_rx)),
+            Ok(TradingResp::Attached { accounts, listing }) => {
+                if far.is_some() {
+                    tokio::spawn(keep_time(Arc::downgrade(&client)));
+                }
+                Ok((client, accounts, listing, ev_rx))
+            }
             Ok(_) => {
                 client.abort();
                 Err(Error::Connection("unexpected Attach reply".into()))
@@ -2120,13 +2357,31 @@ impl RemoteTrading {
         }
     }
 
+    /// When an order going now is sent, by the host's clock. Refused unless
+    /// the way there answers: the host turns away one that is seconds old,
+    /// and one held up for less would still go late.
+    ///
+    /// And watched from here on: there soon, or never.
+    async fn stamp(&self) -> Result<i64, Error> {
+        if let Some(Far::Tunnel(tunnel)) = &self.far {
+            let tunnel: &'static tunnel::Tunnel = tunnel;
+            if !tokio::task::spawn_blocking(|| tunnel.alive()).await.unwrap_or(false) {
+                return Err(silent());
+            }
+            let at = self.clock.stamp(boot_now_ms())?;
+            tunnel.watch();
+            return Ok(at);
+        }
+        self.clock.stamp(boot_now_ms())
+    }
+
     pub(crate) async fn place(&self, order: &Order, automated: bool) -> Result<String, Error> {
         match self
             .call(
                 TradingReqBody::Place {
                     order: order.clone(),
                     automated,
-                    sent_at_ms: boot_now_ms(),
+                    sent_at_ms: self.stamp().await?,
                 },
                 CLIENT_REQUEST,
             )
@@ -2151,7 +2406,7 @@ impl RemoteTrading {
                     targets: targets.to_vec(),
                     stops: stops.to_vec(),
                     automated,
-                    sent_at_ms: boot_now_ms(),
+                    sent_at_ms: self.stamp().await?,
                 },
                 CLIENT_REQUEST,
             )
@@ -2168,7 +2423,7 @@ impl RemoteTrading {
                 account: account.to_string(),
                 basket: basket.to_string(),
                 automated,
-                sent_at_ms: boot_now_ms(),
+                sent_at_ms: self.stamp().await?,
             },
             CLIENT_REQUEST,
         )
@@ -2183,7 +2438,7 @@ impl RemoteTrading {
                 basket: basket.to_string(),
                 price,
                 automated,
-                sent_at_ms: boot_now_ms(),
+                sent_at_ms: self.stamp().await?,
             },
             CLIENT_REQUEST,
         )
@@ -2197,7 +2452,7 @@ impl RemoteTrading {
                 account: account.to_string(),
                 baskets: baskets.to_vec(),
                 automated,
-                sent_at_ms: boot_now_ms(),
+                sent_at_ms: self.stamp().await?,
             },
             CLIENT_REQUEST,
         )
@@ -2210,7 +2465,7 @@ impl RemoteTrading {
             TradingReqBody::CancelAll {
                 account: account.to_string(),
                 automated,
-                sent_at_ms: boot_now_ms(),
+                sent_at_ms: self.stamp().await?,
             },
             CLIENT_REQUEST,
         )
@@ -2231,7 +2486,7 @@ impl RemoteTrading {
                 contract: contract.to_string(),
                 exchange: exchange.to_string(),
                 automated,
-                sent_at_ms: boot_now_ms(),
+                sent_at_ms: self.stamp().await?,
             },
             CLIENT_REQUEST,
         )
@@ -2289,12 +2544,12 @@ mod tests {
     #[test]
     fn stale_and_future_orders_are_rejected_and_fresh_orders_pass() {
         let now = boot_now_ms();
-        assert!(check_fresh_order(now).is_ok());
-        assert!(check_fresh_order(now - 2_000).is_ok());
+        assert!(check_fresh_order(now, now).is_ok());
+        assert!(check_fresh_order(now, now - 2_000).is_ok());
         // Stale orders return Rejected (definitely not sent), never Timeout.
-        assert!(matches!(check_fresh_order(now - ORDER_FRESH_MS - 1), Err(Error::Rejected(_))));
+        assert!(matches!(check_fresh_order(now, now - ORDER_FRESH_MS - 1), Err(Error::Rejected(_))));
         // Future timestamps (clock tamper / bogus frame) are also rejected.
-        assert!(matches!(check_fresh_order(now + 1_000), Err(Error::Rejected(_))));
+        assert!(matches!(check_fresh_order(now, now + 1_000), Err(Error::Rejected(_))));
         // Freshness deadline + Rithmic REQUEST (15s) must stay strictly below CLIENT_REQUEST.
         assert!((ORDER_FRESH_MS as u64) + 15_000 < CLIENT_REQUEST.as_millis() as u64);
     }
@@ -2323,13 +2578,42 @@ mod tests {
         std::fs::create_dir_all(&real).unwrap();
         let link = base.join("link");
         std::os::unix::fs::symlink(&real, &link).unwrap();
-        assert!(ensure_safe_dir(&ShareDir { path: link, managed: false }).is_err());
+        assert!(ensure_safe_dir(&ShareDir::of(link, false)).is_err());
 
         let wide = base.join("wide");
         std::fs::create_dir_all(&wide).unwrap();
         std::fs::set_permissions(&wide, std::fs::Permissions::from_mode(0o777)).unwrap();
-        assert!(ensure_safe_dir(&ShareDir { path: wide, managed: false }).is_err());
+        assert!(ensure_safe_dir(&ShareDir::of(wide, false)).is_err());
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Never newer than it is, whatever the two clocks say and however long
+    /// the answers take.
+    #[test]
+    fn an_order_for_another_computer_is_never_stamped_newer_than_it_is() {
+        // Started two days before this one, or a month after.
+        for ahead in [2 * 86_400_000, -30 * 86_400_000] {
+            let clock = HostClock::new(true);
+            assert!(matches!(clock.stamp(1_000), Err(Error::Rejected(_))), "nothing heard yet");
+            for (now, late) in [(10_000, 900), (25_000, 40), (40_000, 3_000)] {
+                clock.heard(now + ahead - late, now);
+            }
+            // Sent now and there 100ms later: 140ms old, by the best answer.
+            let sent = clock.stamp(41_000).unwrap();
+            let there = 41_100 + ahead;
+            assert_eq!(there - sent, 140);
+            assert!(check_fresh_order(there, sent).is_ok());
+            assert!(check_fresh_order(there + ORDER_FRESH_MS, sent).is_err(), "held up on the way");
+            assert!(matches!(clock.stamp(40_000 + CLOCK_GOOD_MS + 1), Err(Error::Rejected(_))), "not heard from since");
+        }
+        assert_eq!(HostClock::new(false).stamp(7).unwrap(), 7, "a host here has this clock");
+    }
+
+    /// A host from before clocks were told still serves its own machine.
+    #[test]
+    fn a_hello_without_the_time_is_still_a_hello() {
+        let old: ServerHello = serde_json::from_str(r#"{"Ok":{"peer_id":3}}"#).unwrap();
+        assert!(matches!(old, ServerHello::Ok { peer_id: 3, now_ms: None }));
     }
 }

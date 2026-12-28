@@ -610,7 +610,8 @@ impl Window {
             toggle.set_margin_end(0);
             toggle.set_margin_bottom(0);
             let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-            spacer.set_hexpand(true);
+            // The mark of another computer is at the right end already.
+            spacer.set_hexpand(!self.shared.trades_elsewhere());
             spacer.add_css_class("trading-toggle-spacer");
             self.book_strip.append(&spacer);
             self.book_strip.append(toggle);
@@ -1860,7 +1861,17 @@ impl Window {
                 if !flat.flatten {
                     return failed.map_or(Ok(0), Err);
                 }
-                session.flatten(number, &contract, &exchange).map(|left| left + uncancelled)
+                let sent = flat.cancel.len();
+                session.flatten(number, &contract, &exchange).map(|left| left + uncancelled).map_err(|failure| match failure {
+                    // With every order over, the refusal is the last word;
+                    // else what is drawn waits for the book.
+                    Failure::Refused(why) if sent > 0 => {
+                        let over = session.book().all_over(&flat.cancel, &contract);
+                        let said = tunnel::half_closed(sent, if over { sent } else { 0 }, false, &why);
+                        if over { Failure::Refused(said) } else { Failure::Unanswered(said) }
+                    }
+                    failure => failure,
+                })
             },
             move |this, outcome| {
                 if matches!(&outcome, Err(Failure::Refused(_)) | Ok(1..)) {

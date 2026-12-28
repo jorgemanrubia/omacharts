@@ -7,6 +7,7 @@ license = "MIT"
 
 [dependencies]
 serde_json = "1.0.151"
+tunnel = { path = "../tunnel" }
 
 [features]
 # The fake DTC server, `dtc::fake`, outside this crate's own tests: the app's

@@ -92,7 +92,7 @@ impl TradingService for Ibkr {
 /// A drop or a timeout is no answer, not a no.
 fn failed(error: ::ibkr::Error) -> Failure {
     match error {
-        ::ibkr::Error::Timeout | ::ibkr::Error::Closed => Failure::Unanswered(error.to_string()),
+        ::ibkr::Error::Timeout | ::ibkr::Error::Closed | ::ibkr::Error::Partly(_) => Failure::Unanswered(error.to_string()),
         error => Failure::Refused(error.to_string()),
     }
 }

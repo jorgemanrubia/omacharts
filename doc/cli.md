@@ -1761,6 +1761,28 @@ passes it in a hidden `--caller`), and the caller exits `0` once its stdout
 pipe is closed. It reads the drawn indicators, never redraws, and is not
 behind a flag.
 
+## Trading through another computer
+
+```
+omacharts --trading-host desk
+```
+
+starts the app trading through `desk`, over ssh, until it is quit. Every login
+on this computer's own address is reached there instead: IB Gateway or TWS on
+the port the login has, and a Rithmic login through the Omacharts open there
+and signed in to it. Nothing is stored. Holding Alt while the app starts asks
+for the computer in a dialog.
+
+ssh is run without asking anything, so the computer's key has to be known and
+a key with a passphrase has to be in the agent. With the app already open and
+trading anywhere else, the launch is refused with code 1; it does not apply to
+commands, which trade where the open window does.
+
+`trading logins --json` has it as `through`: the `host`, and its `standing`,
+`connected`, `connecting` or why it cannot be reached. It is `null` when
+trading is from this computer. While it is not connected no order is sent, and
+none is kept for later.
+
 ## Trading from a terminal
 
 Trading is experimental. The `trading` group does what the Trading panel and

@@ -122,6 +122,11 @@ impl Client {
         self.inner.next.fetch_add(1, Ordering::Relaxed)
     }
 
+    /// [`link::Sender::ready`].
+    pub fn ready(&self) -> Result<(), Error> {
+        self.inner.sender.ready()
+    }
+
     /// Send message `id`, whose answers are for the one who hears the rest.
     pub fn send(&self, id: u32, body: &Body) -> Result<(), Error> {
         match self.is_closed() {
@@ -192,7 +197,7 @@ impl Drop for Client {
 }
 
 impl Inner {
-    fn read(&self, mut reader: std::net::TcpStream, mut framer: crate::wire::Framer) {
+    fn read(&self, mut reader: tunnel::Stream, mut framer: crate::wire::Framer) {
         let mut buffer = vec![0; 64 << 10];
         let _ = reader.set_read_timeout(Some(SILENCE));
         let mut asked = false;

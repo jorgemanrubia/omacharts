@@ -902,6 +902,10 @@ button.list-row-action { min-height: 0; min-width: 0; padding: 3px; }
 /* The one you are in is the only one at full strength, which is the whole
    job of the strip — the rest are there to say they exist. */
 .chartbook-tab.active { opacity: 1; background: alpha(currentColor, 0.10); }
+/* The computer trading goes through: at full strength for as long as it is
+   there, and in the warning's colour while it is not. */
+.trading-host { padding: 2px 8px; font-size: 0.82em; -gtk-icon-size: 12px; }
+.trading-host.lost { color: @error_color; font-weight: 600; }
 .chartbook-rename {
   font-size: 0.82em;
   min-height: 0;

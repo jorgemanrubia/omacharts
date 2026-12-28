@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
+use tunnel::{Stream, Tunnel};
 
 use crate::wire::{self, Encoding, Framer, Message};
 use crate::{Endpoint, Error, Server};
@@ -39,24 +40,57 @@ impl From<Unopened> for Error {
 
 /// The write half of a connection, shared by everyone who sends.
 #[derive(Clone)]
-pub(crate) struct Sender(Arc<Mutex<TcpStream>>);
+pub(crate) struct Sender {
+    stream: Arc<Mutex<Stream>>,
+    /// What it goes through, when that is another computer.
+    through: Option<&'static Tunnel>,
+}
+
+/// The messages that place, move or cancel an order.
+const ORDERS: [u16; 5] = [
+    wire::SUBMIT_NEW_SINGLE_ORDER,
+    wire::SUBMIT_NEW_OCO_ORDER,
+    wire::SUBMIT_FLATTEN_POSITION_ORDER,
+    wire::CANCEL_ORDER,
+    wire::CANCEL_REPLACE_ORDER,
+];
 
 impl Sender {
+    /// Asked once before anything that changes orders, however many messages
+    /// it takes: through another computer, does it answer? The error means
+    /// nothing was sent.
+    pub fn ready(&self) -> Result<(), Error> {
+        match self.through.is_none_or(Tunnel::alive) {
+            true => Ok(()),
+            false => Err(Error::Rejected("the other computer does not answer: nothing was sent".into())),
+        }
+    }
+
+    /// What changes an order is watched through another computer: there
+    /// soon, or never.
     pub fn send(&self, message: &Message) -> Result<(), Error> {
-        let mut stream = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let sent = self.write(message);
+        if let Some(tunnel) = self.through.filter(|_| ORDERS.contains(&message.kind())) {
+            tunnel.watch();
+        }
+        sent
+    }
+
+    fn write(&self, message: &Message) -> Result<(), Error> {
+        let mut stream = self.stream.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         stream.write_all(&message.frame()).map_err(|_| Error::Closed)
     }
 
     /// Close both halves, which also wakes a reader blocked on the socket.
     pub fn shut(&self) {
-        let stream = self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let stream = self.stream.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let _ = stream.shutdown(std::net::Shutdown::Both);
     }
 }
 
 /// A connection that has logged on.
 pub(crate) struct Link {
-    pub reader: TcpStream,
+    pub reader: Stream,
     pub sender: Sender,
     pub framer: Framer,
     /// What arrived behind the logon response, in the same read.
@@ -67,26 +101,31 @@ pub(crate) struct Link {
 /// The longest a client name may be: `char ClientName[32]` with its null.
 const CLIENT_NAME: usize = 31;
 
+fn connect(endpoint: &Endpoint, timeout: Duration) -> Result<Stream, Unopened> {
+    let place = endpoint.place();
+    let addresses = (endpoint.host.as_str(), endpoint.port)
+        .to_socket_addrs()
+        .map_err(|error| Unopened::Nothing(format!("{place}: {error}")))?;
+    let mut last = format!("{place}: no address");
+    for address in addresses {
+        match TcpStream::connect_timeout(&address, timeout) {
+            Ok(stream) => return Ok(Stream::Direct(stream)),
+            Err(error) => last = format!("{place}: {error}"),
+        }
+    }
+    Err(Unopened::Nothing(last))
+}
+
 /// Open `endpoint` and log on as `client_name`, asking for a heartbeat every
 /// `heartbeat`. `timeout` bounds the connect and each wait for an answer.
 pub(crate) fn open(endpoint: &Endpoint, client_name: &str, heartbeat: Duration, timeout: Duration) -> Result<Link, Unopened> {
     let place = endpoint.place();
-    let addresses: Vec<_> = (endpoint.host.as_str(), endpoint.port)
-        .to_socket_addrs()
-        .map_err(|error| Unopened::Nothing(format!("{place}: {error}")))?
-        .collect();
-    let mut last = format!("{place}: no address");
-    let mut connected = None;
-    for address in addresses {
-        match TcpStream::connect_timeout(&address, timeout) {
-            Ok(stream) => {
-                connected = Some(stream);
-                break;
-            }
-            Err(error) => last = format!("{place}: {error}"),
-        }
-    }
-    let mut stream = connected.ok_or(Unopened::Nothing(last))?;
+    tunnel::settled().map_err(Unopened::Nothing)?;
+    let through = endpoint.tunnel();
+    let mut stream = match through {
+        Some(tunnel) => tunnel.dial(endpoint.port).map_err(Unopened::Nothing)?,
+        None => connect(endpoint, timeout)?,
+    };
     let _ = stream.set_nodelay(true);
     stream.set_read_timeout(Some(timeout)).map_err(|error| Unopened::Lost(error.to_string()))?;
     let lost = |error: io::Error| match error.kind() {
@@ -138,7 +177,7 @@ pub(crate) fn open(endpoint: &Endpoint, client_name: &str, heartbeat: Duration, 
     }
     let server = Server::from_logon(&response, reply);
     let writer = stream.try_clone().map_err(|error| Unopened::Lost(error.to_string()))?;
-    Ok(Link { reader: stream, sender: Sender(Arc::new(Mutex::new(writer))), framer, queued, server })
+    Ok(Link { reader: stream, sender: Sender { stream: Arc::new(Mutex::new(writer)), through }, framer, queued, server })
 }
 
 /// Say goodbye as DTC does, and close.

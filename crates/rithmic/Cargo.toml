@@ -20,5 +20,10 @@ serde_json = "1.0.151"
 # it links no openssl.
 oo7 = { version = "0.6", default-features = false, features = ["tokio", "native_crypto"] }
 
+[target.'cfg(unix)'.dependencies]
+# The other computer a login is reached on, with `--trading-host`.
+tunnel = { path = "../tunnel" }
+
 [dev-dependencies]
 rithmic-rs = "3.3.0"
+tunnel = { path = "../tunnel", features = ["desk"] }

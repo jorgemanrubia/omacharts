@@ -686,12 +686,19 @@ pub fn wait_for_restart(still_held: impl Fn() -> bool) {
     }
 }
 
+/// What a restart tells the new process that a launch by hand would not: the
+/// computer traded through goes on being the one.
+fn kept_through_a_restart(trading_host: Option<&str>) -> Vec<String> {
+    trading_host.map(|host| format!("--trading-host={host}")).into_iter().collect()
+}
+
 /// Start the installed command again, to come up once this process is gone.
 /// It hands over to the newest download as any launch does.
 pub fn spawn_restart() -> io::Result<()> {
     use std::os::unix::process::CommandExt;
     let origin = origin().ok_or_else(|| io::Error::other("not an installed omacharts"))?;
     std::process::Command::new(&origin.installed)
+        .args(kept_through_a_restart(tunnel::through().map(tunnel::Tunnel::host)))
         .env(RESTARTING, std::process::id().to_string())
         .stdin(std::process::Stdio::null())
         // Its own process group, so nothing aimed at this one reaches it.
@@ -2658,6 +2665,16 @@ mod tests {
     }
 
     use std::rc::Rc;
+
+    /// A restart goes on trading where the app does; one trading from here
+    /// says nothing of it, as a launch by hand does not.
+    #[test]
+    fn a_restart_keeps_the_computer_traded_through() {
+        let args = kept_through_a_restart(Some("me@desk"));
+        let line: Vec<String> = std::iter::once("omacharts".to_string()).chain(args).collect();
+        assert_eq!(crate::cli::peel_launch(&line).unwrap().trading_host.as_deref(), Some("me@desk"));
+        assert!(kept_through_a_restart(None).is_empty());
+    }
 
     #[test]
     fn restart_is_offered_only_for_a_version_newer_than_running_and_installed() {

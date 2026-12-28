@@ -861,6 +861,12 @@ impl Shared {
         self.stop.load(Ordering::SeqCst)
     }
 
+    /// [`link::Sender::ready`]. With no connection, what is sent says so.
+    fn ready(&self) -> Result<(), Error> {
+        let sender = lock(&self.sender).clone();
+        sender.map_or(Ok(()), |sender| sender.ready())
+    }
+
     fn send(&self, message: &Message) -> Result<(), Error> {
         let sender = lock(&self.sender).clone();
         match sender {
@@ -1337,7 +1343,7 @@ impl Trading {
     /// Send `message`; when it cannot go, the orders `ids` it carried are
     /// taken out of the book again.
     fn submit(&self, message: &Message, ids: &[&String]) -> Result<(), Error> {
-        if let Err(error) = self.shared.send(message) {
+        if let Err(error) = self.shared.ready().and_then(|()| self.shared.send(message)) {
             let mut state = lock(&self.shared.state);
             for id in ids {
                 if let Some(at) = state.order_at(id) {
@@ -1413,6 +1419,7 @@ impl Trading {
         if !order.status.working() {
             return Err(Error::Rejected(format!("order {id} is no longer working")));
         }
+        self.shared.ready()?;
         self.send_cancel(&order)?;
         let answer = self.answered(id, since, &[wire::ORDER_CANCELED], &[wire::ORDER_CANCEL_REJECTED], |status| !status.working());
         self.forget_unknown(&order, since, &answer);
@@ -1473,6 +1480,7 @@ impl Trading {
                 .multiplier(&order.symbol)
                 .ok_or_else(|| Error::Rejected(format!("Sierra Chart did not say how {} is priced", order.symbol)))?,
         };
+        self.shared.ready()?;
         self.shared.send(&Message::new(
             wire::CANCEL_REPLACE_ORDER,
             json!({
@@ -1494,6 +1502,7 @@ impl Trading {
     /// Cancel every order working on `account`, each with its own
     /// CANCEL_ORDER, and wait for them all: the first refusal, if any.
     pub fn cancel_all(&self, account: &str) -> Result<(), Error> {
+        self.shared.ready()?;
         let (_, first) = self.cancel_where(|order| order.account == account);
         first.map_or(Ok(()), Err)
     }
@@ -1635,8 +1644,9 @@ impl Trading {
         };
         let told_within = |timeout: Duration| self.shared.wait_for(timeout, |state| settled(state).then_some(())).is_ok();
         let before = held();
+        self.shared.ready()?;
         let cancels = self.send_cancels(|order| order.account == account && order.symbol == symbol);
-        let tried = cancels.sent.len() + cancels.failed;
+        let (tried, asked) = (cancels.sent.len() + cancels.failed, cancels.sent.len());
         let (uncancelled, why) = self.cancels_answered(cancels, deadline.saturating_duration_since(Instant::now()), true);
         let told = told_within(deadline.saturating_duration_since(Instant::now()));
         // Nothing held, and sure of it: there is nothing to flatten.
@@ -1652,6 +1662,10 @@ impl Trading {
                 (None, _) => Ok(uncancelled),
             };
         }
+        self.shared.ready().map_err(|error| match error {
+            Error::Rejected(why) if asked > 0 => Error::Unreachable(tunnel::half_closed(tried, tried.saturating_sub(uncancelled), false, &why)),
+            error => error,
+        })?;
         let id = self.shared.next_client_id();
         let sent = self.shared.send(&Message::new(
             wire::SUBMIT_FLATTEN_POSITION_ORDER,
@@ -1663,6 +1677,12 @@ impl Trading {
                 let order = &state.orders[at];
                 (order.status != Status::Pending).then(|| order.status.clone())
             })
+        });
+        let status = status.map_err(|error| match error {
+            Error::Unreachable(_) | Error::Timeout if asked > 0 => {
+                Error::Unreachable(tunnel::half_closed(tried, tried.saturating_sub(uncancelled), true, &error.to_string()))
+            }
+            error => error,
         })?;
         match status {
             // Refused as there was nothing left to close, which the
@@ -1819,8 +1839,11 @@ impl Trading {
         self.shared.changed.notify_all();
         let threads: Vec<_> = lock(&self.shared.threads).drain(..).collect();
         let current = std::thread::current().id();
+        // One connecting through another computer waits for ssh, longer than
+        // anybody signing out should. It ends by itself, having seen `stop`.
+        let waits = lock(&self.shared.state).connected || self.shared.endpoint.beside || tunnel::through().is_none();
         for thread in threads {
-            if thread.thread().id() != current {
+            if waits && thread.thread().id() != current {
                 let _ = thread.join();
             }
         }
@@ -1876,6 +1899,10 @@ fn run(shared: &Arc<Shared>, first: Link) {
             return;
         }
         match open_trading(&shared.endpoint, &shared.client_name, shared.timing) {
+            Ok(open) if shared.stopped() => {
+                link::log_off(&open.sender, "signed out");
+                return;
+            }
             Ok(open) => {
                 *lock(&shared.server) = open.server.clone();
                 *lock(&shared.sender) = Some(open.sender.clone());

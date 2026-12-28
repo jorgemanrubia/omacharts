@@ -162,7 +162,7 @@ impl SignIn for Setup {
 
 /// Is Sierra Chart's DTC server listening on `port`, on this machine?
 pub fn probe(port: u16, timeout: Duration) -> dtc::Probe {
-    dtc::probe(&dtc::Endpoint { port, ..dtc::Endpoint::default() }, timeout)
+    dtc::probe(&dtc::Endpoint { port, beside: true, ..dtc::Endpoint::default() }, timeout)
 }
 
 /// [`probe`], in the words a dialog shows: `Ok` with the server's line
@@ -188,7 +188,7 @@ pub fn candidates() -> Vec<PathBuf> {
 /// The contracts of `root` Sierra Chart's DTC server lists, each in the
 /// exchange's spelling with the day it stops trading.
 pub fn contracts(root: &str) -> Result<Vec<(String, chrono::NaiveDate)>, ProviderError> {
-    let endpoint = dtc::Endpoint { port: port(), ..dtc::Endpoint::default() };
+    let endpoint = dtc::Endpoint { port: port(), beside: true, ..dtc::Endpoint::default() };
     let definitions = dtc::definitions(&endpoint, root, Duration::from_secs(3))
         .map_err(|error| ProviderError::Unsupported(format!("Sierra Chart's DTC server: {error}")))?;
     let listed: Vec<(String, chrono::NaiveDate)> = definitions

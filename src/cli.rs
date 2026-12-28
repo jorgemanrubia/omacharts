@@ -632,6 +632,9 @@ pub struct Launched {
     /// The window `--window` named, as typed: resolved against the windows
     /// open, or with none open, the windows written down.
     pub window: Option<String>,
+    /// The computer `--trading-host` named, checked to be a name ssh can be
+    /// given.
+    pub trading_host: Option<String>,
 }
 
 /// Takes the options in [`spec::LAUNCH`] off a command line.
@@ -653,6 +656,7 @@ pub fn peel_launch(args: &[String]) -> Result<Launched, Fault> {
     let mut provider = None;
     let mut watchlist = None;
     let mut window = None;
+    let mut trading_host = None;
     let mut rest = args.iter();
 
     while let Some(arg) = rest.next() {
@@ -675,6 +679,7 @@ pub fn peel_launch(args: &[String]) -> Result<Launched, Fault> {
             "provider" => provider = Some(feed_named(&value)?),
             "watchlist" => watchlist = Some(value),
             "window" => window = Some(value),
+            "trading-host" => trading_host = Some(tunnel::checked(&value).map_err(Fault::usage)?.to_string()),
             // Unreachable while every entry in LAUNCH has an arm, and the
             // compiler cannot know that. A new launch option lands here.
             other => return Err(Fault::usage(format!("--{other} is not handled"))),
@@ -692,7 +697,13 @@ pub fn peel_launch(args: &[String]) -> Result<Launched, Fault> {
         ));
     }
 
-    Ok(Launched { args: kept, provider, watchlist, window })
+    // Said of the app as it starts. A command to an open window trades where
+    // that window does.
+    if trading_host.is_some() && is_command(&kept) {
+        return Err(Fault::usage("--trading-host starts the app; it does not apply to commands".into()));
+    }
+
+    Ok(Launched { args: kept, provider, watchlist, window, trading_host })
 }
 
 /// The watchlist `--watchlist` named, a name or `id:N`, as its id and name.
@@ -1987,6 +1998,19 @@ mod tests {
         assert!(fault.message.contains("bloomberg"), "{}", fault.message);
         assert!(fault.message.contains("yahoo"), "{}", fault.message);
         assert!(fault.message.contains("tos"), "{}", fault.message);
+    }
+
+    /// The computer to trade through is the app's, for as long as it is
+    /// open: a command neither takes one nor could hold one.
+    #[test]
+    fn the_computer_to_trade_through_is_for_starting_the_app() {
+        let line = |args: &[&str]| args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
+        let peeled = peel_launch(&line(&["omacharts", "--trading-host", "me@desk", "ES"])).unwrap();
+        assert_eq!((peeled.trading_host.as_deref(), peeled.args), (Some("me@desk"), line(&["omacharts", "ES"])));
+        for wrong in ["--trading-host=-oProxyCommand=x", "--trading-host=a b", "--trading-host="] {
+            assert_eq!(peel_launch(&line(&["omacharts", wrong])).unwrap_err().code, EXIT_USAGE, "{wrong}");
+        }
+        assert!(peel_launch(&line(&["omacharts", "--trading-host", "desk", "trading", "logins"])).is_err());
     }
 
     #[test]
