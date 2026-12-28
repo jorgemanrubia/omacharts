@@ -447,3 +447,164 @@ fn partial_fill_then_cancel_reconciles_as_cancelled_for_foreign_and_own_orders()
     assert_eq!(own.filled, 1.0);
     assert_eq!(own.avg_fill_price, Some(447.25));
 }
+
+/// A bracket whose child target leg receives no unsolicited ack is reconciled
+/// via `OPEN_ORDERS` before timing out, avoiding an unnecessary cancel/undo.
+#[test]
+fn bracket_reconciles_silent_child_via_open_orders_before_timeout() {
+    let accepted: Arc<Mutex<Vec<(i64, Body)>>> = Arc::default();
+    let cancels: Arc<Mutex<Vec<i64>>> = Arc::default();
+    let open_asks: Arc<Mutex<usize>> = Arc::default();
+    let acc_h = accepted.clone();
+    let can_h = cancels.clone();
+    let ask_h = open_asks.clone();
+    let base = vec![(corn(), "0.25", 1)];
+    let gateway = Gateway::start(move |id, request| {
+        let first = request.fields().get(1).map_or(0, |value| value.int());
+        match id {
+            POSITIONS => vec![(POSITIONS_END, Body::new())],
+            OPEN_ORDERS => {
+                *lock(&ask_h) += 1;
+                let mut out: Vec<(u32, Body)> = lock(&acc_h)
+                    .iter()
+                    .map(|(num, body)| paper::open(&base[0].0, *num, 0, body, "Submitted"))
+                    .collect();
+                out.push((OPEN_END, Body::new()));
+                out
+            }
+            ALL_OPEN_ORDERS => vec![(OPEN_END, Body::new())],
+            EXECUTIONS => vec![(EXECUTIONS_END, Body::new().int(1, first))],
+            SUMMARY => {
+                let row = |tag, value| (SUMMARY_ROW, Body::new().int(1, first).text(2, ACCOUNT).text(3, tag).text(4, value).text(5, "USD"));
+                vec![row("NetLiquidation", "100000"), (SUMMARY_END, Body::new().int(1, first))]
+            }
+            PNL => vec![(PNL_IS, Body::new().int(1, first).double(2, 0.0).double(3, 0.0))],
+            9 => {
+                let details = Body::new().text(2, base[0].1).int(5, base[0].2);
+                vec![(10, Body::new().int(1, first).message(2, &base[0].0).message(3, &details)), (52, Body::new().int(1, first))]
+            }
+            PLACE => {
+                let order = request.fields().get(3).unwrap().fields();
+                let kind = order.get(8).map_or("", |v| v.text()).to_string();
+                let body = order.fold(Body::new(), |body, (tag, value)| match value {
+                    crate::wire::Value::Bytes(_) => body.text(tag, value.text()),
+                    crate::wire::Value::Varint(n) => body.int(tag, n as i64),
+                    _ => body.double(tag, value.double().unwrap_or_default()),
+                });
+                lock(&acc_h).push((first, body.clone()));
+                // Drop unsolicited ack on the LMT target leg; only OPEN_ORDERS will reveal it.
+                if kind == "LMT" {
+                    Vec::new()
+                } else {
+                    vec![paper::open(&base[0].0, first, 0, &body, "Submitted"), paper::status(first, "Submitted", "0")]
+                }
+            }
+            CANCEL => {
+                lock(&can_h).push(first);
+                Vec::new()
+            }
+            _ => Vec::new(),
+        }
+    });
+
+    let (trading, _told) = signed_in(&gateway);
+    let asks_before = *lock(&open_asks);
+    let exits = vec![new(Side::Sell, OrderKind::Limit, Some(450.0)), new(Side::Sell, OrderKind::Stop, Some(440.0))];
+    let ids = trading.place_bracket(&new(Side::Buy, OrderKind::Market, None), &[exits]).expect("reconciled via OPEN_ORDERS");
+    assert_eq!(ids.len(), 3);
+    assert!(*lock(&open_asks) > asks_before, "expected OPEN_ORDERS reconciliation request");
+    assert!(lock(&cancels).is_empty(), "must not cancel a bracket reconciled as working");
+}
+
+/// If a bracket leg genuinely never appears even after `OPEN_ORDERS`, `place_bracket`
+/// still times out and cancels every leg of the bracket.
+#[test]
+fn bracket_still_cancels_and_times_out_when_leg_truly_missing() {
+    let cancels: Arc<Mutex<Vec<i64>>> = Arc::default();
+    let can_h = cancels.clone();
+    let base = vec![(corn(), "0.25", 1)];
+    let gateway = Gateway::start(move |id, request| {
+        let first = request.fields().get(1).map_or(0, |value| value.int());
+        match id {
+            POSITIONS => vec![(POSITIONS_END, Body::new())],
+            OPEN_ORDERS | ALL_OPEN_ORDERS => vec![(OPEN_END, Body::new())],
+            EXECUTIONS => vec![(EXECUTIONS_END, Body::new().int(1, first))],
+            SUMMARY => {
+                let row = |tag, value| (SUMMARY_ROW, Body::new().int(1, first).text(2, ACCOUNT).text(3, tag).text(4, value).text(5, "USD"));
+                vec![row("NetLiquidation", "100000"), (SUMMARY_END, Body::new().int(1, first))]
+            }
+            PNL => vec![(PNL_IS, Body::new().int(1, first).double(2, 0.0).double(3, 0.0))],
+            9 => {
+                let details = Body::new().text(2, base[0].1).int(5, base[0].2);
+                vec![(10, Body::new().int(1, first).message(2, &base[0].0).message(3, &details)), (52, Body::new().int(1, first))]
+            }
+            PLACE => {
+                let order = request.fields().get(3).unwrap().fields();
+                let kind = order.get(8).map_or("", |v| v.text()).to_string();
+                let body = order.fold(Body::new(), |body, (tag, value)| match value {
+                    crate::wire::Value::Bytes(_) => body.text(tag, value.text()),
+                    crate::wire::Value::Varint(n) => body.int(tag, n as i64),
+                    _ => body.double(tag, value.double().unwrap_or_default()),
+                });
+                if kind == "LMT" {
+                    Vec::new()
+                } else {
+                    vec![paper::open(&base[0].0, first, 0, &body, "Submitted"), paper::status(first, "Submitted", "0")]
+                }
+            }
+            CANCEL => {
+                lock(&can_h).push(first);
+                Vec::new()
+            }
+            _ => Vec::new(),
+        }
+    });
+
+    let (trading, _told) = signed_in(&gateway);
+    let exits = vec![new(Side::Sell, OrderKind::Limit, Some(450.0)), new(Side::Sell, OrderKind::Stop, Some(440.0))];
+    let err = trading.place_bracket(&new(Side::Buy, OrderKind::Market, None), &[exits]).unwrap_err();
+    assert_eq!(err, Error::Timeout);
+    until("every leg of the timed-out bracket is cancelled", || lock(&cancels).len() == 3);
+}
+
+#[test]
+fn filled_order_status_never_regresses_on_late_cancel() {
+    let mut state = State::default();
+    let contract = listed(corn().fields(), None).unwrap();
+    state.orders.insert(
+        7001,
+        Order {
+            id: "7001".into(),
+            account: ACCOUNT.into(),
+            contract,
+            side: Side::Buy,
+            qty: 1.0,
+            filled: 1.0,
+            price: None,
+            kind: OrderKind::Market,
+            avg_fill_price: Some(447.25),
+            stage: Stage::Filled,
+            tag: "omatm-x-e".into(),
+            group: String::new(),
+            ours: true,
+            at: now(),
+            number: 11,
+            parent: 0,
+            tif: "DAY".into(),
+            limit: None,
+            aux: None,
+            group_kind: 0,
+        },
+    );
+
+    // A stale/raced Cancelled status with filled=0 and avg_price=0 must never
+    // erase a terminal Filled order's stage, filled qty, or fill price.
+    let cancel_msg = Body::new().int(1, 11).text(2, "Cancelled").text(3, "0").double(5, 0.0).int(6, 7001);
+    let mut jobs = Vec::new();
+    state.fold(Message { id: STATUS, fields: cancel_msg.fields() }, &mut jobs);
+
+    let order = &state.orders[&7001];
+    assert_eq!(order.stage, Stage::Filled);
+    assert_eq!(order.filled, 1.0);
+    assert_eq!(order.avg_fill_price, Some(447.25));
+}
