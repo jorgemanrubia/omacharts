@@ -617,7 +617,7 @@ impl Trading {
         .map_err(|error| match error {
             Error::Unreachable(_) | Error::Timeout | Error::Closed if cancels.sent > 0 => {
                 let placed = !matches!(error, Error::Unreachable(_));
-                Error::Partly(tunnel::half_closed(cancels.sent, cancels.done, placed, &error.to_string()))
+                Error::Partly(cancels.half_closed(placed, &error.to_string()))
             }
             error => error,
         })?;
@@ -658,6 +658,14 @@ struct Cancels {
     done: usize,
     /// Working still, those of other programs too.
     left: usize,
+}
+
+impl Cancels {
+    /// [`tunnel::half_closed`], a stop another program placed, which cannot
+    /// be cancelled from here, being one that still works.
+    fn half_closed(&self, placed: bool, why: &str) -> String {
+        tunnel::half_closed(self.done + self.left, self.done, placed, why)
+    }
 }
 
 /// How an order goes with others placed together.

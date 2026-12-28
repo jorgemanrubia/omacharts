@@ -515,6 +515,13 @@ impl Book {
             .filter(move |order| order.account == account && order.contract == contract && order.status.working())
     }
 
+    /// Is every one of `baskets` known to have stopped working, and nothing
+    /// else working on `contract`? A cancel taken is not yet one done.
+    pub fn all_over(&self, baskets: &[String], contract: &str) -> bool {
+        baskets.iter().all(|basket| self.order(basket).is_some_and(|order| !order.status.working()))
+            && !self.orders.iter().any(|order| order.contract == contract && order.status.working())
+    }
+
     pub fn order(&self, basket: &str) -> Option<&Order> {
         self.orders.iter().find(|order| order.basket_id == basket)
     }
@@ -635,6 +642,32 @@ mod tests {
     /// whatever the chart it was priced on steps in: a 6E chart's half tick
     /// is rounded to M6E's whole one, with no float noise; with no step
     /// known it goes as it is.
+    #[test]
+    fn orders_are_over_only_when_the_book_says_so() {
+        let order = |basket: &str, contract: &str, stage: Stage| Order {
+            account: "951".into(),
+            basket_id: basket.into(),
+            contract: contract.into(),
+            exchange: "CME".into(),
+            side: Side::Sell,
+            qty: 1,
+            filled: 0,
+            kind: OrderKind::Limit,
+            price: Some(1.0),
+            status: stage.into(),
+            fill_price: None,
+            fills: Vec::new(),
+            at: 0,
+            tag: None,
+            tick: None,
+        };
+        let over = |orders: Vec<Order>| Book { orders, ..Book::default() }.all_over(&["1".into()], "ESZ6");
+        assert!(over(vec![order("1", "ESZ6", Stage::Cancelled), order("2", "NQZ6", Stage::Working)]));
+        assert!(!over(vec![order("1", "ESZ6", Stage::Working)]), "a cancel taken, not done");
+        assert!(!over(vec![order("1", "ESZ6", Stage::Cancelled), order("2", "ESZ6", Stage::Working)]), "another's stop");
+        assert!(!over(Vec::new()), "nothing known of it");
+    }
+
     #[test]
     fn an_order_s_price_is_on_the_traded_contract_s_tick() {
         let micro = Contract { symbol: "M6EZ6".into(), exchange: "CME".into(), tick: Some(0.0001) };

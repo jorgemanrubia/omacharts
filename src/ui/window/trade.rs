@@ -1863,11 +1863,12 @@ impl Window {
                 }
                 let sent = flat.cancel.len();
                 session.flatten(number, &contract, &exchange).map(|left| left + uncancelled).map_err(|failure| match failure {
-                    // With every cancel answered, the refusal is the last
-                    // word; else what is drawn waits for the book.
+                    // With every order over, the refusal is the last word;
+                    // else what is drawn waits for the book.
                     Failure::Refused(why) if sent > 0 => {
-                        let said = tunnel::half_closed(sent, sent - uncancelled, false, &why);
-                        if uncancelled == 0 { Failure::Refused(said) } else { Failure::Unanswered(said) }
+                        let over = session.book().all_over(&flat.cancel, &contract);
+                        let said = tunnel::half_closed(sent, if over { sent } else { 0 }, false, &why);
+                        if over { Failure::Refused(said) } else { Failure::Unanswered(said) }
                     }
                     failure => failure,
                 })

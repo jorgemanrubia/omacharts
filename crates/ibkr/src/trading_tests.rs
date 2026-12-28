@@ -608,3 +608,10 @@ fn filled_order_status_never_regresses_on_late_cancel() {
     assert_eq!(order.filled, 1.0);
     assert_eq!(order.avg_fill_price, Some(447.25));
 }
+
+#[test]
+fn a_stop_of_another_program_is_not_said_to_be_gone() {
+    let said = |left| Cancels { sent: 1, done: 1, left }.half_closed(false, "it does not answer");
+    assert!(said(0).contains("no longer working"));
+    assert!(said(1).contains("may or may not have been cancelled"));
+}
