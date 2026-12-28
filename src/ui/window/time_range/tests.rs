@@ -96,7 +96,8 @@ fn every_chart_says_what_it_holds_over_the_range() {
 fn the_drawings_on_screen_go_with_the_range_with_their_words() {
     crate::ui::on_gtk(|| {
         let (window, near, far) = two_charts();
-        window.window.set_default_size(1200, 800);
+        // The whole screen, however many windows other tests left on it.
+        window.window.fullscreen();
         window.window.present();
         let (from, to) = five(&near);
         let at = |back: usize| near.view.with_bars(|bars| (bars[bars.len() - back].ts, bars[bars.len() - back].close));
@@ -114,7 +115,12 @@ fn the_drawings_on_screen_go_with_the_range_with_their_words() {
                 })
             })
         };
-        assert!(settle(drawn), "not drawn");
+        let state = || -> Vec<(usize, usize, i32)> {
+            let leaves = window.layout.borrow().leaves();
+            let panes = leaves.iter().filter_map(|id| window.pane(*id));
+            panes.map(|pane| (pane.view.drawings().len(), pane.view.bar_count(), pane.view.area.width())).collect()
+        };
+        assert!(settle(drawn), "not drawn: {:?}", state());
         let out = ran(&window, &format!("chart context --chart pos:0 --from {from} --to {to}"));
         let read: Value = serde_json::from_str(&out).expect("JSON");
         let said = |chart: usize| -> Vec<(String, bool, bool)> {
@@ -137,6 +143,7 @@ fn the_drawings_on_screen_go_with_the_range_with_their_words() {
         let drawings = read["charts"][0]["drawings"].as_array().expect("drawings");
         assert_eq!(drawings.len(), 1);
         assert_eq!((&drawings[0]["text"]["words"], &drawings[0]["on_screen"]), (&json!("inside"), &json!(false)));
+        window.window.destroy();
     });
 }
 
