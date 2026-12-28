@@ -343,7 +343,8 @@ mod tests {
             says("desk · not connected", true);
             window.shared.trading_host_stands(Standing::Connecting);
             says("desk · not connected", true);
-            window.new_chartbook();
+            let args = ["omacharts", "chartbook", "create", "Two"].map(String::from);
+            assert_eq!(crate::cli::run(&args, &window.store, Some(&window), &crate::cli::Here).code, 0);
             window.shared.trading_host_stands(Standing::Up);
             says("Trading through desk", false);
             assert!(window.book_strip.first_child().is_some_and(|tab| tab.has_css_class("chartbook-tab")));
