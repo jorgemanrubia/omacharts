@@ -46,7 +46,7 @@ impl Grip {
             held.push(process);
         }
         match told {
-            0 => Err("its connection could not be made safe for orders on this computer".into()),
+            0 => Err("its connection belongs to another program, such as an ssh to a jump host left open, so what is unsent when it is lost could not be dropped".into()),
             _ => Ok(Grip(held)),
         }
     }

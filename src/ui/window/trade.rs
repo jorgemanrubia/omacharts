@@ -1861,11 +1861,13 @@ impl Window {
                 if !flat.flatten {
                     return failed.map_or(Ok(0), Err);
                 }
-                let cancelled = flat.cancel.len() - uncancelled;
+                let sent = flat.cancel.len();
                 session.flatten(number, &contract, &exchange).map(|left| left + uncancelled).map_err(|failure| match failure {
-                    // Whatever kept it from closing, its stops are gone.
-                    Failure::Refused(why) if cancelled > 0 => {
-                        Failure::Refused(format!("the orders on it were cancelled and the position is still open. {why}"))
+                    // With every cancel answered, the refusal is the last
+                    // word; else what is drawn waits for the book.
+                    Failure::Refused(why) if sent > 0 => {
+                        let said = tunnel::half_closed(sent, sent - uncancelled, false, &why);
+                        if uncancelled == 0 { Failure::Refused(said) } else { Failure::Unanswered(said) }
                     }
                     failure => failure,
                 })

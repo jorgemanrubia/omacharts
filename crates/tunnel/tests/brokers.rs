@@ -78,6 +78,14 @@ fn interactive_brokers(tunnel: &'static tunnel::Tunnel) {
     assert_eq!(trading.book().orders.len(), working);
     assert!(trading.book().orders.iter().any(|order| order.id == resting && order.stage == ibkr::Stage::Working), "its stop is still there");
 
+    // Stalled once the flatten has begun: nobody is told the stop is gone.
+    until("answering", || tunnel.alive());
+    let held = Held::hold(tunnel);
+    let said = trading.flatten(ACCOUNT, 5, "omacharts:10").unwrap_err();
+    assert!(matches!(&said, ibkr::Error::Partly(why) if why.contains("may or may not have been cancelled") && !why.contains("nothing was sent")), "{said:?}");
+    drop(held);
+    until("back after it", || trading.book().synced && tunnel.alive());
+
     // Lost, and back by itself: the login with it, and orders after it.
     until("signed in again", || trading.book().synced && tunnel.alive());
     tunnel::desk::cut(tunnel);
@@ -94,7 +102,7 @@ fn sierra(tunnel: &'static tunnel::Tunnel) {
     use dtc::{NewOrder, OrderKind, Side, TimeInForce, Trading};
 
     const PLACE: u16 = 208;
-    let fake = dtc::fake::Fake::builder().account("Sim1").start();
+    let fake = dtc::fake::Fake::builder().account("Sim1").position("Sim1", "ESZ26_FUT_CME", 2, 7650.25).start();
     let trading = Trading::sign_in(&fake.endpoint(), "omacharts test", |_| ()).expect("signed in there");
     let order = NewOrder {
         account: "Sim1".into(),
@@ -117,4 +125,10 @@ fn sierra(tunnel: &'static tunnel::Tunnel) {
     drop(held);
     std::thread::sleep(ARRIVED);
     assert_eq!(fake.received_of(PLACE).len(), 1, "it arrived late");
+
+    until("answering", || tunnel.alive());
+    let held = Held::hold(tunnel);
+    let said = trading.flatten("Sim1", "ESZ26_FUT_CME").unwrap_err();
+    assert!(matches!(&said, dtc::Error::Unreachable(why) if why.contains("may or may not have been cancelled") && !why.contains("nothing was sent")), "{said:?}");
+    drop(held);
 }

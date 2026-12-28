@@ -60,6 +60,8 @@ pub enum Error {
     Closed,
     /// No answer in time.
     Timeout,
+    /// Only part of it is known to have been done: which, in words.
+    Partly(String),
     /// The gateway's own refusal: its number for it, and its words.
     Said { code: i64, message: String },
 }
@@ -67,7 +69,7 @@ pub enum Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Error::Unreachable(why) | Error::Protocol(why) => f.write_str(why),
+            Error::Unreachable(why) | Error::Protocol(why) | Error::Partly(why) => f.write_str(why),
             Error::ClientInUse => f.write_str("another program is connected to the gateway as this client"),
             Error::Closed => f.write_str("the connection to the gateway is closed"),
             Error::Timeout => f.write_str("the gateway did not answer in time"),

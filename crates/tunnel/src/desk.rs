@@ -90,9 +90,13 @@ fn signal(tunnel: &Tunnel, signal: &str) {
     told(&home, signal);
 }
 
-fn told(home: &Path, signal: &str) {
+fn running(home: &Path) -> String {
     let found = Command::new("pgrep").args(["-f", &format!("^ssh .*{}/", home.display())]).output().unwrap();
-    let ssh = String::from_utf8(found.stdout).unwrap().trim().to_string();
+    String::from_utf8(found.stdout).unwrap().trim().to_string()
+}
+
+fn told(home: &Path, signal: &str) {
+    let ssh = running(home);
     assert!(!ssh.is_empty() && !ssh.contains('\n'), "one ssh: {ssh:?}");
     run("kill", &[signal, &ssh]);
 }
@@ -103,7 +107,7 @@ pub fn cut(tunnel: &Tunnel) {
 }
 
 /// `tunnel`'s connection stalled: there, and nothing moves on it. Moving
-/// again once dropped.
+/// again once dropped, unless it was ended meanwhile.
 pub struct Held(PathBuf);
 
 impl Held {
@@ -116,6 +120,8 @@ impl Held {
 
 impl Drop for Held {
     fn drop(&mut self) {
-        told(&self.0, "-CONT");
+        if !running(&self.0).is_empty() {
+            told(&self.0, "-CONT");
+        }
     }
 }

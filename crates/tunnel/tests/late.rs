@@ -51,6 +51,7 @@ fn an_order_written_as_the_network_goes_never_arrives_late() {
         let apart = ["--user", "--net", "--map-current-user", "--keep-caps"];
         let can = Command::new("unshare").args(apart).args(["ip", "link", "set", "lo", "up"]).output();
         if !can.is_ok_and(|ran| ran.status.success()) {
+            assert!(std::env::var_os("TUNNEL_TESTS_MUST_RUN").is_none(), "no network of its own to be had here");
             eprintln!("skipped: no network of its own to be had here");
             return;
         }

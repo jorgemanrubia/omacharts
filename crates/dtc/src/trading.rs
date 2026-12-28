@@ -1646,7 +1646,7 @@ impl Trading {
         let before = held();
         self.shared.ready()?;
         let cancels = self.send_cancels(|order| order.account == account && order.symbol == symbol);
-        let (tried, cancelled) = (cancels.sent.len() + cancels.failed, cancels.sent.len());
+        let (tried, asked) = (cancels.sent.len() + cancels.failed, cancels.sent.len());
         let (uncancelled, why) = self.cancels_answered(cancels, deadline.saturating_duration_since(Instant::now()), true);
         let told = told_within(deadline.saturating_duration_since(Instant::now()));
         // Nothing held, and sure of it: there is nothing to flatten.
@@ -1663,10 +1663,7 @@ impl Trading {
             };
         }
         self.shared.ready().map_err(|error| match error {
-            // Only the closing order was not sent.
-            Error::Rejected(why) if cancelled > 0 => {
-                Error::Rejected(format!("the orders on it were cancelled and the position is still open. {why}"))
-            }
+            Error::Rejected(why) if asked > 0 => Error::Unreachable(tunnel::half_closed(tried, tried.saturating_sub(uncancelled), false, &why)),
             error => error,
         })?;
         let id = self.shared.next_client_id();
@@ -1680,6 +1677,12 @@ impl Trading {
                 let order = &state.orders[at];
                 (order.status != Status::Pending).then(|| order.status.clone())
             })
+        });
+        let status = status.map_err(|error| match error {
+            Error::Unreachable(_) | Error::Timeout if asked > 0 => {
+                Error::Unreachable(tunnel::half_closed(tried, tried.saturating_sub(uncancelled), true, &error.to_string()))
+            }
+            error => error,
         })?;
         match status {
             // Refused as there was nothing left to close, which the

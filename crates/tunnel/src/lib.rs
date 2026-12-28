@@ -111,6 +111,23 @@ pub fn place(host: &str, port: u16) -> String {
     }
 }
 
+/// What became of closing a position, its orders cancelled first: `over` of
+/// the `sent` are known not to be working, and the closing order was
+/// `placed` and not answered, or was not taken. Only what is certain: who is
+/// told their stops are gone would put in others, and who is told the
+/// position is open, when a stop closed it, would turn it around.
+pub fn half_closed(sent: usize, over: usize, placed: bool, why: &str) -> String {
+    let orders = match over >= sent {
+        true => "the orders on it are no longer working",
+        false => "the orders on it may or may not have been cancelled",
+    };
+    let closing = match placed {
+        true => "the order to close it may or may not have gone through",
+        false => "the order to close it did not go through",
+    };
+    format!("{orders}, and {closing}: check the position. {}", why.trim_end_matches(": nothing was sent"))
+}
+
 /// Is `host` this computer, by any of its names and addresses? Without
 /// looking a name up: one [`to`] has is known.
 pub fn is_here(host: &str) -> bool {
@@ -712,6 +729,14 @@ mod tests {
         for elsewhere in ["desk", "192.0.2.4", "198.51.100.1", "", "localhost.example.com"] {
             assert!(!is_here(elsewhere), "{elsewhere}");
         }
+    }
+
+    #[test]
+    fn stops_are_said_to_be_gone_only_when_they_are() {
+        let said = |sent, over, placed| half_closed(sent, over, placed, "it does not answer: nothing was sent");
+        assert_eq!(said(2, 2, false), "the orders on it are no longer working, and the order to close it did not go through: check the position. it does not answer");
+        assert!(said(2, 1, false).starts_with("the orders on it may or may not have been cancelled, and the order to close it did not"));
+        assert!(said(1, 1, true).contains("no longer working, and the order to close it may or may not"));
     }
 
     #[test]
