@@ -193,6 +193,8 @@ While a box you are typing in has the keyboard, <kbd>Ctrl</kbd> + <kbd>C</kbd>,
 
 ## Trading
 
+Hold <kbd>Alt</kbd> while Omacharts starts to [trade through another computer](/manual/brokers/#trading-through-another-computer).
+
 Only once there is a trading login ([Trading from a chart](/manual/trading-on-a-chart/#keys)). The keys that trade act on the focused chart, or, those at the pointer, on the chart under it, and never while typing in a box. Nothing asks before an order is sent.
 
 | Key | Does | See |

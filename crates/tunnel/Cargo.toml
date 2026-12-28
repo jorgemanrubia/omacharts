@@ -1,0 +1,17 @@
+[package]
+name = "tunnel"
+version = "0.1.0"
+edition = "2024"
+description = "One ssh connection to the computer trading goes through, and the private sockets it is reached by."
+license = "MIT"
+
+[dependencies]
+
+[features]
+# Another computer to go through, `tunnel::desk`, for tests.
+desk = []
+
+[dev-dependencies]
+tunnel = { path = ".", features = ["desk"] }
+ibkr = { path = "../ibkr", features = ["fake"] }
+dtc = { path = "../dtc", features = ["fake"] }

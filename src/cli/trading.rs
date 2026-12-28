@@ -667,9 +667,20 @@ fn logins(store: &Store, live: Option<&dyn Live>, as_json: bool) -> Result<Strin
             })
         })
         .collect();
+    // The computer the app was started to trade through, which only the
+    // process holding the window has.
+    let through = tunnel::through().filter(|_| live.is_some()).map(|tunnel| {
+        let standing = match tunnel.standing() {
+            tunnel::Standing::Up => "connected".to_string(),
+            tunnel::Standing::Down(why) => why,
+            tunnel::Standing::Idle | tunnel::Standing::Connecting => "connecting".to_string(),
+        };
+        (tunnel.host(), standing)
+    });
     if as_json {
         let offered: Vec<Value> = services.iter().map(|(id, label)| json!({"id": id, "label": label})).collect();
-        return Ok(format!("{}\n", json!({"logins": rows, "services": offered})));
+        let through = through.map(|(host, standing)| json!({"host": host, "standing": standing}));
+        return Ok(format!("{}\n", json!({"logins": rows, "services": offered, "through": through})));
     }
     if view.logins.is_empty() {
         let ids: Vec<&str> = services.iter().map(|(id, _)| id.as_str()).collect();
@@ -684,7 +695,8 @@ fn logins(store: &Store, live: Option<&dyn Live>, as_json: bool) -> Result<Strin
             format!("{:<20} {:<22} {}{data}", login.name, label_of(&login.service), row["standing"].as_str().unwrap_or(""))
         })
         .collect();
-    Ok(format!("{}\n", lines.join("\n")))
+    let through = through.map(|(host, standing)| format!("trading through {host}: {standing}\n")).unwrap_or_default();
+    Ok(format!("{}\n{through}", lines.join("\n")))
 }
 
 /// An amount as the panel writes it, or a dash.

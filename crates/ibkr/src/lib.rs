@@ -40,8 +40,10 @@ impl Default for Endpoint {
 }
 
 impl Endpoint {
+    /// Where it is, in words: the other computer, when trading goes
+    /// through one.
     pub fn place(&self) -> String {
-        format!("{}:{}", self.host, self.port)
+        tunnel::place(&self.host, self.port)
     }
 }
 

@@ -35,10 +35,13 @@ const CANCEL: &str = "cancel";
 /// hands over nothing.
 pub fn ask(parent: &impl IsA<gtk::Widget>, known: Option<&Login>, taken: &[String], signed: impl Fn(Typed) + 'static) {
     let dialog = adw::AlertDialog::new(Some("Sign in to Rithmic"), None);
-    dialog.set_body(match session::development() {
-        true => "A development login is in use, so its file signs in and nothing typed here goes \
-                 to the keyring.",
-        false => "Your password is kept in the desktop keyring and sent only to Rithmic.",
+    let through = tunnel::through().filter(|_| !session::development());
+    dialog.set_body(&match (session::development(), through) {
+        (true, _) => "A development login is in use, so its file signs in and nothing typed here goes \
+                 to the keyring."
+            .to_string(),
+        (false, Some(tunnel)) => format!("{0} signs in to Rithmic, with the password kept there.", tunnel.host()),
+        (false, None) => "Your password is kept in the desktop keyring and sent only to Rithmic.".to_string(),
     });
 
     let list = gtk::ListBox::new();
@@ -56,6 +59,7 @@ pub fn ask(parent: &impl IsA<gtk::Widget>, known: Option<&Login>, taken: &[Strin
 
     let password = adw::PasswordEntryRow::new();
     password.set_title("Password");
+    password.set_visible(through.is_none());
     list.append(&password);
 
     // Rithmic's systems and their gateways, picked rather than typed.

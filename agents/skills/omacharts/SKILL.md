@@ -112,6 +112,12 @@ those candles. Only trading is behind the experimental
 `agent-trading` flag: the account, position and orders in a snapshot,
 `trading watch` and `trading alert`.
 
+**Trading may be through another computer.** Started with `--trading-host
+desk`, or with Alt held, the app reaches its trading logins on `desk` over ssh
+until it is quit. `trading logins --json` says so as `through`, with whether it
+is connected; while it is not, orders are refused and none is kept for later.
+It cannot be changed while the app is open.
+
 **Trading is real money, and nothing asks twice.** Trading is experimental.
 `trading accounts`, `positions` and `orders` read freely. `trading buy`,
 `sell`, `exit`, `modify`, `cancel` and `flatten` act on the user's trading

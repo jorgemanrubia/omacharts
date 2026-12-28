@@ -118,6 +118,13 @@ pub const LAUNCH: &[Launch] = &[
                open the symbol in it; a name or id:N",
         values: &[],
     },
+    Launch {
+        long: "trading-host",
+        value: "HOST",
+        help: "trade through this computer until the app is quit: a login on this \
+               computer is reached there instead, over ssh",
+        values: &[],
+    },
 ];
 
 /// Everything `--long` accepts, including the sets this table defers on.

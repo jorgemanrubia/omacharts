@@ -747,6 +747,28 @@ async fn open(
             trading_guard: None,
         };
     }
+    // Nothing signs in anywhere until it is known where trading goes.
+    #[cfg(unix)]
+    if !tunnel::is_settled()
+        && let Err(why) = tokio::task::spawn_blocking(tunnel::settled).await.unwrap_or_else(|error| Err(error.to_string()))
+    {
+        let error = Error::Connection(why);
+        return Round {
+            identity: None,
+            identity_mismatch: false,
+            data_epoch: ctx.my_data_epoch,
+            trading_epoch: ctx.my_trading_epoch,
+            data: data_live.then(|| Err(error.clone())),
+            trading: trading_live.then_some(Err(error)),
+            data_guard: None,
+            trading_guard: None,
+        };
+    }
+    // A connection may have been started before it was known.
+    #[cfg(unix)]
+    if let Some(far) = ShareDir::through() {
+        ctx.share = Some(far);
+    }
     let login = match prefetched.unwrap_or_else(|| (ctx.source)()) {
         Ok(login) => login,
         Err(error) => {
@@ -781,6 +803,11 @@ async fn open(
     #[cfg(unix)]
     if let Some(dir) = &ctx.share {
         let (system, user) = &identity;
+        // Before the role is locked: ssh may take a while to connect.
+        let mut elsewhere = match &dir.far {
+            Some(far) => Some(far.elect(system, user).await),
+            None => None,
+        };
         let remote_sock = {
             let mut role = ctx.role.lock().await;
             if ctx.stopped.load(Ordering::Acquire) {
@@ -810,7 +837,7 @@ async fn open(
                 };
             }
             if matches!(&*role, ShareRole::Unassigned | ShareRole::Remote(_)) {
-                match share::elect(dir, system, user, ctx.weak.clone()) {
+                match elsewhere.take().unwrap_or_else(|| share::elect(dir, system, user, ctx.weak.clone())) {
                     Election::Host(claim) => *role = ShareRole::Host(claim),
                     Election::Remote(path) => *role = ShareRole::Remote(path),
                     Election::Failed(err) => {
@@ -837,7 +864,7 @@ async fn open(
             // over the shared socket without reading passwords or dialling Rithmic.
             let mut data_res = match data_live {
                 true => Some(
-                    share::RemoteData::connect(sock_path.clone(), system.clone(), user.clone())
+                    share::RemoteData::connect(sock_path.clone(), system.clone(), user.clone(), dir.far.clone())
                         .await
                         .map(|(remote, ent, events)| DataPlants::remote(remote, ent, events)),
                 ),
@@ -851,6 +878,7 @@ async fn open(
                         user.clone(),
                         ctx.book.clone(),
                         ctx.accounts.clone(),
+                        dir.far.clone(),
                     )
                     .await
                     .map(|(remote, accounts, listing, events)| {
@@ -2628,6 +2656,81 @@ mod tests {
 
         peer.quit();
         host.quit();
+        let _ = std::fs::remove_dir_all(&dir_path);
+    }
+
+    /// A login hosted on another computer, started weeks before this one:
+    /// orders go through whatever its clock says, and nothing is ever signed
+    /// in from here, not even once the program there has gone.
+    #[cfg(unix)]
+    #[test]
+    fn a_login_on_another_computer_trades_there_and_never_signs_in_here() {
+        let (dir, path) = temp_share_dir("far");
+        trades_there(dir, path.clone(), share::Far::Dir(path));
+    }
+
+    /// The same through ssh; and an order is not left on a link that has
+    /// stalled, to arrive when it moves again.
+    #[cfg(unix)]
+    #[test]
+    fn a_login_on_another_computer_is_reached_through_ssh() {
+        let Some(desk) = tunnel::desk::Desk::start("rithmic") else { return };
+        let through: &'static tunnel::Tunnel = Box::leak(Box::new(desk.tunnel("client")));
+        let path = desk.dir.join("shares");
+        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+        trades_there(ShareDir::custom(path.clone()), path, share::Far::Tunnel(through));
+        through.close();
+    }
+
+    #[cfg(unix)]
+    fn trades_there(dir: ShareDir, dir_path: std::path::PathBuf, far: share::Far) {
+        let host_gw = Arc::new(Gateway::default());
+        let peer_gw = Arc::new(Gateway::default());
+        *host_gw.accounts.lock().unwrap() = vec![fake_account("ACCT-1")];
+        let away = ShareDir { skew_ms: 21 * 86_400_000, ..dir };
+
+        let near = || faked_with_share(&peer_gw, "far-user", Some(ShareDir::reached(far.clone()))).0;
+        let early = near().trading(|_| {}).err().expect("nobody is signed in there yet");
+        assert!(early.to_string().contains("no program on desk is signed in"), "{early}");
+
+        let (host, _) = faked_with_share(&host_gw, "far-user", Some(away));
+        let hosting = host.trading(|_| {}).expect("host signed in");
+        let (pulse_tx, pulse_rx) = std::sync::mpsc::channel();
+        let peer = near();
+        let trading = peer.trading(move |pulse| drop(pulse_tx.send(pulse))).expect("reached it there");
+        assert_eq!(numbers(&trading), ["ACCT-1"]);
+        let order = trading::Order {
+            account: "ACCT-1".into(),
+            contract: "ESZ6".into(),
+            exchange: "CME".into(),
+            side: crate::Side::Buy,
+            qty: 1,
+            kind: trading::Kind::Limit,
+            price: Some(5000.0),
+            tag: "far".into(),
+        };
+        let basket = trading.place(&order).expect("placed there");
+        assert!(trading.book().orders.iter().any(|o| o.basket_id == basket));
+        trading.cancel("ACCT-1", &basket).expect("cancelled there");
+        if let share::Far::Tunnel(tunnel) = far {
+            let sent = host_gw.desk.calls.lock().unwrap().len();
+            std::thread::sleep(Duration::from_millis(600));
+            let held = tunnel::desk::Held::hold(tunnel);
+            let refused = trading.place(&order).unwrap_err();
+            assert!(matches!(refused, Error::Rejected(_)), "known not to be sent: {refused:?}");
+            drop(held);
+            std::thread::sleep(Duration::from_millis(600));
+            assert_eq!(host_gw.desk.calls.lock().unwrap().len(), sent, "it arrived late");
+        }
+
+        drop(hosting);
+        host.quit();
+        let lost = |pulse: &Pulse| matches!(pulse, Pulse::Lost(_));
+        assert!(pulse_rx.iter().take(20).any(|pulse| lost(&pulse)), "told of the drop");
+        assert!(trading.place(&order).is_err(), "nowhere to place it");
+        std::thread::sleep(BACKOFF_FLOOR * 2);
+        assert!(peer_gw.dialled().is_empty(), "signed in from here");
+        peer.quit();
         let _ = std::fs::remove_dir_all(&dir_path);
     }
 

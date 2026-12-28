@@ -98,6 +98,25 @@ crop: 1956x1528+422+138
 
 Under each login are its accounts, each with its currency and balance. One account is the **Default**: a chart trades on it until you give the chart one of its own. **Make default** on another moves it. Each window has its own default: **Make default** chooses it for the window you opened Preferences from and for every window opened afterwards, and the other windows keep theirs ([Several windows](/manual/window/#several-windows)).
 
+## Trading through another computer
+
+Omacharts can trade through IB Gateway, TWS or a Rithmic login on another computer, over ssh. Hold <kbd>Alt</kbd> while Omacharts starts and type the computer's name, or start it with:
+
+```
+omacharts --trading-host desk
+```
+
+`desk` is any name `ssh` knows, such as `desk`, `me@desk` or an entry in `~/.ssh/config`. `ssh desk` has to work from a terminal without asking anything first: connect once by hand to accept the computer's key, and add a key that has a passphrase to your ssh agent.
+
+| Login | What the other computer needs |
+|---|---|
+| **Interactive Brokers** | IB Gateway or TWS running there, on the port the login has. It keeps accepting connections from its own computer only |
+| **Rithmic** | Omacharts 0.3.34 or newer open there, signed in to the same system with the same user. The password stays there: add the login here with just the user ID |
+
+The row under the charts says **Trading through desk**, in every window. When the connection is lost it says **desk · not connected**, and Omacharts connects again by itself. No order is sent in between, and none is kept to be sent later. Orders already with your broker stay there.
+
+It lasts until you quit. **Restart to update** keeps it; opening Omacharts again as usual trades from this computer. A login whose **Host** is already another computer is reached as before.
+
 ## Orders and P&L on charts
 
 The rest of Preferences › Trading sets how charts trade and what they show.

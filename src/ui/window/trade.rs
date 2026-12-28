@@ -610,7 +610,8 @@ impl Window {
             toggle.set_margin_end(0);
             toggle.set_margin_bottom(0);
             let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-            spacer.set_hexpand(true);
+            // The mark of another computer is at the right end already.
+            spacer.set_hexpand(!self.shared.trades_elsewhere());
             spacer.add_css_class("trading-toggle-spacer");
             self.book_strip.append(&spacer);
             self.book_strip.append(toggle);

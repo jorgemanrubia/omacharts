@@ -63,6 +63,7 @@ mod agent;
 mod shared;
 mod several;
 mod time_range;
+mod trading_host;
 use trade::Trade;
 pub use shared::Shared;
 
@@ -9383,12 +9384,16 @@ impl Window {
         // One chartbook is how the window has always looked, and a strip
         // naming the only thing there is would be a row of furniture saying
         // nothing. It arrives with the second book and leaves with it.
-        self.book_strip.set_visible(count > 1);
-        if count < 2 {
-            return;
+        // Trading through another computer, it is there to say so.
+        let mark = self.trading_host_mark();
+        self.book_strip.set_visible(count > 1 || mark.is_some());
+        if count > 1 {
+            for index in 0..count {
+                self.book_strip.append(&self.build_book_tab(index));
+            }
         }
-        for index in 0..count {
-            self.book_strip.append(&self.build_book_tab(index));
+        if let Some(mark) = mark {
+            self.book_strip.append(&mark);
         }
     }
 

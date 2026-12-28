@@ -24,8 +24,7 @@ use crate::symbols::Instrument;
 use crate::wire::{Body, Fields, Message};
 use crate::{Endpoint, Error};
 
-pub(crate) const PLACE: u32 = 3;
-pub(crate) const CANCEL: u32 = 4;
+pub(crate) use crate::link::{CANCEL, PLACE};
 pub(crate) const OPEN_ORDERS: u32 = 5;
 pub(crate) const EXECUTIONS: u32 = 7;
 const AUTO_OPEN: u32 = 15;

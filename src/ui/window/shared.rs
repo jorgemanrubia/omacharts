@@ -91,6 +91,8 @@ pub struct Shared {
     /// The app is quitting: every window closing now is kept, to open again
     /// next launch, rather than forgotten as Close window forgets one.
     quitting: Cell<bool>,
+    /// The computer trading goes through, as the windows show it.
+    pub(super) elsewhere: RefCell<Option<super::trading_host::Elsewhere>>,
 }
 
 impl Shared {
@@ -145,7 +147,9 @@ impl Shared {
             refresh_timer_on: Cell::new(false),
             started: Cell::new(false),
             quitting: Cell::new(false),
+            elsewhere: RefCell::default(),
         });
+        shared.watch_trading_host();
         shared.watch_trading();
         shared.watch_log();
         shared.wire_theme_polling();
@@ -213,7 +217,7 @@ impl Shared {
     /// Do `act` to every window open, without making a list of them: what
     /// a tick does, so it costs a tick nothing with one window. A window
     /// opened or closed by `act` is not missed or visited twice.
-    fn each_window(&self, mut act: impl FnMut(&Rc<Window>)) {
+    pub(super) fn each_window(&self, mut act: impl FnMut(&Rc<Window>)) {
         let mut at = 0;
         loop {
             let window = match self.windows.borrow().get(at) {
@@ -1067,12 +1071,14 @@ impl Shared {
                     return;
                 }
                 let shared = shared.clone();
-                glib::idle_add_local_full(glib::Priority::LOW, move || {
-                    if let Some(shared) = shared.upgrade() {
-                        shared.desk.sign_in_saved(&crate::trading::logins(&shared.store));
-                        shared.desk.tell();
-                    }
-                    glib::ControlFlow::Break
+                this.settle_trading_host(move || {
+                    glib::idle_add_local_full(glib::Priority::LOW, move || {
+                        if let Some(shared) = shared.upgrade() {
+                            shared.desk.sign_in_saved(&crate::trading::logins(&shared.store));
+                            shared.desk.tell();
+                        }
+                        glib::ControlFlow::Break
+                    });
                 });
                 this.update_after_first_frame();
             });

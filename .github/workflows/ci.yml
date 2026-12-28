@@ -30,7 +30,9 @@ jobs:
       - name: Install GTK
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtk-4-dev libadwaita-1-dev
+          sudo apt-get install -y libgtk-4-dev libadwaita-1-dev openssh-server
+          # The tests of trading through another computer skip without it.
+          test -x /usr/sbin/sshd && test -d "$XDG_RUNTIME_DIR"
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt

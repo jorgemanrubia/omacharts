@@ -136,9 +136,10 @@ impl Default for Endpoint {
 }
 
 impl Endpoint {
-    /// `host:port`, for words.
+    /// `host:port`, for words, or the other computer when trading goes
+    /// through one.
     pub fn place(&self) -> String {
-        format!("{}:{}", self.host, self.port)
+        tunnel::place(&self.host, self.port)
     }
 }
 

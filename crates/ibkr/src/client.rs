@@ -192,7 +192,7 @@ impl Drop for Client {
 }
 
 impl Inner {
-    fn read(&self, mut reader: std::net::TcpStream, mut framer: crate::wire::Framer) {
+    fn read(&self, mut reader: tunnel::Stream, mut framer: crate::wire::Framer) {
         let mut buffer = vec![0; 64 << 10];
         let _ = reader.set_read_timeout(Some(SILENCE));
         let mut asked = false;

@@ -154,8 +154,8 @@ fn run() -> glib::ExitCode {
         // process: `omacharts --provider tos NVDA` typed at a terminal with a
         // window already open arrives here, and `tos` must not be read as a
         // second symbol.
-        let (args, asked_for, in_list, named) = match cli::peel_launch(&given) {
-            Ok(peeled) => (peeled.args, peeled.provider, peeled.watchlist, peeled.window),
+        let (args, asked_for, in_list, named, trading_host) = match cli::peel_launch(&given) {
+            Ok(peeled) => (peeled.args, peeled.provider, peeled.watchlist, peeled.window, peeled.trading_host),
             Err(fault) => {
                 command_line.printerr_literal(&format!("omacharts: {}\n", fault.message));
                 return glib::ExitCode::from(fault.code);
@@ -163,7 +163,27 @@ fn run() -> glib::ExitCode {
         };
 
         let starting = shared.borrow().is_none();
+        // Where the app trades is settled as it starts: moved under what is
+        // open, an order could be watched here and be somewhere else.
+        if !starting && let Some(host) = &trading_host && tunnel::through().is_none_or(|tunnel| tunnel.host() != host) {
+            command_line.printerr_literal(&format!(
+                "omacharts: already open, trading {}; quit it first to trade through {host}\n",
+                tunnel::through().map_or("from this computer".into(), |tunnel| format!("through {}", tunnel.host())),
+            ));
+            return glib::ExitCode::from(cli::EXIT_ERROR);
+        }
         if starting {
+            // Before anything can connect.
+            match &trading_host {
+                Some(host) => {
+                    if let Err(why) = tunnel::go_through(host) {
+                        command_line.printerr_literal(&format!("omacharts: {why}\n"));
+                        return glib::ExitCode::from(cli::EXIT_ERROR);
+                    }
+                }
+                // Until the first window knows whether Alt is held.
+                None => tunnel::hold(),
+            }
             // This process is the window: a downloaded version that ends
             // from here until it has been up a few seconds did not run.
             omacharts::update::window_starting();
@@ -402,9 +422,15 @@ fn run() -> glib::ExitCode {
 
     // The arguments as typed, launch options included: these travel to
     // whichever process holds the window, and the flag is answered there.
+    // Asked before it runs: once it has ended it is registered as neither.
+    let remote = app.is_registered() && app.is_remote();
     let exit = app.run_with_args(&launch);
-    if !app.is_remote() {
+    if !remote {
+        tunnel::never();
         omacharts_engine::providers::quit();
+        if let Some(tunnel) = tunnel::through() {
+            tunnel.close();
+        }
     }
     exit
 }
