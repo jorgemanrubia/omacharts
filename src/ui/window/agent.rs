@@ -743,6 +743,7 @@ impl Window {
             values: self.read_values(chart, &reading::ValuesAsk { pick: Some(pick), ..Default::default() })?,
             settings,
             drawings,
+            on_screen: view.drawings_on_screen(),
             looks: view.configurations(),
             anchored,
             fills: view.executions(),

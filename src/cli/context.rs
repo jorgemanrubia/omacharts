@@ -25,7 +25,10 @@ const ABOUT: &str = "Market data from Omacharts over a stretch of time a person 
 `range` is the stretch: unix seconds and the selected chart's clock, `to` not included. \
 A chart's `bars` are rows in the order of `fields`, oldest first: `t` is when the bar opens in unix seconds, `when` the same in the chart's `zone`, or the date alone for bars of a day and longer. \
 A chart with longer bars than the selected one has `context` true: its bars, drawings, fills, compared markets and most indicators also cover what is around the range, \
-and `in_range` says which bars reach into it and sums those up. Footprints and large orders are of the range alone. \
+and `in_range` says which bars reach into it and sums those up. \
+`drawings` are what people drew on the chart and wrote there, their words in `text`: all that reach into the range or, on a chart with `context`, what is around it, \
+and all on the chart's screen when this was made, wherever in time they are. `in_range` and `on_screen` say which of the two each one is. \
+The same drawing, by `id` and `symbol`, can be on several charts, unless its `scope` is local. Footprints and large orders are of the range alone. \
 `bars_left_out` counts the oldest bars of the range left out to keep this short; `in_range` still sums them up. \
 Where `newest_bar_included` is true the last bar may still be forming. `held` is the first and last bar the chart has loaded. \
 `fills` and `trades` are null on a chart that does not show fills, which says nothing about whether there were any. \
@@ -121,9 +124,12 @@ fn chart_json(name: &str, selected: bool, pane: &Value, read: &RangeRead, over: 
     let drawings: Vec<Value> = read
         .drawings
         .iter()
-        .filter(|drawing| reaches(drawing, from, to))
-        .map(|drawing| {
+        .map(|drawing| (drawing, read.on_screen.contains(&drawing.id)))
+        .filter(|(drawing, on_screen)| *on_screen || reaches(drawing, from, to))
+        .map(|(drawing, on_screen)| {
             let mut out = drawing_json(drawing, &read.looks, zone);
+            out["in_range"] = json!(reaches(drawing, over.from, over.to));
+            out["on_screen"] = json!(on_screen);
             if let Some((_, line)) = read.anchored.iter().find(|(id, _)| *id == drawing.id) {
                 out["values"] = line.iter().map(|(ts, value)| json!([ts, price(*value)])).collect();
             }

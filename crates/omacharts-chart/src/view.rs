@@ -4006,6 +4006,17 @@ impl ChartView {
         self.state.borrow().drawings.clone()
     }
 
+    /// The ids of the drawings with any of themselves, or of their words, on
+    /// the plot right now. None while drawings are hidden.
+    pub fn drawings_on_screen(&self) -> Vec<i64> {
+        let (w, h) = (self.area.width() as f64, self.area.height() as f64);
+        if w <= 0.0 || h <= 0.0 {
+            return Vec::new();
+        }
+        let state = self.state.borrow();
+        state.visible_drawings(w, h).into_iter().map(|i| state.drawings[i].id).collect()
+    }
+
     /// Put drawings on the chart that are the program's rather than the
     /// hand's: drawn like any other, over the ones drawn by hand, and never
     /// selected, moved, copied or deleted. Hidden with the rest.

@@ -1734,7 +1734,11 @@ in the order of `fields`, a bar counting when any of it is in the range.
 gives the bars on its screen (50 to 300), or as many leading up to the range
 when it looks elsewhere, and `in_range` sums up those that reach into the
 range. `indicators` are as `chart values` writes them, with their `settings`;
-footprints and large orders are of the range alone. `settings` never says
+footprints and large orders are of the range alone. `drawings` are as `chart
+drawing list` writes them, their words in `text.words`: those that reach into
+the time the bars cover, and those on the chart's screen now, wherever in time
+they are. Each adds `in_range`, whether it reaches into the range itself, and
+`on_screen`, which is false for all of them while the chart hides its drawings. `settings` never says
 anything of the account, the login or how it trades. `fills` and `trades` are
 null on a chart that does not show fills. A chart gives at most the newest
 1000 bars of the range (a footprint 200) and counts the others in

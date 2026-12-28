@@ -225,7 +225,9 @@ omacharts chart context --from 2026-09-01T09:30 --to 2026-09-01T10:30 --note 'wh
 `"context":true`: it brings a screenful of bars, and `in_range` says which of
 them the stretch falls in. A chart gives at most the newest 1000 bars of the
 stretch, a footprint 200, and `bars_left_out` counts the rest. A footprint and
-large orders cover the stretch alone. The `about` field explains the rest to the agent.
+large orders cover the stretch alone. `drawings` also has every drawing on the
+chart's screen, inside the stretch or not, with its words in `text`; each says
+whether it is `in_range` and `on_screen`. The `about` field explains the rest to the agent.
 
 Without a window it exits `6`, and `3` when the selected chart has no bars
 there.

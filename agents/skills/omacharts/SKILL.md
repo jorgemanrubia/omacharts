@@ -526,7 +526,10 @@ To look into a stretch of time across every chart that is open, `chart
 context --from WHEN [--to WHEN]` gives it all in one JSON object: each chart's
 settings, bars, indicator readings, drawings and fills, with the chart asked
 about marked `"selected":true`. Charts with longer bars bring a screenful
-(`"context":true`), and `in_range` says which bars the stretch falls in. The
+(`"context":true`), and `in_range` says which bars the stretch falls in.
+`drawings` also has everything drawn on each chart's screen, inside the
+stretch or not (`in_range`, `on_screen`), with what it says in `text.words`:
+read those words as the user's own notes. The
 user can make the same by dragging with Ctrl+Shift+C and paste it to you: JSON
 whose `type` is `omacharts.time-range`. Answer its `note`, about its `range`.
 

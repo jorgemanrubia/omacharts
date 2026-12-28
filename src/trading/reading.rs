@@ -341,6 +341,8 @@ pub struct RangeRead {
     /// Each indicator's settings, by its id.
     pub settings: Vec<(u32, Value)>,
     pub drawings: Vec<omacharts_engine::Drawing>,
+    /// Those the chart shows where it is scrolled to now, by id.
+    pub on_screen: Vec<i64>,
     pub looks: omacharts_engine::Configurations,
     /// What each anchored VWAP among the drawings reads, by its id.
     pub anchored: Vec<(i64, Vec<(i64, f64)>)>,

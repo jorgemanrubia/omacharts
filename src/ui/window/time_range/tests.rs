@@ -90,6 +90,63 @@ fn every_chart_says_what_it_holds_over_the_range() {
     });
 }
 
+/// A note beside the range goes with it from every chart whose screen it is
+/// on, and one scrolled away from both does not.
+#[test]
+fn the_drawings_on_screen_go_with_the_range_with_their_words() {
+    crate::ui::on_gtk(|| {
+        let (window, near, far) = two_charts();
+        // The whole screen, however many windows other tests left on it.
+        window.window.fullscreen();
+        window.window.present();
+        let (from, to) = five(&near);
+        let at = |back: usize| near.view.with_bars(|bars| (bars[bars.len() - back].ts, bars[bars.len() - back].close));
+        let (inside, beside, away) = (at(18), at(5), near.view.with_bars(|bars| (bars[0].ts, bars[0].close)));
+        for ((ts, price), words) in [(inside, "inside"), (beside, "beside"), (away, "away")] {
+            ran(&window, &format!("chart drawing add text --chart pos:0 --from {ts},{price} --text {words}"));
+        }
+        let (ts, price) = far.view.with_bars(|bars| (bars[bars.len() - 1].ts, bars[bars.len() - 1].close));
+        ran(&window, &format!("chart drawing add text --chart pos:1 --from {ts},{price} --text theirs"));
+        // The commands put new panes where the old ones were.
+        let drawn = || {
+            window.layout.borrow().leaves().iter().zip([3, 1]).all(|(id, count)| {
+                window.pane(*id).is_some_and(|pane| {
+                    pane.view.drawings().len() == count && pane.view.bar_count() > 40 && pane.view.area.width() > 100
+                })
+            })
+        };
+        let state = || -> Vec<(usize, usize, i32)> {
+            let leaves = window.layout.borrow().leaves();
+            let panes = leaves.iter().filter_map(|id| window.pane(*id));
+            panes.map(|pane| (pane.view.drawings().len(), pane.view.bar_count(), pane.view.area.width())).collect()
+        };
+        assert!(settle(drawn), "not drawn: {:?}", state());
+        let out = ran(&window, &format!("chart context --chart pos:0 --from {from} --to {to}"));
+        let read: Value = serde_json::from_str(&out).expect("JSON");
+        let said = |chart: usize| -> Vec<(String, bool, bool)> {
+            let drawings = read["charts"][chart]["drawings"].as_array().expect("drawings");
+            let flag = |one: &Value, name: &str| one[name].as_bool().expect("said");
+            drawings
+                .iter()
+                .map(|one| (one["text"]["words"].as_str().unwrap().to_string(), flag(one, "in_range"), flag(one, "on_screen")))
+                .collect()
+        };
+        assert_eq!(said(0), [("inside".into(), true, true), ("beside".into(), false, true)]);
+        assert_eq!(said(1), [("theirs".into(), false, true)]);
+
+        // Hidden on the chart, only what is in the range is left to say.
+        ran(&window, "chart set --chart pos:0 --drawings off");
+        let hidden = || window.pane(window.layout.borrow().leaves()[0]).is_some_and(|pane| !pane.view.show_drawings());
+        assert!(settle(hidden), "still shown");
+        let out = ran(&window, &format!("chart context --chart pos:0 --from {from} --to {to}"));
+        let read: Value = serde_json::from_str(&out).expect("JSON");
+        let drawings = read["charts"][0]["drawings"].as_array().expect("drawings");
+        assert_eq!(drawings.len(), 1);
+        assert_eq!((&drawings[0]["text"]["words"], &drawings[0]["on_screen"]), (&json!("inside"), &json!(false)));
+        window.window.destroy();
+    });
+}
+
 /// Days chosen on a daily chart: the five-minute chart beside it gives the
 /// newest of what it has there, and says how much it left out.
 #[test]

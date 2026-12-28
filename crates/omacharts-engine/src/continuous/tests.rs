@@ -601,7 +601,10 @@ fn an_hourly_chart_reads_only_the_months_its_front_month_s_history_spans() {
 #[test]
 fn a_stitched_load_s_progress_only_grows_across_its_months() {
     let hourly = Timeframe::hours(1);
-    let years = Years::new(now() - 200 * 86_400);
+    // Counted back from the front month's roll rather than from today, so
+    // that it reaches over the same rolls whatever day this runs.
+    let rolls = contracts::rule_of("ES").roll(Month::of('Z', 2026).unwrap()).unwrap();
+    let years = Years::new(midnight(rolls) - 200 * 86_400);
     let feed = Continuous::shared(years.clone());
     let name = crate::progress::name(&years.spelled(), hourly);
     let load = crate::progress::begin(&name);

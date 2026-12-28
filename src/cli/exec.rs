@@ -10974,6 +10974,7 @@ mod tests {
                 },
                 settings: Vec::new(),
                 drawings: Vec::new(),
+                on_screen: Vec::new(),
                 looks: Default::default(),
                 anchored: Vec::new(),
                 fills: Default::default(),
