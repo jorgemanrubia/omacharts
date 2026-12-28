@@ -86,8 +86,9 @@ and press **Copy to clipboard** or <kbd>Ctrl</kbd> + <kbd>Enter</kbd>. Then
 paste it to the agent. <kbd>Esc</kbd> puts the tool down.
 
 It copies your note and everything the open chartbook's charts hold over that
-time: settings, bars, indicator values, drawings and fills. The chart you
-dragged on is marked as the selected one. A chart with longer bars brings a
+time: settings, bars, indicator values, drawings and fills. Every drawing on
+screen goes too, with its text, even outside the time you dragged over. The
+chart you dragged on is marked as the selected one. A chart with longer bars brings a
 screenful of them, and one with shorter bars at most the newest 1000. Fills are
 included where the chart shows them. Your account and order settings are left
 out.
