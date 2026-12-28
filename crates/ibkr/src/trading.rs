@@ -55,6 +55,16 @@ const OTHERS: std::ops::Range<i32> = 7620..7630;
 
 const CONNECT: Duration = Duration::from_secs(5);
 const ANSWER: Duration = Duration::from_secs(10);
+/// Wait passively for unsolicited `openOrder`/`orderStatus` acks on newly
+/// placed orders before asking `OPEN_ORDERS` to reconcile any silent leg.
+#[cfg(not(any(test, feature = "fake")))]
+const PLACE_QUIET: Duration = Duration::from_secs(4);
+#[cfg(any(test, feature = "fake"))]
+const PLACE_QUIET: Duration = Duration::from_millis(150);
+#[cfg(not(any(test, feature = "fake")))]
+const PLACE_RECONCILE: Duration = Duration::from_secs(6);
+#[cfg(any(test, feature = "fake"))]
+const PLACE_RECONCILE: Duration = Duration::from_millis(250);
 const BACKOFF: Duration = Duration::from_millis(500);
 const BACKOFF_CAP: Duration = Duration::from_secs(5);
 /// How long the gateway may go on telling a position from before a fill.
@@ -951,19 +961,41 @@ impl Inner {
             result = result.and_then(|()| self.send_order(*number, &order.contract, &written(order, place, parent, transmit)));
         }
         let ids = result.and_then(|()| {
-            self.wait(ANSWER, |state| {
+            let answered = |state: &mut State| {
                 let answers: Vec<_> = numbers.iter().map(|number| state.answers.get(number).cloned().flatten()).collect();
                 if let Some(refused) = answers.iter().flatten().find_map(|answer| answer.as_ref().err()) {
                     return Some(Err(refused.clone()));
                 }
-                answers.into_iter().collect::<Option<Result<Vec<_>, _>>>()
-            })
-            .unwrap_or(Err(Error::Timeout))
+                if let Some(ok) = answers.into_iter().collect::<Option<Result<Vec<_>, _>>>() {
+                    return Some(ok);
+                }
+                client.is_closed().then_some(Err(Error::Closed))
+            };
+            if let Some(done) = self.wait(PLACE_QUIET, answered) {
+                return done;
+            }
+            // One or more legs went unanswered passively; ask IB for our open
+            // orders before giving up so a silently accepted child leg is
+            // reconciled instead of cancelling a live bracket.
+            client.send(OPEN_ORDERS, &Body::new())?;
+            self.wait(PLACE_RECONCILE, answered).unwrap_or(Err(Error::Timeout))
         });
-        // One leg alone is not what was asked for.
+        // One leg alone is not what was asked for. Skip legs already confirmed
+        // Filled so a timed-out bracket does not send meaningless cancels on
+        // an entry that already executed.
         if ids.is_err() && orders.len() > 1 {
+            let filled: HashSet<i64> = {
+                let state = lock(&self.state);
+                numbers
+                    .iter()
+                    .copied()
+                    .filter(|n| state.orders.values().any(|o| o.number == *n && o.stage == Stage::Filled))
+                    .collect()
+            };
             for number in &numbers {
-                let _ = client.send(CANCEL, &Body::new().int(1, *number));
+                if !filled.contains(number) {
+                    let _ = client.send(CANCEL, &Body::new().int(1, *number));
+                }
             }
         }
         lock(&self.state).answers.retain(|number, _| !numbers.contains(number));
@@ -1323,6 +1355,9 @@ impl State {
         let kind = OrderKind::of(text(8));
         let (limit, aux) = (double(9), double(10));
         let known = self.orders.get(&id);
+        if known.is_some_and(|k| k.stage == Stage::Filled) {
+            stage = Stage::Filled;
+        }
         let told = Order {
             id: id.to_string(),
             account: text(12).to_string(),
@@ -1359,12 +1394,17 @@ impl State {
         let (number, id) = (fields.get(1)?.int(), fields.get(6)?.int());
         let stage = Stage::of(fields.get(2)?.text())?;
         let order = self.orders.get_mut(&id)?;
-        // A refusal keeps the words it came with.
-        if !matches!((&order.stage, &stage), (Stage::Rejected(_), Stage::Rejected(_))) {
+        // A filled order is terminal; a late/raced cancel status must not
+        // regress it or shrink its filled count. A refusal keeps its words.
+        if order.stage != Stage::Filled && !matches!((&order.stage, &stage), (Stage::Rejected(_), Stage::Rejected(_))) {
             order.stage = stage.clone();
         }
-        order.filled = fields.get(3).and_then(|filled| filled.decimal()).unwrap_or(order.filled);
-        order.avg_fill_price = fields.get(5).and_then(|price| price.double()).filter(|price| *price != 0.0);
+        if let Some(filled) = fields.get(3).and_then(|filled| filled.decimal()) {
+            order.filled = order.filled.max(filled);
+        }
+        if let Some(price) = fields.get(5).and_then(|price| price.double()).filter(|price| *price != 0.0) {
+            order.avg_fill_price = Some(price);
+        }
         order.at = now();
         let ours = order.ours;
         self.answered(number, ours, id, &stage);
