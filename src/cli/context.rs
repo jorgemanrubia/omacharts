@@ -8,6 +8,8 @@
 //! the seconds. Nothing in it names an account: it is made to be pasted
 //! somewhere else.
 
+use std::collections::HashMap;
+
 use omacharts_engine::{Bar, Drawing, DrawingKind};
 use serde_json::{Map, Value, json};
 
@@ -31,6 +33,7 @@ and all on the chart's screen when this was made, wherever in time they are. `in
 The same drawing, by `id` and `symbol`, can be on several charts, unless its `scope` is local. Footprints and large orders are of the range alone. \
 `bars_left_out` counts the oldest bars of the range left out to keep this short; `in_range` still sums them up. \
 Where `newest_bar_included` is true the last bar may still be forming. `held` is the first and last bar the chart has loaded. \
+`layout` is how the charts are arranged, and a chart's `setup` what it is made of, as the app keeps it: they are for a program to build the same charts again and say nothing the rest does not. \
 `fills` and `trades` are null on a chart that does not show fills, which says nothing about whether there were any. \
 Bars are the real prices whatever the chart's style.";
 
@@ -70,6 +73,7 @@ pub fn gather(workspace: &Workspace, live: &dyn Live, ask: &Ask) -> Result<Strin
     }
     let mut selected = Value::Null;
     let mut rows = Vec::new();
+    let mut names = HashMap::new();
     // In the order they are laid out, which is what `pos:` counts.
     for (position, id) in charts::leaves(&book["layout"]).into_iter().enumerate() {
         let Some(pane) = charts::panes(book).iter().find(|pane| pane["id"].as_u64() == Some(u64::from(id))) else {
@@ -79,6 +83,7 @@ pub fn gather(workspace: &Workspace, live: &dyn Live, ask: &Ask) -> Result<Strin
         if id == ask.chart {
             selected = json!(name);
         }
+        names.insert(id, name.clone());
         let read = live.read_range(id, &over)?;
         rows.push(chart_json(&name, id == ask.chart, pane, &read, &over));
     }
@@ -98,9 +103,51 @@ pub fn gather(workspace: &Workspace, live: &dyn Live, ask: &Ask) -> Result<Strin
             "zone": zone.name(),
         },
         "chartbook": workspace.name_of(at),
+        "layout": arranged(&book["layout"], &names),
         "charts": rows,
     });
     Ok(out.to_string())
+}
+
+/// The layout with its charts by the names they go by here, and without
+/// those that are not. A split with one side left is that side.
+fn arranged(node: &Value, names: &HashMap<u32, String>) -> Value {
+    if let Some(id) = node["leaf"].as_u64() {
+        return names.get(&(id as u32)).map_or(Value::Null, |name| json!({"chart": name}));
+    }
+    let split = &node["split"];
+    if !split.is_object() {
+        return Value::Null;
+    }
+    match (arranged(&split["first"], names), arranged(&split["second"], names)) {
+        (Value::Null, only) | (only, Value::Null) => only,
+        (first, second) => json!({"split": {
+            "horizontal": split["horizontal"].as_bool().unwrap_or(true),
+            "ratio": split["ratio"].as_f64().unwrap_or(0.5),
+            "first": first,
+            "second": second,
+        }}),
+    }
+}
+
+/// What the chart is made of, whole, to build it again: its indicators, the
+/// `drawings` said of it and where it is scrolled to. A drawing carries the
+/// look it has, as the configurations it may follow are this install's own.
+fn setup(read: &RangeRead, drawings: &[&Drawing]) -> Value {
+    let drawings: Vec<Drawing> = drawings
+        .iter()
+        .map(|drawing| Drawing {
+            config: None,
+            style: Some(drawing.style(&read.looks).clone()),
+            origin: None,
+            ..(*drawing).clone()
+        })
+        .collect();
+    json!({
+        "indicators": read.indicators,
+        "drawings": drawings,
+        "screen": read.screen.map(|(from, to, low, high)| json!({"from": from, "to": to, "low": low, "high": high})),
+    })
 }
 
 fn chart_json(name: &str, selected: bool, pane: &Value, read: &RangeRead, over: &RangeAsk) -> Value {
@@ -121,11 +168,15 @@ fn chart_json(name: &str, selected: bool, pane: &Value, read: &RangeRead, over: 
     let all: Value = serde_json::from_str(&pane_json(pane)).unwrap_or_default();
     let settings: Map<String, Value> = SETTINGS.iter().map(|name| (name.to_string(), all[*name].clone())).collect();
     let fills_shown = settings.get("shows_fills") == Some(&json!(true));
-    let drawings: Vec<Value> = read
+    let drawn: Vec<(&Drawing, bool)> = read
         .drawings
         .iter()
         .map(|drawing| (drawing, read.on_screen.contains(&drawing.id)))
         .filter(|(drawing, on_screen)| *on_screen || reaches(drawing, from, to))
+        .collect();
+    let setup = setup(read, &drawn.iter().map(|(drawing, _)| *drawing).collect::<Vec<_>>());
+    let drawings: Vec<Value> = drawn
+        .into_iter()
         .map(|(drawing, on_screen)| {
             let mut out = drawing_json(drawing, &read.looks, zone);
             out["in_range"] = json!(reaches(drawing, over.from, over.to));
@@ -190,6 +241,7 @@ fn chart_json(name: &str, selected: bool, pane: &Value, read: &RangeRead, over: 
         "fills": fills_shown.then_some(fills),
         "trades": fills_shown.then_some(trips),
         "compared": compared,
+        "setup": setup,
     })
 }
 

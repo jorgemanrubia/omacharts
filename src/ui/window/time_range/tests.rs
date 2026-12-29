@@ -147,6 +147,36 @@ fn the_drawings_on_screen_go_with_the_range_with_their_words() {
     });
 }
 
+/// What each chart is made of goes too, whole enough to build it again: the
+/// arrangement, the indicators, and a drawing with the look it has here.
+#[test]
+fn the_charts_can_be_built_again_from_what_is_copied() {
+    crate::ui::on_gtk(|| {
+        let (window, near, _) = two_charts();
+        let (from, to) = five(&near);
+        let price = near.view.with_bars(|bars| bars[bars.len() - 18].close);
+        ran(&window, &format!("chart drawing add rect --chart pos:0 --from {from},{price} --to {to},{}", price + 5.0));
+        let near = || window.pane(window.layout.borrow().leaves()[0]);
+        assert!(settle(|| near().is_some_and(|pane| pane.view.drawings().len() == 1 && pane.view.bar_count() > 40)), "not drawn");
+        let out = ran(&window, &format!("chart context --chart pos:0 --from {from} --to {to}"));
+        let read: Value = serde_json::from_str(&out).expect("JSON");
+
+        let split = &read["layout"]["split"];
+        assert_eq!((&split["horizontal"], &split["first"], &split["second"]), (&json!(true), &json!({"chart": "pos:0"}), &json!({"chart": "pos:1"})));
+        assert!(split["ratio"].as_f64().is_some_and(|ratio| (0.0..1.0).contains(&ratio)));
+
+        let setup = &read["charts"][0]["setup"];
+        let view = &near().unwrap().view;
+        let indicators: Vec<omacharts_engine::Indicator> = serde_json::from_value(setup["indicators"].clone()).expect("indicators");
+        assert_eq!(indicators, view.with_indicators(|drawn| drawn.iter().map(|one| one.indicator.clone()).collect::<Vec<_>>()));
+        let drawings: Vec<omacharts_engine::Drawing> = serde_json::from_value(setup["drawings"].clone()).expect("drawings");
+        let own = &view.drawings()[0];
+        assert_eq!((drawings.len(), drawings[0].kind, drawings[0].from, drawings[0].to), (1, own.kind, own.from, own.to));
+        assert_eq!((drawings[0].config, drawings[0].style.as_ref()), (None, Some(own.style(&view.configurations()))));
+        assert!(setup["screen"].is_null() || setup["screen"]["from"].as_i64() < setup["screen"]["to"].as_i64());
+    });
+}
+
 /// Days chosen on a daily chart: the five-minute chart beside it gives the
 /// newest of what it has there, and says how much it left out.
 #[test]

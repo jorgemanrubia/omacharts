@@ -1725,10 +1725,11 @@ chart has not got exits `3`.
 JSON object, with or without `--json`, the same the time range tool
 (Ctrl+Shift+C) copies: `{type: "omacharts.time-range", version, app_version,
 about, note, selected, range: {from, to, from_when, to_when, zone},
-chartbook, charts: [...]}`. There is an entry in `charts` for every chart of
+chartbook, layout, charts: [...]}`. There is an entry in `charts` for every chart of
 the open chartbook, in `pos:` order: `{chart, selected, symbol, resolution,
 zone, tick_size, settings, held, context, in_range, bars_left_out,
-newest_bar_included, fields, bars, indicators, drawings, fills, trades, compared}`. `bars` are rows
+newest_bar_included, fields, bars, indicators, drawings, fills, trades, compared,
+setup}`. `bars` are rows
 in the order of `fields`, a bar counting when any of it is in the range.
 `context` is true for a chart with longer bars than the selected one: it
 gives the bars on its screen (50 to 300), or as many leading up to the range
@@ -1742,7 +1743,12 @@ they are. Each adds `in_range`, whether it reaches into the range itself, and
 anything of the account, the login or how it trades. `fills` and `trades` are
 null on a chart that does not show fills. A chart gives at most the newest
 1000 bars of the range (a footprint 200) and counts the others in
-`bars_left_out`; `in_range` sums them up all the same. `version` goes up when a field changes
+`bars_left_out`; `in_range` sums them up all the same. For a program that
+builds the same charts again, `layout` is how they are arranged, `{chart:
+"pos:0"}` or `{split: {horizontal, ratio, first, second}}`, and each chart's
+`setup` is `{indicators, drawings, screen}`: both lists whole, as the app
+keeps them, a drawing with the look it has rather than the number of a
+configuration, and `screen` the times and prices in view. `version` goes up when a field changes
 its meaning. No bars of the selected chart in the range exits `3`.
 
 `chart stream` takes the same `--indicator`, `--id`, `--footprint` and

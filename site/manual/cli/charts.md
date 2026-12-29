@@ -227,7 +227,10 @@ them the stretch falls in. A chart gives at most the newest 1000 bars of the
 stretch, a footprint 200, and `bars_left_out` counts the rest. A footprint and
 large orders cover the stretch alone. `drawings` also has every drawing on the
 chart's screen, inside the stretch or not, with its words in `text`; each says
-whether it is `in_range` and `on_screen`. The `about` field explains the rest to the agent.
+whether it is `in_range` and `on_screen`. `layout` says how the charts are
+arranged, and each chart's `setup` has its indicators and drawings as the app
+keeps them and what it had in view, so a program can build the same charts
+again. The `about` field explains the rest to the agent.
 
 Without a window it exits `6`, and `3` when the selected chart has no bars
 there.
