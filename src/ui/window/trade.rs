@@ -4351,6 +4351,7 @@ pub(super) mod tests {
     fn a_chart_on_a_sierra_account_is_drawn_from_sierras_files() {
         use omacharts_engine::providers::sierra::setup;
         crate::ui::on_gtk(|| {
+            let _turn = crate::feeds::turns::take();
             let store = Rc::new(Store::memory().expect("a store"));
             crate::features::set(&store, crate::features::Feature::Sierra, true);
             crate::features::adopt(&store);
@@ -4398,7 +4399,8 @@ pub(super) mod tests {
 
     /// A Sierra Chart folder with daily bars of ES and nothing of MES, set
     /// up as the Sierra Chart feed of `store`. Removed when dropped.
-    struct SierraFolder(std::path::PathBuf);
+    /// While it is there, nothing else tells the process of another.
+    struct SierraFolder(std::path::PathBuf, #[allow(dead_code)] crate::feeds::turns::Turn);
 
     impl SierraFolder {
         fn set_up(store: &Store, name: &str) -> SierraFolder {
@@ -4410,6 +4412,7 @@ pub(super) mod tests {
         /// The folder alone, with ES's files or with nothing in its data
         /// folder at all, not yet set up as anything.
         fn written(name: &str, with_es: bool) -> SierraFolder {
+            let turn = crate::feeds::turns::take();
             let root = std::env::temp_dir().join(format!("omacharts-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&root);
             std::fs::create_dir_all(root.join("Data")).unwrap();
@@ -4421,7 +4424,7 @@ pub(super) mod tests {
                 std::fs::write(root.join("Data").join("ESZ26_FUT_CME.dly"), days).unwrap();
                 std::fs::write(root.join("Data").join("ESZ26_FUT_CME.scid"), scid_of_es()).unwrap();
             }
-            SierraFolder(root)
+            SierraFolder(root, turn)
         }
 
         /// Set this folder up as the Sierra Chart feed of `store`, as its
