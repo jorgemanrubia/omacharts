@@ -8356,6 +8356,8 @@ fn provider_setup(store: &Store, m: &clap::ArgMatches, as_json: bool) -> Result<
             Fault::new(super::EXIT_ERROR, format!("{} was not found on this machine; say where it is", feed.label))
         })?;
     }
+    #[cfg(test)]
+    let _turn = crate::feeds::turns::take();
     // Tried before it is kept: a value that cannot work goes back to what
     // was there.
     setup.remember(saved.clone());
@@ -9764,6 +9766,7 @@ mod tests {
     /// that is is kept, added to the feeds, and listed as set up.
     #[test]
     fn a_feed_set_up_from_a_terminal_is_kept_and_added() {
+        let _turn = crate::feeds::turns::take();
         let store = Store::memory().unwrap();
         assert_eq!(run("provider setup sierra port=11099", &store).code, crate::cli::EXIT_NOT_FOUND, "behind its flag");
         crate::features::force(crate::features::Feature::Sierra, true);
@@ -9791,6 +9794,7 @@ mod tests {
     /// usual port; a value replaces its own alone.
     #[test]
     fn interactive_brokers_is_set_up_from_a_terminal() {
+        let _turn = crate::feeds::turns::take();
         let store = Store::memory().unwrap();
         let kept = run("provider setup ibkr", &store);
         assert_eq!(kept.code, 0, "{}", kept.err);

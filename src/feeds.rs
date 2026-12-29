@@ -213,6 +213,8 @@ pub fn setup_of(store: &Store, id: &str) -> providers::Saved {
 
 /// Keep `saved` as what `feed` is set up with, and tell the feed.
 pub fn set_up(store: &Store, feed: &'static Listed, saved: providers::Saved) {
+    #[cfg(test)]
+    let _turn = turns::take();
     let mut all = setups(store);
     all.insert(feed.id.to_string(), saved.clone());
     store.set_setting(SETUPS, &serde_json::to_string(&all).unwrap_or_default());
@@ -265,6 +267,8 @@ pub fn identify() {
 /// A feed whose setup the app keeps itself, in [`SETUPS`], is handed that
 /// the same way, so that every feed learns what was saved for it from here.
 pub fn remember_logins(store: &Store) {
+    #[cfg(test)]
+    let _turn = turns::take();
     let logins = crate::trading::logins(store);
     let legacy = crate::trading::legacy_login_id(store, &logins);
     for kind in providers::kinds().filter(|kind| kind.per_login()) {
@@ -315,6 +319,8 @@ pub fn signs_in_from(key: &str) -> bool {
 ///
 /// A feed whose setup the app keeps forgets it.
 pub fn forget_login(store: &Store, id: &str) {
+    #[cfg(test)]
+    let _turn = turns::take();
     if let Some(feed) = providers::listed(id).filter(|feed| kept_here(feed)) {
         let mut all = setups(store);
         if all.remove(feed.id).is_some() {
@@ -565,6 +571,47 @@ pub fn stored(store: &Store) -> &'static Listed {
         .unwrap_or_else(|| providers::listed(providers::DEFAULT).expect("the default is listed"))
 }
 
+/// Turns at what the process has been told of its feeds.
+///
+/// What a feed is set up with is the process's, one for the app that runs in
+/// it. A test build runs many apps at once, and any of them reading its
+/// feeds tells the process its own setup, over another's. Whatever tells it
+/// anything takes a turn, and a test that then reads it back, from this
+/// thread or from a stream's, keeps its turn for as long as it does.
+#[cfg(test)]
+pub(crate) mod turns {
+    use std::marker::PhantomData;
+    use std::sync::{Condvar, Mutex};
+    use std::thread::{self, ThreadId};
+
+    /// Whose turn it is, and how many times over: one taken within another
+    /// is the same one.
+    static HELD: Mutex<Option<(ThreadId, usize)>> = Mutex::new(None);
+    static OVER: Condvar = Condvar::new();
+
+    /// A turn, until it is dropped, on the thread that took it.
+    pub(crate) struct Turn(PhantomData<*const ()>);
+
+    pub(crate) fn take() -> Turn {
+        let me = thread::current().id();
+        let held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+        let theirs = |held: &mut Option<(ThreadId, usize)>| held.is_some_and(|(owner, _)| owner != me);
+        let mut held = OVER.wait_while(held, theirs).unwrap_or_else(|e| e.into_inner());
+        held.get_or_insert((me, 0)).1 += 1;
+        Turn(PhantomData)
+    }
+
+    impl Drop for Turn {
+        fn drop(&mut self) {
+            let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+            *held = held.and_then(|(owner, times)| (times > 1).then_some((owner, times - 1)));
+            if held.is_none() {
+                OVER.notify_all();
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -724,6 +771,7 @@ pub(crate) mod tests {
     /// already is left as it was.
     #[test]
     fn a_sierra_service_brings_its_feed_set_up_from_the_login() {
+        let _turn = turns::take();
         use crate::trading::{self, fake::Kept, Typed};
         use omacharts_engine::providers::sierra::setup;
         crate::features::force(crate::features::Feature::Sierra, true);
@@ -779,6 +827,7 @@ pub(crate) mod tests {
     /// of it, is drawn from its files rather than Yahoo's.
     #[test]
     fn a_sierra_feed_with_a_sierra_service_serves_what_its_folder_holds() {
+        let _turn = turns::take();
         use crate::trading::{self, fake::Kept, Typed};
         use omacharts_engine::providers::sierra::setup;
         crate::features::force(crate::features::Feature::Sierra, true);
