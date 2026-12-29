@@ -340,6 +340,10 @@ pub struct RangeRead {
     pub values: ValuesRead,
     /// Each indicator's settings, by its id.
     pub settings: Vec<(u32, Value)>,
+    /// Each indicator whole, as the chart keeps it.
+    pub indicators: Vec<omacharts_engine::Indicator>,
+    /// Where it is scrolled to: from, to, and the lowest and highest price.
+    pub screen: Option<(i64, i64, f64, f64)>,
     pub drawings: Vec<omacharts_engine::Drawing>,
     /// Those the chart shows where it is scrolled to now, by id.
     pub on_screen: Vec<i64>,

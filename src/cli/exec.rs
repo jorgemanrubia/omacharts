@@ -10977,6 +10977,8 @@ mod tests {
                     levels: None,
                 },
                 settings: Vec::new(),
+                indicators: Vec::new(),
+                screen: None,
                 drawings: Vec::new(),
                 on_screen: Vec::new(),
                 looks: Default::default(),

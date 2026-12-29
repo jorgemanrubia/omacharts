@@ -742,6 +742,8 @@ impl Window {
             tick: view.tick(),
             values: self.read_values(chart, &reading::ValuesAsk { pick: Some(pick), ..Default::default() })?,
             settings,
+            indicators: view.with_indicators(|drawn| drawn.iter().map(|one| one.indicator.clone()).collect()),
+            screen: view.view_span(),
             drawings,
             on_screen: view.drawings_on_screen(),
             looks: view.configurations(),
