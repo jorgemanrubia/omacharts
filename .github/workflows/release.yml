@@ -151,8 +151,9 @@ jobs:
             # install only these and the versions of what they depend on:
             # the build needs nothing else to be current. The libraries GTK builds on
             # are named because its headers want newer ones than its package
-            # says it depends on.
-            tools="binutils debugedit fakeroot file gcc make pkgconf git rust
+            # says it depends on. gcc-libs is one of the PKGBUILD depends,
+            # and gcc no longer brings it in.
+            tools="binutils debugedit fakeroot file gcc gcc-libs make pkgconf git rust
               gtk4 libadwaita glib2 pango cairo harfbuzz gdk-pixbuf2 graphene"
             pacman -Syu --noconfirm --needed $tools ||
               pacman -S --noconfirm --needed $tools
