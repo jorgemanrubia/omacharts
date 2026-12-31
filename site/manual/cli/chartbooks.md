@@ -19,12 +19,12 @@ names.
 |---|---|
 | `chartbook list` | Every chartbook, its number of charts and its watchlist; `*` marks the open one. `--json` adds `sidebar`, whether it shows the sidebar. |
 | `chartbook show [BOOK]` | One chartbook's charts: id, symbol, resolution, bar style and whether it is linked; `*` marks the focused chart. Default: the open one. |
-| `chartbook create NAME` | A chartbook with one chart, showing the default watchlist. Its chart is linked and shows the window's symbol; given a `--symbol` the window is not on, it starts unlinked instead ([Linking](/manual/cli/linking/)). `--symbol SYMBOL` (default `SPY`), `--template TEMPLATE` ([Chartbook templates](/manual/cli/chartbook-templates/)), `--switch` to open it. Give it another list with `chartbook watchlist`. |
+| `chartbook create NAME` | A chartbook with one chart, showing the default watchlist. Its chart is linked and shows the desk's symbol; given a `--symbol` the window is not on, it starts unlinked instead ([Linking](/manual/cli/linking/)). `--symbol SYMBOL` (default `SPY`), `--template TEMPLATE` ([Chartbook templates](/manual/cli/chartbook-templates/)), `--switch` to open it. Give it another list with `chartbook watchlist`. |
 | `chartbook rename BOOK NAME` | Renames it. |
 | `chartbook delete BOOK` | Removes it and its charts. The only chartbook is refused, exit `5`. |
 | `chartbook switch BOOK` | Opens it. |
 | `chartbook watchlist BOOK LIST` | Gives it a watchlist. A list another chartbook shows is refused, exit `5`, naming the book. |
-| `chartbook link on\|off [BOOK]` | Links every chart in it to the window's symbol, or unlinks them all ([Linking](/manual/cli/linking/#every-chart-in-a-chartbook-or-in-the-window)). Default: the open one. |
+| `chartbook link on\|off [BOOK]` | Links every chart in it to the desk's symbol, or unlinks them all ([Linking](/manual/cli/linking/#every-chart-in-a-chartbook-or-in-the-window)). Default: the open one. |
 | `chartbook duplicate [BOOK]` | Copies it beside itself. `--name NAME` (default: the name and *copy*), `--switch` to open the copy. Default: the open one. |
 
 <!-- TODO(manual): `chartbook create … --watchlist LIST` is in the surface

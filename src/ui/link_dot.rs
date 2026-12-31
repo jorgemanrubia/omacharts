@@ -11,7 +11,7 @@ use std::rc::Rc;
 use gtk::prelude::*;
 
 /// What a chart's chain says while it is linked, and while it is not.
-pub const LINKED_TIP: &str = "Linked to the window's symbol · click to unlink";
+pub const LINKED_TIP: &str = "Linked to the desk's symbol · click to unlink";
 pub const UNLINKED_TIP: &str = "Unlinked: keeps its own symbol · click to link";
 
 /// A chart's chain, on a button that toggles it.

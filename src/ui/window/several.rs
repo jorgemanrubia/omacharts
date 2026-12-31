@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 
 use super::{Window, SHOW_DRAWING_TOOLS, SHOW_WATCHLIST};
 use crate::ui::shortcuts;
+use crate::desks::fresh_names;
 use crate::windows::{self, Id};
 
 /// The Windows submenu's heading in the main menu.
@@ -26,9 +27,9 @@ impl Window {
     }
 
     /// What the window is called: the title somebody gave it, or else its
-    /// [`symbol_title`](Self::symbol_title).
+    /// desk's name, or else its [`symbol_title`](Self::symbol_title).
     pub fn title(&self) -> String {
-        self.custom_title.borrow().clone().unwrap_or_else(|| self.symbol_title())
+        self.custom_title.borrow().clone().unwrap_or_else(|| self.desk_title())
     }
 
     /// Whether the window was given a title of its own.
@@ -64,6 +65,7 @@ impl Window {
     /// window rules read it, and in every Windows submenu, when it changed.
     /// Cheap enough to ask after anything that may have moved it.
     pub(super) fn retitle(&self) {
+        self.retitle_desk();
         let title = self.title();
         if self.window.title().as_deref() != Some(title.as_str()) {
             self.window.set_title(Some(&title));
@@ -89,7 +91,7 @@ impl Window {
     pub fn ask_window_title(self: &Rc<Self>) {
         let current = self.custom_title.borrow().clone().unwrap_or_default();
         let this = Rc::downgrade(self);
-        crate::ui::preferences::ask_window_title(&self.window, &current, &self.symbol_title(), move |chosen| {
+        crate::ui::preferences::ask_own_title(&self.window, "Rename window", &current, &self.desk_title(), move |chosen| {
             if let Some(this) = this.upgrade() {
                 this.rename(Some(&chosen));
             }
@@ -191,6 +193,10 @@ impl Window {
                 window.adopt_trading();
             }
         }
+        // And so do the desks not on screen, this window's too.
+        if let Some(was) = self.store.setting(crate::trading::DEFAULT_ACCOUNT).filter(|was| was != account) {
+            windows::keep_parked_account(&self.store, &was);
+        }
         crate::trading::set_default_account(&self.store, account);
         self.trades_with.replace(None);
         self.save_workspace_quietly();
@@ -212,8 +218,12 @@ impl Window {
         let id = self.shared.new_window_id();
         entry["id"] = json!(id);
         windows::set_custom_title(&mut entry, None);
-        // Each chart its own name among the drawings, as a copied chart is.
+        // Each chart its own name among the drawings, as a copied chart is,
+        // in every desk.
         fresh_names(&mut entry["workspace"]);
+        for desk in crate::desks::parked_mut(&mut entry) {
+            fresh_names(&mut desk["workspace"]);
+        }
         let mut all = windows::entries(&self.store);
         all.push(entry);
         windows::save_entries(&self.store, &all);
@@ -321,25 +331,6 @@ impl Window {
             }
         });
         self.window.add_action(&raise);
-    }
-}
-
-/// Give every chart of a copied arrangement a name of its own among the
-/// drawings: two charts answering to one name means a switch on either
-/// takes back what both drew. See `cli::charts::copy_pane`.
-fn fresh_names(workspace: &mut Value) {
-    let books: Vec<&mut Value> = match workspace.get("books").is_some() {
-        true => match workspace["books"].as_array_mut() {
-            Some(books) => books.iter_mut().collect(),
-            None => Vec::new(),
-        },
-        false => vec![workspace],
-    };
-    for book in books {
-        let Some(panes) = book.get_mut("panes").and_then(Value::as_array_mut) else { continue };
-        for pane in panes.iter_mut() {
-            pane["drawing_uid"] = json!(glib::uuid_string_random().to_string());
-        }
     }
 }
 

@@ -152,7 +152,7 @@ chart 55: resolution 1W
 ## `status show`
 
 `status show` prints the open chartbook and its charts, with `*` on the
-focused one. A line names the window's symbol, and each chart's line gives
+focused one. A line names the desk's symbol, and each chart's line gives
 its position, symbol, resolution and whether it is `linked` or
 `unlinked`.
 
@@ -183,7 +183,7 @@ sidebar on, drawing tools off
 
 The second line says whether the sidebar and the drawing tools are out ([Showing and hiding the sidebars](/manual/cli/showing-and-hiding-the-sidebars/)).
 
-`--json` adds the window's symbol (`windowSymbol`), every chart's settings
+`--json` adds the desk's symbol (`windowSymbol`), every chart's settings
 (style, colouring, session, scales, whether it is linked, whether it shows and sends drawings, indicators and chart template),
 `sidebar` and `drawingTools`, and `windowOpen`, which says whether you are
 reading the window or the stored data.
@@ -345,6 +345,7 @@ codes](#exit-codes).
 | `chartbook` | Chartbooks | [Chartbooks](/manual/cli/chartbooks/); `chartbook template` under [Chartbook templates](/manual/cli/chartbook-templates/); `chartbook sidebar` under [Showing and hiding the sidebars](/manual/cli/showing-and-hiding-the-sidebars/); `chartbook screenshot` under [Screenshots](/manual/cli/screenshots/) |
 | `chart` | The charts in a chartbook | [Charts](/manual/cli/charts/) (`set`, `range`), [Indicators](/manual/cli/indicators/), [Drawings](/manual/cli/drawings/), [Measure](/manual/cli/drawings/measure/), [Zoom](/manual/cli/drawings/zoom/), [Arranging charts](/manual/cli/arranging-charts/) (`list`, `split`, `close`, `focus`), [Linking](/manual/cli/linking/), [Sharing the crosshair](/manual/cli/sharing-the-crosshair/) (`crosshair`), [Showing and hiding the sidebars](/manual/cli/showing-and-hiding-the-sidebars/) (`drawing-tools`), [Screenshots](/manual/cli/screenshots/) |
 | `template` | Chart templates | [Chart templates](/manual/cli/chart-templates/) |
+| `desks` | The desks of a window: listing, opening, showing, renaming, ordering and closing them | [Desks](/manual/cli/desks/) |
 | `windows` | The windows: listing, opening, closing and raising them, each one's symbol and the charts linked to it | [Windows](/manual/cli/windows/), [Linking](/manual/cli/linking/) |
 | `provider` | The data feed, and signing in to one | [Market data](/manual/cli/market-data/) |
 | `trading` | Trading logins, accounts, positions and orders | [Trading](/manual/cli/trading/) |

@@ -64,10 +64,27 @@ which you meant with `id:N`:
 omacharts watchlist show id:3
 ```
 
+## Windows, desks, chartbooks and charts
+
+A window is a collection of desks, a desk a collection of chartbooks, and a
+chartbook a collection of charts, its panes:
+
+```
+Window                      on screen, beside your other windows
+└── Desk                    a tab along the top        one shown at a time
+    └── Chartbook           a tab along the bottom     one shown at a time
+        └── Chart           a pane of the chartbook    all shown together
+```
+
+A command that acts on a chart or a chartbook acts on what is on screen in the
+window used last: `--window` picks another window, `desks show` another desk,
+`chartbook switch` another chartbook and `--chart` another chart.
+
 ## Windows
 
-Omacharts can have several windows open, each with its own chartbooks,
-sidebar, drawing tools and trading panel. A command that acts on the chart
+Omacharts can have several windows open. A window is a collection of
+[desks](#desks), and a desk a collection of chartbooks with its own sidebar,
+drawing tools and trading panel. A command that acts on the chart
 or chartbook you are looking at acts on the window you used last. `--window`
 names another, by its title or its id, and goes anywhere on the line:
 
@@ -105,15 +122,46 @@ one of its own with **Rename window…** or `windows rename`.
 |---|---|
 | `windows list` | Every window: its id, its title, which is its symbol unless it was given one, how many of its charts are linked, the chartbook it shows, the data feeds it charts from and the account it trades in. `--json` gives `custom`, true for a title it was given, `symbol`, `suffix`, `linked`, `charts`, `chartbook`, `feeds`, `account`, `lastUsed` and `open`. `omacharts windows` alone is the same. |
 | `windows new` | Opens a copy of the window used last, or of the one `--window` names, as **New window** does. Needs a window open. |
-| `windows symbol SYMBOL [SUFFIX]` | Sets the window's symbol, as a click in its sidebar does: every linked chart in the window shows it. |
+| `windows symbol SYMBOL [SUFFIX]` | Sets the desk's symbol, as a click in its sidebar does: every linked chart in the window shows it. |
 | `windows rename [TITLE]` | Gives the window used last, or the one `--window` names, a title of its own, as **Rename window…** does. An empty or missing title takes it away, and the symbol names the window again. Works with no window open too. |
-| `windows link on\|off` | Links every chart in every chartbook of the window, or unlinks them, as **Link all charts** and **Unlink all charts** in the Windows menu do. |
+| `windows link on\|off` | Links every chart in every chartbook of the desk, or unlinks them, as **Link all charts** and **Unlink all charts** in the Windows menu do. |
 | `windows close WINDOW` | Closes the window and forgets it, as **Close window** does. The last window open is closed as a quit, and opens again next launch. With none open, forgets it from the next launch, unless it is the only one. |
 | `windows focus WINDOW` | Raises the window, which makes it the one used last. Needs a window open. |
 
 A copy has the same chartbooks, symbols, sidebar, feeds and trading account,
 the same window symbol and the same charts linked. From then on it moves on
 its own: setting its symbol never touches the original.
+
+## Desks
+
+A window is a collection of desks, tabs along its top once there are two. A
+desk is a collection of chartbooks with its own symbol, sidebar, drawing
+tools, Trading panel, data feeds and trading account. One is on screen at a
+time, and every other command acts on
+that one: `desks show` first to reach another. A desk is named by its name,
+which is its symbol unless it was given one, or by its id. `--window` picks
+the window.
+
+| Command | Does |
+|---|---|
+| `desks list` | Every desk of the window, in the order of the tabs: its id, its name, its symbol and how many chartbooks it has. `*` marks the one on screen. `--json` gives `id`, `title`, `custom`, true for a name of its own, `symbol`, `suffix`, `chartbooks` and `shown`. `omacharts desks` alone is the same. |
+| `desks new [NAME]` | Copies the desk on screen into a new one beside it and shows it, as **New desk** does. |
+| `desks show DESK` | Puts a desk on screen, as a click on its tab does. |
+| `desks rename DESK [NAME]` | Gives a desk a name. An empty or missing name goes back to its symbol. |
+| `desks move DESK POSITION` | Puts a desk at another place in the row, `1` being the first tab. |
+| `desks close DESK` | Closes a desk and forgets its chartbooks, without asking. The only desk of a window is refused with exit `5`. |
+
+```
+$ omacharts desks new Metals
+opened desk 2 "Metals", a copy of "ES"
+  [exit 0]
+$ omacharts desks
+    1  ES      ES       2 chartbooks
+*   2  Metals  ES       2 chartbooks
+  [exit 0]
+```
+
+With no window open they change what the next launch opens on.
 
 ## Worked example: fine-tuning the chart in front of you
 
@@ -437,13 +485,13 @@ omacharts chart indicator set session_times --add-range custom --name London --f
 
 ## Linking
 
-Each window has one symbol, and every chart is **linked** or **unlinked**.
-Every linked chart in a window shows the window's symbol, in every chartbook
+Each desk has one symbol, and every chart is **linked** or **unlinked**.
+Every linked chart in a window shows the desk's symbol, in every chartbook
 of that window, the ones not on screen too. The window's title is its
 symbol. An unlinked chart changes only when somebody changes that chart. No
-window's symbol ever reaches another window.
+desk's symbol ever reaches another desk.
 
-Setting the window's symbol moves every linked chart in it: a click in any
+Setting the desk's symbol moves every linked chart in it: a click in any
 sidebar of the window, the symbol search or a symbol typed on a linked
 chart, ↑ and ↓ walking the watchlist from a linked chart, `omacharts SYMBOL`,
 `windows symbol`, or `chart set --symbol` on a linked chart. The
@@ -472,7 +520,7 @@ chart 3: linked, now showing NVDA
 
 `chart list` has a column saying `linked` or `unlinked`; `--json` gives
 `"linked": true` or `false`, and `status show` says it beside each chart and
-names the window's symbol (`windowSymbol` in `--json`).
+names the desk's symbol (`windowSymbol` in `--json`).
 
 ```
 $ omacharts chart list
@@ -486,7 +534,7 @@ In the window, a chart's top-right corner shows an infinity sign while the
 pointer is over the chart: bright when linked, very dim when unlinked.
 Clicking it links or unlinks the chart, as does the chart menu's **Linked**
 and Ctrl+L. The sidebar has none: every sidebar of a
-window sets the window's symbol.
+window sets the desk's symbol.
 
 ### Every chart at once
 
@@ -501,12 +549,12 @@ linked every chart in "Chips", showing the window's MU
   [exit 0]
 ```
 
-`windows link on|off` does the same for every chartbook of the window, as
+`windows link on|off` does the same for every chartbook of the desk, as
 **Link all charts** and **Unlink all charts** in the Windows menu do.
 
 ### New charts
 
-A new chart is linked and shows the window's symbol: a split, a new
+A new chart is linked and shows the desk's symbol: a split, a new
 chartbook's chart, a chart a chartbook template adds.
 
 ```
@@ -539,10 +587,10 @@ no list is still set, if the inventory knows it.
 
 The first launch of this version turns each chart's old link into linked or
 unlinked: Follow, and any numbered group or Watchlist, is linked; Focus,
-Pinned and unlinked are not. Each window's symbol starts as the focused
+Pinned and unlinked are not. Each desk's symbol starts as the focused
 chart's in the chartbook showing, if that chart is linked, else the first
 linked chart's, else the focused chart's. Every linked chart then shows the
-window's symbol, in every chartbook, and the Log says how many moved.
+desk's symbol, in every chartbook, and the Log says how many moved.
 
 ## The crosshair across charts of one symbol
 
@@ -908,7 +956,7 @@ window, and for each chart its resolution and its chart template, or its own
 indicators when it has none. The symbols are not in it. A chartbook keeps its
 own symbols and which charts are linked, and taking a template gives them to
 the charts by where they sit. A chart the template adds is a copy of the
-focused one, and is linked, on the window's symbol, as any new chart is. A
+focused one, and is linked, on the desk's symbol, as any new chart is. A
 change to a template reaches the chartbooks on it in every window. A
 template saved before resolutions were part of one leaves each chart's own.
 
@@ -2222,6 +2270,7 @@ with no confirmation. Nothing here guards an order that was dictated.
 | `chartbook` | saved arrangements of charts |
 | `chart` | the charts inside a chartbook |
 | `template` | chart templates: named sets of indicators that charts share |
+| `desks` | the desks of a window: listing, opening, showing, renaming, ordering and closing them |
 | `windows` | the windows: listing, opening, closing and raising them, each one's symbol and the charts linked to it |
 | `provider` | the data feed, and signing in to one that needs it |
 | `trading` | trading logins, accounts, positions and orders (experimental) |

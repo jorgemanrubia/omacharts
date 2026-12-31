@@ -32,7 +32,7 @@ crop: none (resized to 2000 wide)
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>H</kbd> | **Split horizontally**. A copy of the focused chart appears to its right |
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>V</kbd> | **Split vertically**. A copy of the focused chart appears below it |
 
-Both are in the [chart menu](/manual/charts/#the-chart-menu) too. The copy has the same settings and takes the focus. It is linked and shows the window's symbol ([New charts and new chartbooks](/manual/watchlists/#new-charts-and-new-chartbooks)). Splitting a maximised chart restores it first.
+Both are in the [chart menu](/manual/charts/#the-chart-menu) too. The copy has the same settings and takes the focus. It is linked and shows the desk's symbol ([New charts and new chartbooks](/manual/watchlists/#new-charts-and-new-chartbooks)). Splitting a maximised chart restores it first.
 
 ## Closing a chart
 
@@ -49,7 +49,7 @@ While a chart is maximised, the chart the focus reaches takes the window. See [T
 
 ## Resizing
 
-Drag the divider between two charts, or hold <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + an arrow to grow the focused chart in that direction a little at a time. A divider stops short of either end. The key does nothing with a single chart, when no divider runs in that direction, or while a chart is maximised. In the sidebar, <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>↑</kbd> <kbd>↓</kbd> switch watchlists instead ([Watchlists](/manual/watchlists/)).
+Drag the divider between two charts, or hold <kbd>Alt</kbd> + <kbd>Shift</kbd> + an arrow to grow the focused chart in that direction a little at a time. A divider stops short of either end. The key does nothing with a single chart, when no divider runs in that direction, or while a chart is maximised. With a drawing that has a label selected, the keys move the label instead ([Drawings](/manual/drawings/)).
 
 Divider positions are saved with the chartbook, as are the heights of indicator strips dragged within a chart ([Indicators](/manual/indicators/)).
 

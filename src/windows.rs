@@ -17,6 +17,9 @@
 //! [`crate::links`]), and it is the window's title unless the window was
 //! given one of its own.
 //!
+//! A window with several desks keeps the ones not on screen in its entry
+//! too: see [`crate::desks`].
+//!
 //! Edited as [`serde_json::Value`], by the window and by the command line
 //! alike, for the reason `crate::cli::charts` gives: a field this build does
 //! not know about is somebody's, and must not be dropped by being read.
@@ -226,16 +229,17 @@ pub fn set_custom_title(entry: &mut Value, title: Option<&str>) {
     }
 }
 
-/// What a window is called: the title somebody gave it, or else its
-/// symbol as a chart's header writes it, or with no chart in it linked, its
-/// focused chart's.
+/// What a window is called: the title somebody gave it, or else the name
+/// of the desk on screen when that was given one, or else its symbol as a
+/// chart's header writes it, or with no chart in it linked, its focused
+/// chart's.
 pub fn title(entry: &Value) -> String {
-    custom_title(entry).unwrap_or_else(|| symbol_title(entry))
+    custom_title(entry).or_else(|| crate::desks::name(entry)).unwrap_or_else(|| symbol_title(entry))
 }
 
 /// What a window with no title of its own is called: its symbol, or with
 /// no chart in it linked, its focused chart's.
-fn symbol_title(entry: &Value) -> String {
+pub fn symbol_title(entry: &Value) -> String {
     // As the open window titles itself: with nothing linked, the focused
     // chart's symbol.
     let workspace = &entry["workspace"];
@@ -302,8 +306,9 @@ pub fn flag(store: &Store, entry: Option<&Value>, key: &str, default: bool) -> b
 }
 
 /// Window `id` charts from the feed order now stored, which was chosen for
-/// it, and every other window that followed the order keeps `was`, the one
-/// it charted from: a window's feeds change only in that window.
+/// the desk it shows, and every other window and desk that followed the
+/// order keeps `was`, the one it charted from: a window's feeds change only
+/// in that window.
 pub fn follow_stored_feeds(store: &Store, id: Id, was: &[String]) {
     let mut all = entries(store);
     if all.is_empty() {
@@ -318,6 +323,33 @@ pub fn follow_stored_feeds(store: &Store, id: Id, was: &[String]) {
         }
     }
     save_entries(store, &all);
+    if moved {
+        keep_parked_feeds(store, was);
+    }
+}
+
+/// Every desk not on screen that followed the stored feed order keeps
+/// `was`, the one it charted from.
+pub fn keep_parked_feeds(store: &Store, was: &[String]) {
+    crate::desks::change_parked(store, |desk| {
+        let follows = desk.get("feeds").is_none_or(Value::is_null);
+        if follows {
+            desk["feeds"] = json!(was);
+        }
+        follows
+    });
+}
+
+/// Every desk not on screen that traded in the default account keeps `was`,
+/// the one that was it.
+pub fn keep_parked_account(store: &Store, was: &str) {
+    crate::desks::change_parked(store, |desk| {
+        let follows = desk.get("trades_with").is_none_or(Value::is_null);
+        if follows {
+            desk["trades_with"] = json!(was);
+        }
+        follows
+    });
 }
 
 /// Window `id` trades in `account`, by its key, which is the default for new
@@ -335,6 +367,9 @@ pub fn choose_account(store: &Store, id: Id, account: &str) {
     }
     if !all.is_empty() {
         save_entries(store, &all);
+    }
+    if let Some(was) = was.as_deref().filter(|was| *was != account) {
+        keep_parked_account(store, was);
     }
     crate::trading::set_default_account(store, account);
 }
@@ -429,6 +464,31 @@ mod tests {
         set_custom_title(&mut entry, Some("Metals"));
         set_custom_title(&mut entry, None);
         assert!(entry.get("title").is_none());
+    }
+
+    /// A feed or an account chosen in the desk on screen is that desk's:
+    /// one parked keeps what it had, in this window and in the others.
+    #[test]
+    fn what_a_desk_chooses_leaves_the_parked_ones_alone() {
+        let store = store();
+        crate::trading::set_default_account(&store, "a/1");
+        for id in [1, 2] {
+            update(&store, id, |entry| {
+                crate::desks::add_copy(entry);
+            });
+        }
+        let was = crate::feeds::stored_order(&store);
+        choose_account(&store, 1, "a/2");
+        store.set_setting(crate::feeds::SETTING, r#"["synthetic","yahoo"]"#);
+        assert_ne!(crate::feeds::stored_order(&store), was);
+        follow_stored_feeds(&store, 1, &was);
+        for id in [1, 2] {
+            let entry = entry(&store, id).expect("the window");
+            let parked: Vec<&Value> = crate::desks::parked(&entry).collect();
+            assert_eq!(parked.len(), 1);
+            assert_eq!((&parked[0]["trades_with"], &parked[0]["feeds"]), (&json!("a/1"), &json!(was)), "window {id}");
+        }
+        assert!(entry(&store, 1).unwrap()["trades_with"].is_null(), "the one that chose follows the default");
     }
 
     #[test]

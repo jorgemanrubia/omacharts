@@ -12,7 +12,7 @@ none, and the markets it [compares](/manual/comparing/). Put several chartbooks 
 arrangement. Change the arrangement in any one of them and the others follow.
 Symbols and [linking](/manual/watchlists/#linking) are not part of
 a template; each chartbook keeps its own. A change to a template reaches
-every chartbook on it, in every window.
+every chartbook on it, in every desk and window.
 
 <!-- regenerate:
 theme: tokyo-night
@@ -108,7 +108,7 @@ A chartbook put on a template keeps its symbols and which charts are
 linked, chart by chart (the first chart keeps the first chart's symbol and
 link, and so on). When the template has more charts than the chartbook,
 each extra chart is a copy of the chart beside it (or of the focused chart),
-with no drawings, and is linked to the window's symbol as any new chart is
+with no drawings, and is linked to the desk's symbol as any new chart is
 ([New charts and new chartbooks](/manual/watchlists/#new-charts-and-new-chartbooks)). Charts past the template's last one
 are removed, with their drawings. A maximised chart is restored.
 

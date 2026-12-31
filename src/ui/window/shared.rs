@@ -88,6 +88,9 @@ pub struct Shared {
     /// The first window's first frame has started what waits for one:
     /// signing in, the update checks.
     started: Cell<bool>,
+    /// The feed order as it was last stored: what a desk not on screen that
+    /// follows it was charting from, when it changes.
+    stored_feeds: RefCell<Vec<String>>,
     /// The app is quitting: every window closing now is kept, to open again
     /// next launch, rather than forgotten as Close window forgets one.
     quitting: Cell<bool>,
@@ -128,7 +131,9 @@ impl Shared {
 
         let desk = Rc::new(crate::trading::Desk::new(crate::trading::registry()));
         desk.planned.read(&store);
+        let stored_feeds = RefCell::new(crate::feeds::stored_order(&store));
         let shared = Rc::new(Shared {
+            stored_feeds,
             store,
             index,
             theming,
@@ -356,7 +361,13 @@ impl Shared {
     /// keeps the one it charted from, so a window's feeds change only in
     /// that window. Preferences still chooses for every window opened after.
     pub fn adopt_feeds(&self, origin: Option<&Rc<Window>>) {
+        let now = crate::feeds::stored_order(&self.store);
+        let was = self.stored_feeds.replace(now.clone());
         if let Some(origin) = origin {
+            // Nor does it change in the desks not on screen.
+            if was != now {
+                crate::windows::keep_parked_feeds(&self.store, &was);
+            }
             for window in self.windows() {
                 match Rc::ptr_eq(&window, origin) {
                     true => window.follow_stored_order(),

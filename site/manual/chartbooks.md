@@ -7,7 +7,9 @@ nav_order: 19
 
 A chartbook is a saved screen: the charts, how they are split, and the
 watchlist beside them. Switch to another chartbook and back, and it is as you
-left it. Every change is kept as you make it.
+left it. Every change is kept as you make it. A collection of chartbooks is a
+[desk](/manual/window/#desks), and a window a collection of desks
+([Windows, desks, chartbooks and charts](/manual/how-omacharts-works/#windows-desks-chartbooks-and-charts)).
 
 <!-- regenerate:
 theme: tokyo-night
@@ -42,7 +44,8 @@ crop: none
 ## The strip
 
 The strip is the row of chartbook tabs along the bottom of the window. It
-appears with the second chartbook and goes away when only one is left.
+holds the chartbooks of the desk on screen, appears with the second one and
+goes away when only one is left.
 
 | Gesture | Does |
 |---|---|
@@ -72,7 +75,7 @@ crop: 0,1080,720,360   (the menu with 20px layout margin, the strip under it)
 | **Rename** | The same rename a double-click starts. |
 | **Duplicate** | A copy beside it, opened, with its name ready to type over. See [Duplicating a chartbook](#duplicating-a-chartbook). |
 | **Take screenshot** | A picture of the whole chartbook. See [Screenshots](/manual/screenshots/). |
-| **Link all charts** | Links every chart in the chartbook to the window's symbol. See [Linking every chart in a chartbook](#linking-every-chart-in-a-chartbook). |
+| **Link all charts** | Links every chart in the chartbook to the desk's symbol. See [Linking every chart in a chartbook](#linking-every-chart-in-a-chartbook). |
 | **Template** | **None**, the chartbook templates, **Save as New Template…** and **Manage Templates…**. See [Chartbook templates](/manual/chartbook-templates/). |
 | **Remove** | Removes the chartbook and its charts, after asking. It sits last, on its own. |
 
@@ -92,7 +95,7 @@ crop: 0,1080,720,360   (the menu with 20px layout margin, the strip under it)
 
 **New chartbook** asks for a name, a template and a watchlist, then opens
 the chartbook with one chart, [linked](/manual/watchlists/#linking) and
-showing the window's symbol.
+showing the desk's symbol.
 
 <!-- regenerate:
 theme: tokyo-night
@@ -132,15 +135,15 @@ watchlist, which any number of chartbooks may show.
 ## Linking every chart in a chartbook
 
 **Link all charts** in a tab's menu links every chart in that chartbook to
-the window's symbol, and they all move to it
+the desk's symbol, and they all move to it
 ([Linking](/manual/watchlists/#linking)). Unlinking moves nothing: `omacharts
 chartbook link off` unlinks one chartbook, and **Windows** › **Unlink all
-charts** every chartbook of the window.
+charts** every chartbook of the desk.
 
-The window's symbol reaches every chartbook of the window, so this is how
+The desk's symbol reaches every chartbook of the desk, so this is how
 several chartbooks become one market's set: link all of their charts, pick
 NQ once in the sidebar, and every chart in them shows NQ. **Windows** › **Link
-all charts** in the main menu does it for every chartbook of the window at
+all charts** in the main menu does it for every chartbook of the desk at
 once.
 
 ## Duplicating a chartbook

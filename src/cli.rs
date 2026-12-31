@@ -32,6 +32,7 @@ use crate::store::{Store, ROOT_SECTION};
 pub mod charts;
 pub mod completions;
 pub mod context;
+pub mod desks;
 pub mod exec;
 pub mod parser;
 pub mod skill;
@@ -313,6 +314,12 @@ pub trait Live {
     /// `None` name it after its symbol again; what it is called now.
     fn rename_window(&self, _title: Option<&str>) -> Option<String> {
         None
+    }
+    /// Change this window's desks, by `change`, which is handed the window
+    /// as it is written down and says whether it changed anything: see
+    /// [`crate::desks`]. Whether it did.
+    fn change_desks(&self, _change: &mut dyn FnMut(&mut serde_json::Value) -> bool) -> bool {
+        false
     }
     /// What is selected on chart `pane` of the chartbook on screen: held by
     /// the window and nowhere else, so nothing without one.
@@ -845,7 +852,7 @@ pub fn pick_window(windows: &[crate::windows::Named], selector: &str) -> Result<
 fn names_its_window(args: &[String]) -> bool {
     let words: Vec<&str> = args.iter().skip(1).map(String::as_str).filter(|word| !word.starts_with('-')).collect();
     match words.as_slice() {
-        ["chart" | "chartbook" | "trading", ..] => true,
+        ["chart" | "chartbook" | "trading" | "desks", ..] => true,
         ["config", "set", key, ..] => *key == crate::feeds::SETTING || *key == crate::feeds::ONE_FEED,
         _ => false,
     }
@@ -1697,6 +1704,10 @@ impl Live for Rc<crate::ui::Window> {
     fn rename_window(&self, title: Option<&str>) -> Option<String> {
         crate::ui::Window::rename(self, title);
         Some(crate::ui::Window::title(self))
+    }
+
+    fn change_desks(&self, change: &mut dyn FnMut(&mut serde_json::Value) -> bool) -> bool {
+        crate::ui::Window::change_desks(self, change)
     }
 
     fn reload_workspace(&self) {

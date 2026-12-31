@@ -94,6 +94,10 @@ pub fn dispatch(
                 Ok(out) => Outcome::ok(out),
                 Err(fault) => Outcome::failed(fault),
             },
+            ("desks", "list") => match super::desks::run(store, "list", rest, rest.get_flag("json"), live) {
+                Ok(out) => Outcome::ok(out),
+                Err(fault) => Outcome::failed(fault),
+            },
             _ => Outcome::failed(Fault::usage(format!("no such command: {noun}"))),
         };
     }
@@ -175,6 +179,11 @@ pub fn dispatch(
         // They tell the windows themselves, which open, close and retitle
         // as the menu would have them.
         ("windows", _) => return match super::windows::run(store, verb, m, json, live) {
+            Ok(out) => Outcome::ok(out),
+            Err(fault) => Outcome::failed(fault),
+        },
+        // And so do the desks.
+        ("desks", _) => return match super::desks::run(store, verb, m, json, live) {
             Ok(out) => Outcome::ok(out),
             Err(fault) => Outcome::failed(fault),
         },

@@ -2095,15 +2095,16 @@ pub(crate) fn ask_title(anchor: &impl IsA<gtk::Widget>, initial: &str, done: imp
     ask_for_text(anchor, "Chart title", "Title", initial, "Save", true, done);
 }
 
-/// A window's own title, asked for in one field that shows, while it is
-/// empty, what the window is called without one: `automatic`, its symbol.
+/// A window's or a desk's own title, asked for in one field that shows, while it is
+/// empty, what it is called without one: `automatic`, its symbol.
 /// Blank is an answer, and goes back to it.
 ///
 /// A plain entry rather than the entry row a name is asked in: a row's
 /// title sits where a placeholder would show, and the placeholder is the
 /// point here.
-pub(crate) fn ask_window_title(
+pub(crate) fn ask_own_title(
     anchor: &impl IsA<gtk::Widget>,
+    heading: &str,
     initial: &str,
     automatic: &str,
     done: impl Fn(String) + 'static,
@@ -2112,7 +2113,7 @@ pub(crate) fn ask_window_title(
     field.set_text(initial);
     field.set_placeholder_text(Some(automatic));
 
-    let dialog = adw::AlertDialog::new(Some("Rename window"), None);
+    let dialog = adw::AlertDialog::new(Some(heading), None);
     dialog.set_extra_child(Some(&field));
     dialog.add_response("cancel", "Cancel");
     dialog.add_response("ok", "Rename");

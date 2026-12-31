@@ -1,9 +1,59 @@
 ---
 title: "How Omacharts works"
-description: "The window, charts, chartbooks, watchlists, templates, drawings, the theme, the CLI, the Omarchy plugin and market data."
+description: "How windows, desks, chartbooks and charts fit together, and watchlists, templates, drawings, the theme, the CLI, the Omarchy plugin and market data."
 section: introduction
 nav_order: 10
 ---
+
+## Windows, desks, chartbooks and charts
+
+Everything in Omacharts sits one inside the other:
+
+```
+Window                      on screen, beside your other windows
+└── Desk                    a tab along the top        one shown at a time
+    └── Chartbook           a tab along the bottom     one shown at a time
+        └── Chart           a pane of the chartbook    all shown together
+```
+
+<!-- regenerate:
+theme: tokyo-night
+window: 2560x1440 @2, bin/headless-window (HOME sandboxed, theme seeded)
+state:
+  omacharts windows symbol QQQ
+  omacharts desks rename 1 Index
+  omacharts chart split horizontal
+  omacharts chart set --chart pos:1 --resolution 1h
+  omacharts chartbook rename "Chartbook 1" Intraday
+  omacharts chartbook create Overview
+  omacharts desks new Metals; omacharts windows symbol GLD
+  omacharts desks new Energy; omacharts windows symbol XLE
+  omacharts desks new; omacharts windows symbol NVDA
+  omacharts desks show Index
+  move 1100 710
+capture: bin/headless-window shot /tmp/desks.png
+crop: none, resized to 2000 wide, -quality 88
+-->
+{% include figure.html src="/assets/manual/window/desks.jpg" alt="A window with four desk tabs along the top, Index, Metals, Energy and NVDA, two QQQ charts side by side, and two chartbook tabs along the bottom, Intraday and Overview" caption="One window. Its desks are along the top, the chartbooks of the *Index* desk along the bottom, and the charts of the *Intraday* chartbook in between." %}
+
+| Level | Is a collection of | Has of its own |
+|---|---|---|
+| **[Window](/manual/window/#several-windows)** | Desks | A title and a place on your screen |
+| **[Desk](/manual/window/#desks)** | Chartbooks | A symbol, which its linked charts show, data feeds, a trading account, and whether the drawing tools and the Trading panel are out |
+| **[Chartbook](/manual/chartbooks/)** | Charts | How the charts are split, the watchlist beside them and the sidebar |
+| **[Chart](/manual/charts/)**, or pane | | A symbol, a resolution, indicators and settings |
+
+You start with one of each, and need no more than that. The tabs for desks and
+for chartbooks appear with the second one.
+
+For example, one window for the futures you trade and another, on a second
+monitor, for stocks. In the first, a desk for the index futures and one for
+metals. In the index desk, a chartbook called *Intraday* and one called
+*Overview*. In *Intraday*, the same symbol at 1 hour, 15 minutes and 5
+minutes, in three charts.
+
+Watchlists, drawings, chart templates, chartbook templates, preferences, the
+theme and the logins belong to none of them: every window shares them.
 
 ## The window
 
@@ -36,13 +86,12 @@ Around the chart:
 - **The chartbook strip**, along the bottom, with a tab per chartbook. It
   appears when you make a second chartbook (<kbd>Ctrl</kbd> + <kbd>N</kbd>).
 - **The window's corner**, top right, holds the watchlist toggle and the
-  main menu (**New chartbook**, **Windows**, **Preferences** and **Keyboard
+  main menu (**New chartbook**, **Desks**, **Windows**, **Preferences** and **Keyboard
   Shortcuts**). Drag the blank space beside them to move the window.
 
-You can open more windows, each a whole one with its own chartbooks, sidebar
-and data feeds, from the main menu's **Windows**. A new window is a copy of
-the one you opened it from, and each is named after the symbol of its
-focused chart. Quit with <kbd>Ctrl</kbd> + <kbd>Q</kbd> and every window
+You can open more windows from the main menu's **Windows**. A new window is a
+copy of the one you opened it from, desks and all, and each is named after
+the desk it shows. Quit with <kbd>Ctrl</kbd> + <kbd>Q</kbd> and every window
 opens again next launch ([Several windows](/manual/window/#several-windows)).
 
 Each chart shows its symbol and resolution at its top-left. Click either to
@@ -67,7 +116,7 @@ See [Symbols and search](/manual/symbols/), [Charts](/manual/charts/) and
 <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>H</kbd> and
 <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>V</kbd> split the focused chart in
 two. The new half is a copy with the same symbol, resolution and indicators.
-Drag a divider, or hold <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd>
+Drag a divider, or hold <kbd>Alt</kbd> + <kbd>Shift</kbd>
 and press an arrow, to give a chart more room.
 
 One chart is always **the focused chart**, drawn with a ring. Keys and menus
@@ -93,6 +142,19 @@ chartbook, except the default watchlist, which any chartbook can show.
 
 See [Chartbooks](/manual/chartbooks/).
 
+## Desks
+
+A desk is a collection of chartbooks with a symbol, a sidebar, data feeds and
+a trading account of its own: one for the index futures, one for metals. A
+window shows one desk at a time.
+
+Main menu › **Desks** › **New desk** makes a second one, a copy of the first,
+and tabs for them appear along the top of the window.
+<kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>←</kbd> and
+<kbd>→</kbd> move between them, as does clicking a tab.
+
+See [Desks](/manual/window/#desks).
+
 ## Watchlists
 
 A watchlist is a list of symbols in sections, with the last price and the
@@ -101,12 +163,12 @@ through the list with <kbd>↑</kbd> and <kbd>↓</kbd>, and the charts change t
 it. On a chart, <kbd>↑</kbd> and <kbd>↓</kbd> move to the previous or next
 symbol of the watchlist without opening the sidebar.
 
-Each window has one symbol, and each chart is **Linked** to it or
-**Unlinked**. Linked charts show the window's symbol, in every chartbook of
-the window: click a symbol in the sidebar, or change the symbol on a linked
+Each desk has one symbol, and each chart is **Linked** to it or
+**Unlinked**. Linked charts show the desk's symbol, in every chartbook of
+the desk: click a symbol in the sidebar, or change the symbol on a linked
 chart, and every linked chart changes with it. An unlinked chart changes
-only when you change it. New charts are linked. Other windows keep their own
-symbol.
+only when you change it. New charts are linked. Other desks and windows keep
+their own symbol.
 
 <!-- regenerate:
 theme: tokyo-night
