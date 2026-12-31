@@ -344,7 +344,9 @@ impl Session for IbkrSession {
             order.fills = fills.remove(id).unwrap_or_default();
             orders.push(order);
         }
-        orders.sort_by_key(|order| std::cmp::Reverse(order.at));
+        // Those of the same second by their ids: `before` hands them over in
+        // another order each time, and a book read twice has to read the same.
+        orders.sort_by(|a, b| (b.at, &b.basket_id).cmp(&(a.at, &a.basket_id)));
         Book {
             capabilities: HashMap::new(),
             refreshed: book.synced,
@@ -520,6 +522,21 @@ mod tests {
 
     fn order(contract: &str, exchange: &str, side: Side, kind: OrderKind, price: Option<f64>) -> OrderRequest {
         OrderRequest { account: ACCOUNT.into(), contract: contract.into(), exchange: exchange.into(), side, qty: 2, kind, price, tag: new_tag() }
+    }
+
+    /// Orders filled in the same second before the session began keep their
+    /// places: the panel takes a book in another order for one that moved.
+    #[test]
+    fn a_book_read_again_lists_its_orders_in_the_same_order() {
+        let (es, _) = es();
+        let standing = (70..82).map(|number| paper::execution(&es, number, "BOT", "1")).collect();
+        let gateway = paper::gateway(vec![(es, "0.25", 1)], standing);
+        let session = signed_in(&gateway);
+        until("the fills", || session.book().orders.len() == 12);
+        let orders = session.book().orders;
+        for _ in 0..20 {
+            assert_eq!(session.book().orders, orders);
+        }
     }
 
     #[test]

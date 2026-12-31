@@ -4,8 +4,8 @@
 //!
 //! Only ever built once a trading service login exists, and only the first time it
 //! is shown: a window with no login has no panel, no divider for it and no
-//! button to open it. Drawn again from the window's [`View`] whenever a
-//! session pushes something, never on a timer.
+//! button to open it. While it is open, drawn again from the window's
+//! [`View`] whenever a session pushes something, never on a timer.
 //!
 //! Between the tabs and the buttons, each trading service's artwork, as its
 //! terms ask: Rithmic's logos while a Rithmic login is listed.
@@ -15,6 +15,7 @@
 //! which hide and show rows already drawn rather than drawing them again.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -112,13 +113,23 @@ pub struct TradingPanel {
     /// The Open and All toggles, with the box they stand in.
     filter_toggles: (gtk::Box, gtk::ToggleButton, gtk::ToggleButton),
     /// The orders drawn, each row's cells with whether the order is open,
-    /// and what is drawn for a filter that leaves none: a `redraw` builds
-    /// them, a change of filter only shows and hides them.
+    /// and the table they are in: a `redraw` builds the rows that moved, a
+    /// change of filter only shows and hides them.
     order_rows: RefCell<Vec<(bool, Vec<gtk::Widget>)>>,
-    orders_drawn: RefCell<Option<(gtk::ScrolledWindow, gtk::Label)>>,
+    orders_drawn: RefCell<Option<OrdersTable>>,
     /// The orders as last drawn, with their accounts' names, so a push
     /// that moved none of them draws nothing again. None before the first.
     drawn: RefCell<Option<(Vec<Order>, Vec<String>)>>,
+}
+
+/// The Orders tab with orders to list.
+#[derive(Clone)]
+struct OrdersTable {
+    table: gtk::ScrolledWindow,
+    /// Inside `table`: the headings, then a row for each order.
+    grid: gtk::Grid,
+    /// What is drawn for a filter that leaves none.
+    empty: gtk::Label,
 }
 
 /// How many places a price is written to: its tick's, when the trading service said
@@ -191,8 +202,8 @@ fn empty_label(text: &str) -> gtk::Label {
     label
 }
 
-/// A table of `headings` with `rows` under them, scrolling.
-fn grid_of(headings: &[(&str, bool)], rows: &[Vec<gtk::Widget>]) -> gtk::ScrolledWindow {
+/// A table of `headings` with `rows` under them, scrolling, and the grid in it.
+fn grid_of(headings: &[(&str, bool)], rows: &[Vec<gtk::Widget>]) -> (gtk::ScrolledWindow, gtk::Grid) {
     let grid = gtk::Grid::new();
     grid.set_column_spacing(18);
     grid.set_row_spacing(4);
@@ -201,15 +212,41 @@ fn grid_of(headings: &[(&str, bool)], rows: &[Vec<gtk::Widget>]) -> gtk::Scrolle
         grid.attach(&heading(text, *numeric), column as i32, 0, 1, 1);
     }
     for (row, cells) in rows.iter().enumerate() {
-        for (column, widget) in cells.iter().enumerate() {
-            grid.attach(widget, column as i32, row as i32 + 1, 1, 1);
-        }
+        attach_row(&grid, row, cells);
     }
     let scrolled = gtk::ScrolledWindow::new();
     scrolled.set_child(Some(&grid));
     scrolled.set_vexpand(true);
     scrolled.set_propagate_natural_height(false);
-    scrolled
+    (scrolled, grid)
+}
+
+/// `cells` as the row numbered `row` under the headings.
+fn attach_row(grid: &gtk::Grid, row: usize, cells: &[gtk::Widget]) {
+    for (column, widget) in cells.iter().enumerate() {
+        grid.attach(widget, column as i32, row as i32 + 1, 1, 1);
+    }
+}
+
+/// For each order of `now`, the row of `was` that already says it, if one
+/// does: the same order with nothing moved, and below the one kept before
+/// it, so the rows kept are in place once the others are out.
+fn kept_rows(was: (&[Order], &[String]), now: (&[Order], &[String])) -> Vec<Option<usize>> {
+    let rows: HashMap<(&str, &str), usize> =
+        was.0.iter().enumerate().map(|(row, order)| ((order.account.as_str(), order.basket_id.as_str()), row)).collect();
+    let mut next = 0;
+    now.0
+        .iter()
+        .zip(now.1)
+        .map(|(order, name)| {
+            let row = *rows.get(&(order.account.as_str(), order.basket_id.as_str()))?;
+            let same = row >= next && was.0.get(row) == Some(order) && was.1.get(row) == Some(name);
+            same.then(|| {
+                next = row + 1;
+                row
+            })
+        })
+        .collect()
 }
 
 /// A table of `headings` with `rows` under them, or `empty` with none.
@@ -217,7 +254,7 @@ fn table(into: &gtk::Box, headings: &[(&str, bool)], rows: Vec<Vec<gtk::Widget>>
     clear(into);
     match rows.is_empty() {
         true => into.append(&empty_label(empty)),
-        false => into.append(&grid_of(headings, &rows)),
+        false => into.append(&grid_of(headings, &rows).0),
     }
 }
 
@@ -406,7 +443,7 @@ impl TradingPanel {
                 cell.set_visible(visible);
             }
         }
-        if let Some((table, empty)) = self.orders_drawn.borrow().as_ref() {
+        if let Some(OrdersTable { table, empty, .. }) = self.orders_drawn.borrow().as_ref() {
             table.set_visible(shown > 0);
             empty.set_label(filter.empty_words());
             empty.set_visible(shown == 0);
@@ -579,83 +616,120 @@ impl TradingPanel {
         );
     }
 
-    /// Every order of the day as a row, drawn only when one of them
-    /// moved: a push that changed money or a position leaves them as they
-    /// are. The filter then shows the rows it keeps.
+    /// Every order of the day as a row. Only the rows whose order moved are
+    /// built: a day has hundreds, and building them all again for one is
+    /// time the charts wait. A push that changed money or a position leaves
+    /// them all as they are. The filter then shows the rows it keeps.
     fn redraw_orders(&self, view: &View) {
         let orders = &view.book.orders;
         let names: Vec<String> = orders.iter().map(|order| view.name_of(&order.account)).collect();
         if self.drawn.borrow().as_ref().is_some_and(|(drawn, named)| drawn == orders && *named == names) {
             return;
         }
-        let rows: Vec<(bool, Vec<gtk::Widget>)> = orders
+        if orders.is_empty() {
+            clear(&self.orders);
+            self.orders.append(&empty_label("No orders"));
+            self.order_rows.borrow_mut().clear();
+            *self.orders_drawn.borrow_mut() = None;
+            *self.drawn.borrow_mut() = Some((Vec::new(), names));
+            return;
+        }
+        let table = self.orders_drawn.borrow().clone();
+        let OrdersTable { grid, .. } = table.unwrap_or_else(|| {
+            clear(&self.orders);
+            let (table, grid) = grid_of(ORDER_HEADINGS, &[]);
+            let empty = empty_label("");
+            self.orders.append(&table);
+            self.orders.append(&empty);
+            let drawn = OrdersTable { table, grid, empty };
+            *self.orders_drawn.borrow_mut() = Some(drawn.clone());
+            drawn
+        });
+
+        let (was, named) = self.drawn.take().unwrap_or_default();
+        let kept = kept_rows((&was, &named), (orders, &names));
+        let mut standing: Vec<Option<(bool, Vec<gtk::Widget>)>> = self.order_rows.take().into_iter().map(Some).collect();
+        let mut stays = vec![false; standing.len()];
+        for row in kept.iter().flatten() {
+            stays[*row] = true;
+        }
+        for row in (0..standing.len()).rev().filter(|row| !stays[*row]) {
+            grid.remove_row(row as i32 + 1);
+        }
+        let last_kept = kept.iter().rposition(Option::is_some);
+        let rows = orders
             .iter()
             .zip(&names)
-            .map(|(order, name)| {
-                let status = match (order.status.stage, &order.status.said) {
-                    (Stage::Rejected | Stage::Cancelled, Some(said)) => format!("{} · {said}", order.status.word()),
-                    _ => order.status.word().to_string(),
-                };
-                let price = match order.kind {
-                    OrderKind::Market => "Market".to_string(),
-                    _ => price_text(order.price, order.tick),
-                };
-                let status_cell = cell(&status, false);
-                status_cell.set_ellipsize(gtk::pango::EllipsizeMode::End);
-                status_cell.set_max_width_chars(40);
-                status_cell.set_tooltip_text(Some(&status));
-                let labels = [
-                    cell(&time_text(order.at), true),
-                    cell(name, false),
-                    cell(&order.contract, false),
-                    side_cell(&format!("{} {}", order.side.glyph(), order.side.word()), match order.side {
-                        Side::Buy => "trade-buy",
-                        Side::Sell => "trade-sell",
-                    }),
-                    cell(&order.qty.to_string(), true),
-                    cell(order.kind.word(), false),
-                    cell(&price, true),
-                    status_cell,
-                    cell(&price_text(order.average_fill(), order.tick), true),
-                ];
-                // Pending is faint here as it is on the chart: asked, and
-                // not yet the trading service's.
-                if order.status == Stage::Pending {
-                    for label in &labels {
-                        label.add_css_class("dim-label");
-                    }
+            .zip(&kept)
+            .enumerate()
+            .map(|(row, ((order, name), kept))| {
+                if let Some(cells) = kept.and_then(|kept| standing[kept].take()) {
+                    return cells;
                 }
-                let mut cells: Vec<gtk::Widget> = labels.into_iter().map(Cast::upcast).collect();
-                if order.status.working() {
-                    let cancel = gtk::Button::with_label("Cancel");
-                    cancel.add_css_class("flat");
-                    let hands = self.hands.clone();
-                    let (account, basket) = (order.account.clone(), order.basket_id.clone());
-                    cancel.connect_clicked(move |_| (hands.cancel)(&account, &basket));
-                    cells.push(cancel.upcast());
+                let open = order.status.working();
+                let cells = self.order_cells(order, name);
+                // Hidden before it is in the table, which costs less than after.
+                for cell in &cells {
+                    cell.set_visible(self.filter.get().shows(&order.status));
                 }
-                (order.status.working(), cells)
+                // Room among the rows kept; past the last there is nothing to move.
+                if last_kept.is_some_and(|last| row < last) {
+                    grid.insert_row(row as i32 + 1);
+                }
+                attach_row(&grid, row, &cells);
+                (open, cells)
             })
             .collect();
-        clear(&self.orders);
-        let drawn = match rows.is_empty() {
-            true => {
-                self.orders.append(&empty_label("No orders"));
-                None
-            }
-            false => {
-                let cells: Vec<Vec<gtk::Widget>> = rows.iter().map(|(_, cells)| cells.clone()).collect();
-                let table = grid_of(ORDER_HEADINGS, &cells);
-                let empty = empty_label("");
-                self.orders.append(&table);
-                self.orders.append(&empty);
-                Some((table, empty))
-            }
-        };
         *self.order_rows.borrow_mut() = rows;
-        *self.orders_drawn.borrow_mut() = drawn;
         *self.drawn.borrow_mut() = Some((orders.clone(), names));
         self.apply_filter();
+    }
+
+    /// An order's row, with a Cancel button while there is one to cancel.
+    fn order_cells(&self, order: &Order, name: &str) -> Vec<gtk::Widget> {
+        let status = match (order.status.stage, &order.status.said) {
+            (Stage::Rejected | Stage::Cancelled, Some(said)) => format!("{} · {said}", order.status.word()),
+            _ => order.status.word().to_string(),
+        };
+        let price = match order.kind {
+            OrderKind::Market => "Market".to_string(),
+            _ => price_text(order.price, order.tick),
+        };
+        let status_cell = cell(&status, false);
+        status_cell.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        status_cell.set_max_width_chars(40);
+        status_cell.set_tooltip_text(Some(&status));
+        let labels = [
+            cell(&time_text(order.at), true),
+            cell(name, false),
+            cell(&order.contract, false),
+            side_cell(&format!("{} {}", order.side.glyph(), order.side.word()), match order.side {
+                Side::Buy => "trade-buy",
+                Side::Sell => "trade-sell",
+            }),
+            cell(&order.qty.to_string(), true),
+            cell(order.kind.word(), false),
+            cell(&price, true),
+            status_cell,
+            cell(&price_text(order.average_fill(), order.tick), true),
+        ];
+        // Pending is faint here as it is on the chart: asked, and
+        // not yet the trading service's.
+        if order.status == Stage::Pending {
+            for label in &labels {
+                label.add_css_class("dim-label");
+            }
+        }
+        let mut cells: Vec<gtk::Widget> = labels.into_iter().map(Cast::upcast).collect();
+        if order.status.working() {
+            let cancel = gtk::Button::with_label("Cancel");
+            cancel.add_css_class("flat");
+            let hands = self.hands.clone();
+            let (account, basket) = (order.account.clone(), order.basket_id.clone());
+            cancel.connect_clicked(move |_| (hands.cancel)(&account, &basket));
+            cells.push(cancel.upcast());
+        }
+        cells
     }
 }
 
@@ -759,7 +833,7 @@ mod tests {
 
             panel.redraw(&view(day_of_orders().orders));
             assert_eq!(shown(&panel), ["Pending", "Working", "Part filled"]);
-            let (table, empty) = panel.orders_drawn.borrow().clone().expect("a table");
+            let OrdersTable { table, empty, .. } = panel.orders_drawn.borrow().clone().expect("a table");
             assert!(table.is_visible() && !empty.is_visible());
             let rows = panel.order_rows.borrow();
             assert!(rows[0].1.iter().take(9).all(|cell| cell.has_css_class("dim-label")), "pending is faint");
@@ -789,6 +863,72 @@ mod tests {
         });
     }
 
+    /// Each row's first cell and its words, with every cell where the
+    /// table has its row and no other left in it.
+    fn rows_in_place(panel: &TradingPanel) -> Vec<(gtk::Widget, Vec<String>)> {
+        let grid = panel.orders_drawn.borrow().clone().expect("a table").grid;
+        let rows = panel.order_rows.borrow();
+        let mut count = ORDER_HEADINGS.len();
+        for (row, (_, cells)) in rows.iter().enumerate() {
+            count += cells.len();
+            for (column, cell) in cells.iter().enumerate() {
+                assert_eq!(grid.child_at(column as i32, row as i32 + 1).as_ref(), Some(cell), "row {row}, column {column}");
+            }
+        }
+        assert_eq!(grid.observe_children().n_items() as usize, count, "a cell left behind");
+        let words = |cells: &[gtk::Widget]| {
+            cells.iter().filter_map(|cell| cell.downcast_ref::<gtk::Label>()).map(|label| label.text().to_string()).collect()
+        };
+        rows.iter().map(|(_, cells)| (cells[0].clone(), words(cells))).collect()
+    }
+
+    /// An order that comes, goes, moves up or changes is the one row built,
+    /// in its place, and the table reads as one drawn from nothing would.
+    #[test]
+    fn only_the_rows_of_orders_that_moved_are_drawn_again() {
+        crate::ui::on_gtk(|| {
+            let store = Rc::new(Store::memory().expect("a store"));
+            store.set_setting(ORDERS_FILTER, "all");
+            let panel = panel(&store);
+            let first = day_of_orders().orders;
+            let count = first.len();
+            let new = |id: &str| Order { basket_id: id.into(), ..first[1].clone() };
+            let with = |change: &dyn Fn(&mut Vec<Order>)| {
+                let mut orders = first.clone();
+                change(&mut orders);
+                orders
+            };
+            // Each day from `first`, and how many of its rows are built.
+            let days: Vec<(&str, Vec<Order>, usize)> = vec![
+                ("a new one on top", with(&|orders| orders.insert(0, new("new"))), 1),
+                ("a new one in the middle", with(&|orders| orders.insert(3, new("new"))), 1),
+                ("a new one last", with(&|orders| orders.push(new("new"))), 1),
+                ("one gone", with(&|orders| drop(orders.remove(2))), 0),
+                ("one filled", with(&|orders| orders[1].status = Stage::Filled.into()), 1),
+                ("one filled and first", with(&|orders| {
+                    let mut order = orders.remove(4);
+                    order.at += 60;
+                    orders.insert(0, order);
+                }), 1),
+                ("two swapped", with(&|orders| orders.swap(1, 2)), 1),
+                ("turned over", with(&|orders| orders.reverse()), count - 1),
+                ("all others", (0..4).map(|id| new(&format!("other {id}"))).collect(), 4),
+            ];
+            for (what, day, built) in days {
+                panel.redraw(&view(first.clone()));
+                let before: Vec<gtk::Widget> = rows_in_place(&panel).into_iter().map(|(cell, _)| cell).collect();
+                panel.redraw(&view(day.clone()));
+                let rows = rows_in_place(&panel);
+                assert_eq!(rows.iter().filter(|(cell, _)| !before.contains(cell)).count(), built, "{what}");
+
+                let fresh = self::panel(&store);
+                fresh.redraw(&view(day));
+                let words = |rows: Vec<(gtk::Widget, Vec<String>)>| rows.into_iter().map(|(_, words)| words).collect::<Vec<_>>();
+                assert_eq!(words(rows), words(rows_in_place(&fresh)), "{what}");
+            }
+        });
+    }
+
     /// With nothing the filter keeps, the table goes and the tab says so
     /// in two words; with no orders at all, as it always did. And a push
     /// that moved no order leaves the rows as they are.
@@ -799,26 +939,25 @@ mod tests {
             let panel = panel(&store);
             let over: Vec<Order> = day_of_orders().orders.into_iter().filter(|order| !order.status.working()).collect();
             panel.redraw(&view(over.clone()));
-            let (table, empty) = panel.orders_drawn.borrow().clone().expect("a table");
+            let OrdersTable { table, empty, .. } = panel.orders_drawn.borrow().clone().expect("a table");
             assert!(!table.is_visible() && empty.is_visible());
             assert_eq!(empty.text(), "No open orders");
             assert!(shown(&panel).is_empty());
 
             panel.redraw(&view(over.clone()));
-            let (same, _) = panel.orders_drawn.borrow().clone().expect("a table");
+            let same = panel.orders_drawn.borrow().clone().expect("a table").table;
             assert_eq!(same, table, "drawn again for nothing");
 
             panel.choose(OrdersFilter::All);
             assert!(table.is_visible() && !empty.is_visible());
             assert_eq!(shown(&panel).len(), 3);
-            let (same, _) = panel.orders_drawn.borrow().clone().expect("a table");
+            let same = panel.orders_drawn.borrow().clone().expect("a table").table;
             assert_eq!(same, table, "a change of filter draws nothing");
 
             let mut moved = over.clone();
             moved[0].status = Stage::Working.into();
             panel.redraw(&view(moved));
-            let (other, _) = panel.orders_drawn.borrow().clone().expect("a table");
-            assert_ne!(other, table, "an order that moved is drawn");
+            assert_eq!(shown(&panel)[0], "Working", "an order that moved is drawn");
 
             panel.redraw(&view(Vec::new()));
             assert!(panel.orders_drawn.borrow().is_none());

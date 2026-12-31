@@ -239,9 +239,9 @@ impl Window {
         if !trades {
             return;
         }
+        self.redraw_panel();
         let panel = self.trade.panel.borrow().clone();
         if let Some(panel) = panel {
-            panel.redraw(&self.trading.borrow());
             self.show_syncing(&panel);
         }
         self.say_session_trouble();
@@ -296,12 +296,21 @@ impl Window {
         self.trade.marked_at.set(Some(std::time::Instant::now()));
         let book = self.marked_book(&self.trading.borrow().logins);
         self.trading.borrow_mut().book = book;
+        self.redraw_panel();
+        self.apply_marks();
+        self.agent_heard_pnl();
+    }
+
+    /// Draw the panel again while it is open. Shut, it is left as it was:
+    /// opening it draws it.
+    fn redraw_panel(&self) {
+        if !self.trading_panel_shown.get() {
+            return;
+        }
         let panel = self.trade.panel.borrow().clone();
         if let Some(panel) = panel {
             panel.redraw(&self.trading.borrow());
         }
-        self.apply_marks();
-        self.agent_heard_pnl();
     }
 
     /// Every live session's book, its positions marked to the trading service's
@@ -3409,6 +3418,27 @@ pub(super) mod tests {
             assert!(pill().ends_with("+$500.00"), "marked again within {MARK_EVERY:?}");
             settle(&window, || pill().ends_with("-$1,000.00"));
             assert_eq!(open(&window), Some(-1_000.0));
+        });
+    }
+
+    /// A shut panel is not drawn as the market moves, and opens on what is
+    /// so by then.
+    #[test]
+    fn a_shut_panel_is_drawn_when_it_opens() {
+        crate::ui::on_gtk(|| {
+            let (window, _pane, session, _key) = long_es(trading::Linking::AfterTheFact);
+            window.show_trading_panel(true);
+            let panel = window.trade.panel.borrow().clone().expect("the panel");
+            let says = |words: &str| panel.accounts_and_positions().iter().any(|text| text.contains(words));
+            window.show_trading_panel(false);
+
+            *session.market.lock().unwrap() = Some(7_622.25);
+            window.mark_to_market();
+            window.sync_trading();
+            assert!(!says("500.00"), "drawn while shut");
+
+            window.show_trading_panel(true);
+            assert!(says("500.00"), "{:?}", panel.accounts_and_positions());
         });
     }
 
