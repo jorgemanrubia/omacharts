@@ -104,7 +104,7 @@ crop: none
 | Key or gesture | Does |
 |---|---|
 | Type a digit over the chart | Opens **Change resolution** with that digit in it |
-| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd> | The previous or next resolution on the strip, of the kind the chart is at. Stops at either end of the kind, so from `1W` the next one is not `100V`. From a resolution not on the strip, starts at the nearest one that is |
+| <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd> | The previous or next resolution on the strip, of the kind the chart is at. Stops at either end of the kind, so from `1W` the next one is not `100V`. From a resolution not on the strip, starts at the nearest one that is |
 | A button on the resolution strip | That resolution, on that chart |
 | The resolution in the header | Opens the list of the strip's resolutions, for a chart too narrow to show the strip |
 

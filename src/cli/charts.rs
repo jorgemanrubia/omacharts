@@ -138,6 +138,7 @@ impl Workspace {
             .iter()
             .filter(|entry| entry["id"].as_u64().is_some_and(|id| id != self.window))
             .filter_map(|entry| entry.get("workspace").cloned())
+            .chain(crate::windows::entries(store).iter().flat_map(crate::desks::parked).filter_map(|desk| desk.get("workspace").cloned()))
             .map(|value| {
                 let mut other = Workspace::of(value, 0);
                 crate::links::charts_mut(other.books_mut()).filter(|pane| pane["template"].as_u64() == Some(u64::from(template))).count()
@@ -151,14 +152,9 @@ impl Workspace {
             .filter_map(|entry| entry["id"].as_u64())
             .filter(|id| *id != self.window)
             .collect();
-        if others.is_empty() {
-            return;
-        }
         let templates = crate::templates::all(store);
         let books_held: Vec<u32> = crate::book_templates::all(store).iter().map(|template| template.id).collect();
-        for id in others {
-            let mut other = Workspace::load_of(store, id);
-            let was = other.value.clone();
+        let follow = |other: &mut Workspace| {
             follow_chart_templates(other.books_mut(), &templates);
             // A chartbook template that has gone lets go of its books, which
             // keep what they have.
@@ -171,6 +167,24 @@ impl Workspace {
             for carried in carried {
                 crate::book_templates::follow_carried(store, other.books_mut(), carried, shows.as_ref());
             }
+        };
+        // The desks not on screen, which no window has to read again: each
+        // is read when it is opened.
+        crate::desks::change_parked(store, |desk| {
+            if !desk["workspace"].is_object() {
+                return false;
+            }
+            let mut other = Workspace::of(desk["workspace"].clone(), 0);
+            other.symbol = crate::windows::symbol(desk);
+            follow(&mut other);
+            let changed = desk["workspace"] != other.value;
+            desk["workspace"] = other.value;
+            changed
+        });
+        for id in others {
+            let mut other = Workspace::load_of(store, id);
+            let was = other.value.clone();
+            follow(&mut other);
             if other.value != was {
                 crate::windows::set_workspace(store, id, other.value);
                 reach(id);

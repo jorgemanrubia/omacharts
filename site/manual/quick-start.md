@@ -56,7 +56,7 @@ Type a number over the chart and **Change resolution** opens with it. A bare
 number is minutes, so `15` <kbd>Enter</kbd> is fifteen minutes. A letter
 after it names the unit, as in `4h`, `1D` and `1W`. The strip along the top
 of the chart has the common resolutions as buttons, and
-<kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>←</kbd> and <kbd>→</kbd> step
+<kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>←</kbd> and <kbd>→</kbd> step
 through them. Type `1D` <kbd>Enter</kbd> to go back to the daily.
 
 ## 5. Split it
@@ -84,7 +84,7 @@ crop: 0,0,2000,1440, resized to 1600 wide
 
 Press <kbd>↓</kbd>. Both charts move to the next symbol in the watchlist,
 AAPL, each at its own resolution, and <kbd>↑</kbd> brings them back. Both
-are linked to the window's symbol, which is what a click in the sidebar
+are linked to the desk's symbol, which is what a click in the sidebar
 sets; the bright infinity sign in each chart's top-right corner says so.
 <kbd>Ctrl</kbd> + <kbd>L</kbd> unlinks the focused chart, and from then on it
 changes only when you change it. See [Linking](/manual/watchlists/#linking).

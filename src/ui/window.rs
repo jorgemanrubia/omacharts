@@ -53,6 +53,9 @@ mod log;
 mod marks;
 mod order_templates;
 mod trade;
+mod chartbooks;
+mod desks;
+pub use trade::SHOW_TRADING_PANEL;
 mod trade_cli;
 mod updates;
 mod listings;
@@ -200,9 +203,14 @@ const SHORTCUT_SECTIONS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
-        "Windows",
+        "Desks",
         &[
-            ("Ctrl+Alt+Shift+N", "New window, a copy of this one"),
+            ("Ctrl+T", "New desk"),
+            ("Ctrl+W", "Close this desk"),
+            ("Ctrl+Z", "Bring back the desk just closed"),
+            ("Ctrl+Shift+← →", "Previous or next desk"),
+            ("Double-click a desk's tab", "Rename it"),
+            ("Right-click a desk's tab", "Rename, duplicate or close it"),
         ],
     ),
     (
@@ -229,7 +237,7 @@ const SHORTCUT_SECTIONS: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl+Alt+V", "Split vertically"),
             ("Ctrl+Alt+X", "Close this chart"),
             ("Ctrl+M", "Give this chart the window, or put it back"),
-            ("Ctrl+L", "Link this chart to the window's symbol, or unlink it"),
+            ("Ctrl+L", "Link this chart to the desk's symbol, or unlink it"),
             ("Ctrl+O", "Screenshot this chart"),
             ("Ctrl+Shift+C", "Copy a time range for an agent"),
             ("Alt+← →", "Focus the previous or next chart, row by row"),
@@ -240,7 +248,7 @@ const SHORTCUT_SECTIONS: &[(&str, &[(&str, &str)])] = &[
     (
         "Chart",
         &[
-            ("Ctrl+Shift+← →", "Previous or next resolution"),
+            ("Alt+Shift+← →", "Previous or next resolution, with no drawing selected"),
             ("↑ ↓ · Ctrl+Alt+↑ ↓", "Previous or next symbol"),
             ("← →", "Pan"),
             ("+ −", "Zoom"),
@@ -5702,6 +5710,18 @@ pub struct Window {
     /// The title somebody gave the window with Rename window…, which it is
     /// called whatever it charts; `None` while its symbol names it.
     custom_title: RefCell<Option<String>>,
+    /// The name somebody gave the desk on screen, which it is called whatever
+    /// it charts; `None` while its symbol names it. See [`crate::desks`].
+    desk_name: RefCell<Option<String>>,
+    /// The desks closed since the window opened, the last one last: what
+    /// Ctrl+Z brings back.
+    closed_desks: RefCell<Vec<crate::desks::Closed>>,
+    /// The row of desk tabs along the top, hidden until there is a second
+    /// desk to switch to, and the Desks submenu's list of them.
+    desk_bar: desks::DeskBar,
+    desk_list: gio::Menu,
+    /// The Chartbooks submenu's list of them.
+    book_list: gio::Menu,
     /// The feeds this window charts from, by id, top first, once it has an
     /// order of its own; `None` while it follows the stored one, which is
     /// what Preferences sets for every window that has not chosen.
@@ -5886,6 +5906,36 @@ pub struct Window {
     timeframes: RefCell<Vec<Timeframe>>,
 }
 
+/// The feeds a window or a desk was written down as charting from, when it
+/// chose any.
+fn written_order(entry: &serde_json::Value) -> Option<Vec<String>> {
+    serde_json::from_value::<Vec<String>>(entry["feeds"].clone()).ok().filter(|order| !order.is_empty())
+}
+
+impl StoredPane {
+    /// Put a chart that is only written down on the chart defaults, all but
+    /// the template: see [`Window::apply_chart_defaults`].
+    fn take_defaults(&mut self, defaults: &ChartDefaults) {
+        self.bar_style = defaults.bar_style.key().to_string();
+        self.bars_hidden = false;
+        self.colouring = Some(defaults.colouring.key().to_string());
+        self.swapped = Some(defaults.swapped);
+        self.hollow_up = Some(defaults.hollow_up);
+        self.ohlc_thickness = Some(defaults.ohlc_thickness);
+        self.session = defaults.session.key().to_string();
+        self.continuous = Some(defaults.continuous.key().to_string());
+        self.show_grid = defaults.show_grid;
+        self.log_scale = defaults.log_scale;
+        self.shows_drawings = defaults.shows_drawings.any();
+        self.show_drawings = Some(defaults.shows_drawings);
+        self.shows_legend = defaults.shows_legend;
+        // Not sending: turning it on or off moves a chart's drawings
+        // between it and its symbol, which only a chart on screen
+        // can do. It takes the default when its book is next open
+        // and somebody applies again.
+    }
+}
+
 impl Window {
     /// A window of `shared`'s: the first written down that is not open yet,
     /// or a new one, charting from the feeds it charted from.
@@ -5904,10 +5954,7 @@ impl Window {
         // all to the order until they are read, and the window would open on
         // the feeds under it.
         crate::features::adopt(&shared.store);
-        let own = id
-            .and_then(|id| crate::windows::entry(&shared.store, id))
-            .and_then(|entry| serde_json::from_value::<Vec<String>>(entry["feeds"].clone()).ok())
-            .filter(|order| !order.is_empty());
+        let own = id.and_then(|id| crate::windows::entry(&shared.store, id)).and_then(|entry| written_order(&entry));
         // `--provider` is the whole launch's, whatever a window chose.
         let feeds = match own.filter(|_| crate::feeds::for_this_launch().is_none()) {
             Some(order) => crate::feeds::ordered_as(&shared.store, &order),
@@ -5980,9 +6027,12 @@ impl Window {
             id: Cell::new(id),
             symbol: RefCell::new(entry.as_ref().and_then(crate::windows::symbol)),
             custom_title: RefCell::new(entry.as_ref().and_then(crate::windows::custom_title)),
-            feed_order: RefCell::new(entry.as_ref().and_then(|entry| {
-                serde_json::from_value::<Vec<String>>(entry["feeds"].clone()).ok().filter(|order| !order.is_empty())
-            })),
+            desk_name: RefCell::new(entry.as_ref().and_then(crate::desks::name)),
+            closed_desks: RefCell::new(Vec::new()),
+            desk_bar: desks::DeskBar::new(),
+            desk_list: gio::Menu::new(),
+            book_list: gio::Menu::new(),
+            feed_order: RefCell::new(entry.as_ref().and_then(written_order)),
             forgotten: Cell::new(false),
             window_list: gio::Menu::new(),
             trading_panel_shown: Cell::new(crate::windows::flag(&store, entry.as_ref(), trade::SHOW_TRADING_PANEL, false)),
@@ -6161,7 +6211,14 @@ impl Window {
         *this.trade.overlay.borrow_mut() = Some(overlay.clone());
         *this.trade.root.borrow_mut() = Some(root.clone());
         this.watch_sidebar_width();
-        window.set_content(Some(&overlay));
+        // The desks stand over everything a desk has, the window's corner
+        // included: outside the overlay, so nothing laid over the charts
+        // has to know whether the row is there.
+        let desks = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        overlay.set_vexpand(true);
+        desks.append(&this.desk_bar.root);
+        desks.append(&overlay);
+        window.set_content(Some(&desks));
 
         // The first chart. Everything else is a split of this one.
         let first = this.new_default_pane(
@@ -6215,6 +6272,7 @@ impl Window {
         }
         this.rebuild_book_strip();
         this.adopt_window_symbol();
+        this.sync_desk_bar();
         // Either way. The legend was only built on the path that did not
         // restore anything, so a window that came back with its charts came
         // back without the names of what was drawn on them.
@@ -7728,18 +7786,6 @@ impl Window {
         found
     }
 
-    /// Link every chart in every chartbook of the window, or unlink them:
-    /// the Windows menu's *Link all charts* and *Unlink all charts*.
-    pub fn link_window(self: &Rc<Self>, linked: bool) {
-        // The chartbook on screen first, so the window takes the focused
-        // chart's symbol before the others are given it.
-        self.link_book(linked);
-        let count = self.books.borrow().len();
-        for at in (0..count).filter(|at| *at != self.active.get()) {
-            self.link_book_at(at, linked);
-        }
-    }
-
     /// How many charts in every chartbook of the window are linked, of how
     /// many: for `omacharts windows`.
     pub fn linked_count(&self) -> (usize, usize) {
@@ -8238,6 +8284,7 @@ impl Window {
         if let Some(entry) = crate::windows::entry(&self.store, self.id.get()) {
             *self.symbol.borrow_mut() = crate::windows::symbol(&entry);
             *self.custom_title.borrow_mut() = crate::windows::custom_title(&entry);
+            *self.desk_name.borrow_mut() = crate::desks::name(&entry);
         }
         if !self.restore_workspace() {
             // An arrangement that cannot be rebuilt leaves the charts alone:
@@ -8269,6 +8316,7 @@ impl Window {
         // A command can add or remove a whole chartbook, which is the one
         // change that shows outside the charts themselves.
         self.rebuild_book_strip();
+        self.sync_desk_bar();
         self.retitle();
         self.chart_changed_elsewhere();
     }
@@ -9142,9 +9190,11 @@ impl Window {
         book_templates::get(&self.store, id)
     }
 
-    /// How many chartbooks, the one on screen included, are on `template`.
+    /// How many chartbooks, the one on screen and the other desks'
+    /// included, are on `template`.
     pub fn books_on_book_template(&self, template: u32) -> usize {
-        self.books.borrow().iter().filter(|book| book.book_template == Some(template)).count()
+        let here = self.books.borrow().iter().filter(|book| book.book_template == Some(template)).count();
+        here + self.parked_on_book_template(template)
     }
 
     /// Whether the book on screen is on `template`.
@@ -9225,6 +9275,8 @@ impl Window {
             for window in self.shared.windows().iter().filter(|window| !Rc::ptr_eq(window, self)) {
                 window.follow_carried(&carried);
             }
+            // And in the desks not on screen, this window's too.
+            self.change_parked_books(|shows, books| book_templates::follow_carried(&self.store, books, &carried, shows) > 0);
         }
     }
 
@@ -9359,6 +9411,7 @@ impl Window {
                 window.let_go_of_book_template(id);
             }
         }
+        self.change_parked_books(|_, books| book_templates::unlink(books, id) > 0);
         self.let_go_of_book_template(id);
     }
 
@@ -9395,6 +9448,7 @@ impl Window {
         if let Some(mark) = mark {
             self.book_strip.append(&mark);
         }
+        self.fill_book_list();
     }
 
     /// The strip anew, and the trading toggle in the home it now calls for:
@@ -9497,11 +9551,13 @@ impl Window {
             shortcuts::append(&book, "Rename", "win.rename-chartbook");
             shortcuts::append(&book, "Duplicate", "win.duplicate-chartbook");
             shortcuts::append(&book, "Take screenshot", "win.screenshot");
-            // Every chart in the book linked to the window's symbol, which
-            // is how a chartbook becomes one market's in a step. Unlinking
-            // them all is left to the Windows menu and the command.
-            shortcuts::append(&book, "Link all charts", "win.link-book");
             model.append_section(None, &book);
+            // Every chart in the book linked to the desk's symbol, which is
+            // how a chartbook becomes one market's in a step.
+            let link = gio::Menu::new();
+            shortcuts::append(&link, "Link all charts", "win.link-book");
+            shortcuts::append(&link, "Unlink all charts", "win.unlink-book");
+            model.append_section(None, &link);
             let template = gio::Menu::new();
             template.append_submenu(Some("Template"), &this.book_template_menu());
             model.append_section(None, &template);
@@ -9686,10 +9742,12 @@ impl Window {
     /// everything a header bar's blank space did.
     fn build_corner(self: &Rc<Self>, split: &gtk::Paned) -> gtk::WindowHandle {
         let menu = gio::Menu::new();
-        let books = gio::Menu::new();
-        shortcuts::append(&books, "New chartbook", "win.new-chartbook");
-        menu.append_section(None, &books);
-        menu.append_submenu(Some(several::WINDOWS_MENU), &self.windows_menu());
+        // Each a collection of the one under it.
+        let levels = gio::Menu::new();
+        levels.append_submenu(Some(several::WINDOWS_MENU), &self.windows_menu());
+        levels.append_submenu(Some(desks::DESKS_MENU), &self.desks_menu());
+        levels.append_submenu(Some(chartbooks::CHARTBOOKS_MENU), &self.chartbooks_menu());
+        menu.append_section(None, &levels);
         shortcuts::append(&menu, "Preferences", "win.preferences");
         shortcuts::append(&menu, "Log", "win.log");
         shortcuts::append(&menu, "Keyboard Shortcuts", "win.shortcuts");
@@ -9996,6 +10054,7 @@ impl Window {
         self.window.add_action(&preferences);
 
         self.wire_window_actions();
+        self.wire_desk_actions();
 
         let shortcuts = gio::SimpleAction::new("shortcuts", None);
         let this = self.clone();
@@ -10037,6 +10096,7 @@ impl Window {
         rename_book.connect_activate(move |_, _| this.rename_active_book());
         self.window.add_action(&rename_book);
 
+        self.wire_chartbook_list();
         let duplicate_book = gio::SimpleAction::new("duplicate-chartbook", None);
         let this = self.clone();
         duplicate_book.connect_activate(move |_, _| this.duplicate_chartbook());
@@ -10127,7 +10187,7 @@ impl Window {
                     return glib::Propagation::Stop;
                 }
                 // Page up and down rather than the arrows, which with these
-                // three resize the chart and rotate the rail's watchlists.
+                // three walk the desks and rotate the rail's watchlists.
                 let step = match key {
                     Key::Page_Up | Key::KP_Page_Up => Some(-1),
                     Key::Page_Down | Key::KP_Page_Down => Some(1),
@@ -10172,21 +10232,32 @@ impl Window {
                 }
                 // Alt+Left and Right walk every chart in reading order; Up and
                 // Down go to the chart that way. See `focus_along`.
-                Key::Left if alt && !ctrl => {
+                Key::Left if alt && !ctrl && !shift => {
                     this.focus_along(-1);
                     return glib::Propagation::Stop;
                 }
-                Key::Right if alt && !ctrl => {
+                Key::Right if alt && !ctrl && !shift => {
                     this.focus_along(1);
                     return glib::Propagation::Stop;
                 }
-                Key::Up if alt && !ctrl => {
+                Key::Up if alt && !ctrl && !shift => {
                     this.focus_towards(0, -1);
                     return glib::Propagation::Stop;
                 }
-                Key::Down if alt && !ctrl => {
+                Key::Down if alt && !ctrl && !shift => {
                     this.focus_towards(0, 1);
                     return glib::Propagation::Stop;
+                }
+                // Ctrl+Z: bring back the desk closed last. The chart has the
+                // key first, for its drawings. A desk comes up with none of
+                // its changes to undo, so what it takes back was done since.
+                Key::z | Key::Z
+                    if ctrl && !alt && !shift && !this.is_typing() && this.window.visible_dialog().is_none() =>
+                {
+                    return match this.reopen_desk() {
+                        Some(_) => glib::Propagation::Stop,
+                        None => glib::Propagation::Proceed,
+                    };
                 }
                 // Ctrl+L: link the focused chart, or unlink it. A letter, so
                 // it is the same key on every layout, and L for link; Alt+L
@@ -10246,25 +10317,34 @@ impl Window {
                     this.press_f2();
                     return glib::Propagation::Stop;
                 }
-                // Ctrl+W closes the chartbook, and closes the window when
-                // that was the only one — which is what it has always done,
-                // and what every tabbed application does with the last tab.
-                // Ctrl+Q skips the question and quits.
+                // Ctrl+Q quits, from any window. Ctrl+W is a desk's, in the
+                // accelerator table.
                 Key::q if ctrl => {
                     this.shared.quit();
                     return glib::Propagation::Stop;
                 }
-                // Ctrl+Alt+Shift and an arrow resizes the focused chart,
-                // growing it the way the arrow points by moving the divider it
-                // sits against. Up and down are the rail's watchlist rotation
-                // as well, so that is tried first and this falls through rather
-                // than swallowing — two things on one key, separated by what
-                // has the keyboard, the way Ctrl+N already is.
+                // Alt+Shift: sideways through the resolutions. A selected
+                // drawing's label has had them first, to go to that edge, and
+                // only takes them while there is one.
+                Key::Left | Key::Right if alt && shift && !ctrl && !this.is_typing() => {
+                    this.step_timeframe(if key == Key::Left { -1 } else { 1 });
+                    return glib::Propagation::Stop;
+                }
+                // Ctrl+Alt+Shift: up and down through the watchlists while the
+                // rail has the keyboard. Otherwise it resizes the focused
+                // chart, growing it the way the arrow points by moving the
+                // divider it sits against.
                 Key::Left | Key::Right | Key::Up | Key::Down if ctrl && alt && shift => {
-                    if matches!(key, Key::Up | Key::Down)
-                        && this.rotate_watchlist(if key == Key::Up { -1 } else { 1 })
-                    {
+                    let step = match key {
+                        Key::Up => Some(-1),
+                        Key::Down => Some(1),
+                        _ => None,
+                    };
+                    if step.is_some_and(|step| this.rotate_watchlist(step)) {
                         return glib::Propagation::Stop;
+                    }
+                    if this.is_typing() {
+                        return glib::Propagation::Proceed;
                     }
                     let how = match key {
                         Key::Left => pane::Resize::Left,
@@ -10297,17 +10377,12 @@ impl Window {
                     this.step_symbol(1);
                     return glib::Propagation::Stop;
                 }
-                // Resolutions sideways with Ctrl+Shift, which nothing else
-                // claims. Alt is not in it because Ctrl+Alt+Shift and an arrow
-                // resizes the chart now. It stays out of the accelerator table
-                // for the same reason Ctrl+V does: in an entry these two keys
-                // select a word, and the entry has to have them first.
-                Key::Left if ctrl && shift => {
-                    this.step_timeframe(-1);
-                    return glib::Propagation::Stop;
-                }
-                Key::Right if ctrl && shift => {
-                    this.step_timeframe(1);
+                // Desks sideways with Ctrl+Shift. It stays out of the
+                // accelerator table for the same reason Ctrl+V does: in an
+                // entry these two keys select a word, and the entry has to
+                // have them first.
+                Key::Left | Key::Right if ctrl && shift => {
+                    this.step_desk(if key == Key::Left { -1 } else { 1 });
                     return glib::Propagation::Stop;
                 }
                 _ => {}
@@ -12344,6 +12419,16 @@ impl Window {
     /// redraw every chart's account part from it. The default is the
     /// account this window trades in, when it has chosen one.
     pub fn adopt_trading(self: &Rc<Self>) {
+        self.read_trading();
+        // A chart whose account's feed changed with the default is shown
+        // again.
+        self.reroute();
+        self.sync_trading();
+    }
+
+    /// The first half of [`Window::adopt_trading`]: what Trading has now,
+    /// with nothing drawn from it yet.
+    fn read_trading(self: &Rc<Self>) {
         let mut view = crate::trading::View::load(&self.store);
         if let Some(own) = self.trades_with.borrow().clone() {
             view.default = Some(own);
@@ -12353,10 +12438,6 @@ impl Window {
         // went took them with it: either way they are planned no more.
         self.desk.planned.forget(&self.store, |basket| view.book.order(basket).is_some_and(|order| !order.status.working()));
         *self.trading.borrow_mut() = view;
-        // A chart whose account's feed changed with the default is shown
-        // again.
-        self.reroute();
-        self.sync_trading();
     }
 
     /// Read Trading again whenever the desk says logins, sessions or
@@ -13382,6 +13463,7 @@ impl Window {
         for window in self.shared.windows() {
             window.follow_templates_here();
         }
+        self.follow_templates_parked();
         // In case this one is not among them yet, as it is not while it is
         // being built.
         if !self.shared.windows().iter().any(|window| Rc::ptr_eq(window, self)) {
@@ -14176,25 +14258,22 @@ impl Window {
                 continue;
             }
             for stored in &mut book.panes {
-                stored.bar_style = defaults.bar_style.key().to_string();
-                stored.bars_hidden = false;
-                stored.colouring = Some(defaults.colouring.key().to_string());
-                stored.swapped = Some(defaults.swapped);
-                stored.hollow_up = Some(defaults.hollow_up);
-                stored.ohlc_thickness = Some(defaults.ohlc_thickness);
-                stored.session = defaults.session.key().to_string();
-                stored.continuous = Some(defaults.continuous.key().to_string());
-                stored.show_grid = defaults.show_grid;
-                stored.log_scale = defaults.log_scale;
-                stored.shows_drawings = defaults.shows_drawings.any();
-                stored.show_drawings = Some(defaults.shows_drawings);
-                stored.shows_legend = defaults.shows_legend;
-                // Not sending: turning it on or off moves a chart's drawings
-                // between it and its symbol, which only a chart on screen
-                // can do. It takes the default when its book is next open
-                // and somebody applies again.
+                stored.take_defaults(defaults);
             }
         }
+        // And in the window's other desks, which are written down too.
+        crate::windows::update(&self.store, self.window_id(), |entry| {
+            for desk in crate::desks::parked_mut(entry) {
+                let books = desk["workspace"].get_mut("books").and_then(serde_json::Value::as_array_mut);
+                for pane in books.into_iter().flatten().filter_map(|book| book["panes"].as_array_mut()).flatten() {
+                    let Ok(mut stored) = serde_json::from_value::<StoredPane>(pane.clone()) else { continue };
+                    stored.take_defaults(defaults);
+                    if let Ok(taken) = serde_json::to_value(stored) {
+                        *pane = taken;
+                    }
+                }
+            }
+        });
         self.sync_chart_actions(&self.focused_pane());
         self.redraw_current();
         self.save_workspace();

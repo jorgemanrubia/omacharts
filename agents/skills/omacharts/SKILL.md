@@ -57,8 +57,9 @@ names back what it hit.
 chartbook it actually touched — with an implicit target, the only way to catch
 it reaching the wrong one. These are not fire-and-forget.
 
-**Several windows: a command goes to the one used last.** Each window has its
-own chartbooks, data feeds and trading account. A `chart` or `chartbook`
+**Several windows: a command goes to the one used last.** A window is a
+collection of desks, a desk a collection of chartbooks, a chartbook a
+collection of charts (its panes). A `chart` or `chartbook`
 command acts on the window the user used last; `--window NAME` or `--window
 ID`, anywhere on the line, picks another, and `omacharts windows` lists them
 with `*` on the one used last. A title two windows share exits 4 with both
@@ -67,8 +68,20 @@ like the chart. A window is titled by its symbol, unless `windows rename
 Metals` gave it a title of its own; `windows rename` alone takes it away. "The
 same setup for NQ" is `windows new` (needs the app open), which copies the
 window, symbol and all; then `windows symbol NQ` in it, since the new window
-is the one used last. Each window's symbol is its own, so the original stays
+is the one used last. Each desk's symbol is its own, so the original stays
 where it was.
+
+**Desks are tabs along the top of one window**, each with its own chartbooks,
+symbol, sidebar, feeds and account. `omacharts desks` lists them, `*` on the
+one on screen. A command acts on that one; `--desk Metals`, anywhere on the
+line, picks another without putting it on screen: `--desk Metals chart set
+--resolution 1h`, `--desk Metals desks symbol GC`. What needs the charts drawn
+(`chart bars`, `values`, `screenshot`, `zoom`) exits 5 there: `desks show` it,
+then show the one the user was on again. Orders never take `--desk`. `desks
+new NAME` opens a fresh desk of one chart and `desks duplicate DESK NAME`
+copies one whole, each shown at once. `desks close` takes a desk's chartbooks
+with it, without asking; `desks reopen` brings back the last one closed while
+its window stays open.
 
 **On exit 6, start the app or name a chart.** Never retry, and never fall back
 to the stored arrangement — you cannot tell last week's from what is on screen.
@@ -293,18 +306,18 @@ omacharts watchlist create Spreads
 omacharts watchlist add Spreads 'GC/SI' '(SPY+QQQ)/2' '3*CL - HO*42'
 ```
 
-**Each window has one symbol, and its linked charts show it.** A chart is
-linked or unlinked. Every linked chart, in every chartbook of the window,
-on screen or not, shows the window's symbol; the window's title is that
+**Each desk has one symbol, and its linked charts show it.** A chart is
+linked or unlinked. Every linked chart, in every chartbook of the desk,
+on screen or not, shows the desk's symbol; the window's title is that
 symbol, unless it was renamed. A click in the window's sidebar, `omacharts SYMBOL` (the bar
 widget's click, for the window used last), `windows symbol SYMBOL`, or
-`chart set --symbol` on a linked chart sets the window's symbol, and every
+`chart set --symbol` on a linked chart sets the desk's symbol, and every
 linked chart in that window goes with it. No other window is ever touched.
 An unlinked chart changes only when its own symbol is set. Resolution and
 indicators stay each chart's own. So before `chart set --symbol` on a
 linked chart, know that the rest of the window's linked charts go with it;
 `chart list` says which charts are linked and `omacharts windows` shows
-each window's symbol and how many of its charts are linked.
+each desk's symbol and how many of its charts are linked.
 
 **Linked is one symbol across several resolutions** — a daily and an hourly
 that walk the watchlist together. Never leave charts meant to show different
@@ -317,7 +330,7 @@ omacharts chart split vertical --chart pos:0
 omacharts chart set --chart pos:1 --resolution 1h
 ```
 
-**A new chart is linked** and shows the window's symbol: a split, a new
+**A new chart is linked** and shows the desk's symbol: a split, a new
 chartbook's chart, a chart a chartbook template adds. Linking a chart
 (`chart set --link on`) gives the window that chart's symbol, and every
 other linked chart follows; unlinking (`--link off`)
@@ -326,7 +339,7 @@ on starts unlinked rather than moving the window, and says so.
 
 **Every chart at once:** `chartbook link on|off [BOOK]` links or unlinks
 every chart in a chartbook, as its tab's menu does; `windows link on|off`
-every chart in every chartbook of the window, as the Windows menu does.
+every chart in every chartbook of the desk.
 To make the open chartbook follow the list beside it:
 
 ```

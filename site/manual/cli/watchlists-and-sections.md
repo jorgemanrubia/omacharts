@@ -31,7 +31,7 @@ with no list given acts on the default watchlist.
 
 A chartbook's watchlist is set with `chartbook watchlist`
 ([Chartbooks](/manual/cli/chartbooks/)). A click in any rail sets the
-window's symbol ([Linking](/manual/cli/linking/)).
+desk's symbol ([Linking](/manual/cli/linking/)).
 
 ## Making and filling a list
 

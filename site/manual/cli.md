@@ -71,6 +71,7 @@ The commands are documented by topic, each on a page of its own:
 | `omacharts --watchlist LIST [SYMBOL]` | Shows that watchlist, by switching to the chartbook that shows it or pointing the open one at it, and selects the symbol in it. `LIST` is a name or `id:N` |
 | `omacharts --provider NAME [SYMBOL]` | Charts from that feed for this launch only, without changing the stored setting ([Market data](/manual/cli/market-data/)). Typed at an open window, switches it for as long as it stays open |
 | `omacharts --window WINDOW [SYMBOL]` | The same in another window than the one used last, by its title or its id. On a command, picks the window it acts on ([Windows](/manual/cli/windows/)) |
+| `omacharts --desk DESK [SYMBOL]` | The same in that desk of the window, by its name or its id, which is put on screen. On a command, picks the desk it acts on, on screen or not ([Desks](/manual/cli/desks/#reaching-another-desk)) |
 | `omacharts --trading-host HOST [SYMBOL]` | Trades through that computer, over ssh, until the app is quit ([Trading through another computer](/manual/brokers/#trading-through-another-computer)). Refused when the app is already open and trades anywhere else |
 | `omacharts --help`, `-h` | The groups, the launch options and a few examples |
 | `omacharts --version`, `-V` | `omacharts 0.1.22` |
@@ -112,7 +113,8 @@ what you piped in. `-` with nothing piped is refused with exit `2`.
 
 Every `chart` and `chartbook` command acts on the focused chart in the open
 chartbook of the window you used last, unless told otherwise. `--window`
-names another window ([Windows](/manual/cli/windows/)).
+names another window ([Windows](/manual/cli/windows/)), and `--desk` another
+desk of it ([Desks](/manual/cli/desks/#reaching-another-desk)).
 
 
 | Flag | Takes | Default |
@@ -152,7 +154,7 @@ chart 55: resolution 1W
 ## `status show`
 
 `status show` prints the open chartbook and its charts, with `*` on the
-focused one. A line names the window's symbol, and each chart's line gives
+focused one. A line names the desk's symbol, and each chart's line gives
 its position, symbol, resolution and whether it is `linked` or
 `unlinked`.
 
@@ -183,7 +185,7 @@ sidebar on, drawing tools off
 
 The second line says whether the sidebar and the drawing tools are out ([Showing and hiding the sidebars](/manual/cli/showing-and-hiding-the-sidebars/)).
 
-`--json` adds the window's symbol (`windowSymbol`), every chart's settings
+`--json` adds the desk's symbol (`windowSymbol`), every chart's settings
 (style, colouring, session, scales, whether it is linked, whether it shows and sends drawings, indicators and chart template),
 `sidebar` and `drawingTools`, and `windowOpen`, which says whether you are
 reading the window or the stored data.
@@ -345,6 +347,7 @@ codes](#exit-codes).
 | `chartbook` | Chartbooks | [Chartbooks](/manual/cli/chartbooks/); `chartbook template` under [Chartbook templates](/manual/cli/chartbook-templates/); `chartbook sidebar` under [Showing and hiding the sidebars](/manual/cli/showing-and-hiding-the-sidebars/); `chartbook screenshot` under [Screenshots](/manual/cli/screenshots/) |
 | `chart` | The charts in a chartbook | [Charts](/manual/cli/charts/) (`set`, `range`), [Indicators](/manual/cli/indicators/), [Drawings](/manual/cli/drawings/), [Measure](/manual/cli/drawings/measure/), [Zoom](/manual/cli/drawings/zoom/), [Arranging charts](/manual/cli/arranging-charts/) (`list`, `split`, `close`, `focus`), [Linking](/manual/cli/linking/), [Sharing the crosshair](/manual/cli/sharing-the-crosshair/) (`crosshair`), [Showing and hiding the sidebars](/manual/cli/showing-and-hiding-the-sidebars/) (`drawing-tools`), [Screenshots](/manual/cli/screenshots/) |
 | `template` | Chart templates | [Chart templates](/manual/cli/chart-templates/) |
+| `desks` | The desks of a window: listing, opening, showing, renaming, ordering and closing them | [Desks](/manual/cli/desks/) |
 | `windows` | The windows: listing, opening, closing and raising them, each one's symbol and the charts linked to it | [Windows](/manual/cli/windows/), [Linking](/manual/cli/linking/) |
 | `provider` | The data feed, and signing in to one | [Market data](/manual/cli/market-data/) |
 | `trading` | Trading logins, accounts, positions and orders | [Trading](/manual/cli/trading/) |

@@ -11,6 +11,7 @@ pub mod large_orders;
 pub mod cache;
 pub mod chart_defaults;
 pub mod clock;
+pub mod desks;
 pub mod dictation;
 pub mod cli;
 pub mod features;

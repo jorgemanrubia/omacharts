@@ -112,6 +112,13 @@ pub const LAUNCH: &[Launch] = &[
         values: &[],
     },
     Launch {
+        long: "desk",
+        value: "DESK",
+        help: "the desk of that window a command acts on, on screen or not, or a symbol opens in, \
+               by its name or id; the one on screen otherwise. `omacharts desks` lists them",
+        values: &[],
+    },
+    Launch {
         long: "watchlist",
         value: "LIST",
         help: "show this watchlist, switching to the chartbook showing it, and \
@@ -202,7 +209,7 @@ pub const IN_THE_CALLER: &[(&str, &str)] =
 /// `omacharts windows` is `omacharts windows list`. The verb is listed as
 /// usual; this only lets the group stand alone, for the one question it is
 /// asked most.
-pub const BARE: &[(&str, &str)] = &[("windows", "list")];
+pub const BARE: &[(&str, &str)] = &[("windows", "list"), ("desks", "list")];
 
 /// The groups the parser accepts and no listing shows: not `--help`, not
 /// `surface --json`, not the completions, the man page or the skill, all of
@@ -644,8 +651,8 @@ pub const SURFACE: &[Noun] = &[
     },
     Noun {
         name: "windows",
-        about: "The windows: each its own chartbooks, rail, feeds, trading account and symbol, \
-                which every linked chart in it shows",
+        about: "The windows: each a collection of desks, showing one at a time. What is said of a window here, its symbol, \
+                linked charts, feeds and account, is that desk's",
         local: false,
         verbs: &[
             Verb {
@@ -675,8 +682,8 @@ pub const SURFACE: &[Noun] = &[
             },
             Verb {
                 name: "symbol",
-                about: "Set a window's symbol, as a click in its sidebar does: every linked chart in \
-                        every chartbook of the window shows it, and the window is titled by it; no \
+                about: "Set a desk's symbol, as a click in its sidebar does: every linked chart in \
+                        every chartbook of the desk shows it, and the window is titled by it; no \
                         other window is touched. Of the window used last, or the one --window names",
                 args: &[
                     Arg::req("SYMBOL", "the ticker, or the ticker and its venue: SAP DE and SAP.DE are one"),
@@ -690,9 +697,8 @@ pub const SURFACE: &[Noun] = &[
             },
             Verb {
                 name: "link",
-                about: "Link every chart in every chartbook of a window, each taking the window's \
-                        symbol, or unlink them all, each keeping what it shows; as Link all charts \
-                        and Unlink all charts in the Windows menu do",
+                about: "Link every chart in every chartbook of a desk, each taking the desk's \
+                        symbol, or unlink them all, each keeping what it shows",
                 args: &[Arg::req("STATE", "on to link every chart, off to unlink them").of(SWITCHES)],
                 flags: &[],
                 example: "omacharts windows link on",
@@ -731,6 +737,120 @@ pub const SURFACE: &[Noun] = &[
                 json: true,
                 writes: false,
                 workspace: false,
+            },
+        ],
+    },
+    Noun {
+        name: "desks",
+        about: "The desks of a window, tabs along its top: each a collection of chartbooks with a sidebar, \
+                feeds, trading account and symbol of its own, one on screen at a time",
+        local: false,
+        verbs: &[
+            Verb {
+                name: "list",
+                about: "Every desk of the window used last, or the one --window names, in the order of the tabs: its id, its name, which is its symbol unless it was given one (custom), its symbol, how many chartbooks it has, and which is on screen; --json adds the chartbook it shows, its linked charts, its feeds and its account; `omacharts desks` alone does the same",
+                args: &[],
+                flags: &[],
+                example: "omacharts desks list --json",
+                json: true,
+                writes: false,
+                workspace: true,
+            },
+            Verb {
+                name: "new",
+                about: "Open a fresh desk beside the one on screen and show it, as New desk does: one chartbook of one chart, on the same symbol, feeds and account",
+                args: &[Arg::opt("NAME", "what to call it; its symbol when left out")],
+                flags: &[],
+                example: "omacharts desks new Metals",
+                json: true,
+                writes: true,
+                workspace: true,
+            },
+            Verb {
+                name: "duplicate",
+                about: "Copy a desk into one beside it and show the copy, as Duplicate desk does: the same chartbooks, charts, indicators, sidebar, feeds and account, which from then on are its own",
+                args: &[
+                    Arg::opt("DESK", "the desk, by its name or id; the one on screen when left out"),
+                    Arg::opt("NAME", "what to call the copy; the desk's name and \"copy\" when left out"),
+                ],
+                flags: &[],
+                example: "omacharts desks duplicate Index Tech",
+                json: true,
+                writes: true,
+                workspace: true,
+            },
+            Verb {
+                name: "show",
+                about: "Put a desk on screen, as a click on its tab does",
+                args: &[Arg::req("DESK", "the desk, by its name or id")],
+                flags: &[],
+                example: "omacharts desks show 1",
+                json: true,
+                writes: true,
+                workspace: true,
+            },
+            Verb {
+                name: "rename",
+                about: "Give a desk a name, which it is called whatever it charts. An empty or missing name takes it away, and the desk is named after its symbol again",
+                args: &[Arg::req("DESK", "the desk, by its name or id"), Arg::opt("NAME", "the desk's name; \"\" or nothing for its symbol")],
+                flags: &[],
+                example: "omacharts desks rename 1 Index",
+                json: true,
+                writes: true,
+                workspace: true,
+            },
+            Verb {
+                name: "symbol",
+                about: "Set a desk's symbol, as a click in its sidebar does: every linked chart in every chartbook of it shows it, and no other desk is touched. Of the desk on screen, or the one --desk names",
+                args: &[
+                    Arg::req("SYMBOL", "the ticker, or the ticker and its venue: SAP DE and SAP.DE are one"),
+                    Arg::opt("SUFFIX", "the venue suffix for a listing abroad, such as DE"),
+                ],
+                flags: &[],
+                example: "omacharts desks symbol GC",
+                json: true,
+                writes: true,
+                workspace: true,
+            },
+            Verb {
+                name: "link",
+                about: "Link every chart in every chartbook of a desk, each taking the desk's symbol, or unlink them all, each keeping what it shows. Of the desk on screen, or the one --desk names",
+                args: &[Arg::req("STATE", "on to link every chart, off to unlink them").of(SWITCHES)],
+                flags: &[],
+                example: "omacharts desks link on",
+                json: true,
+                writes: true,
+                workspace: true,
+            },
+            Verb {
+                name: "move",
+                about: "Put a desk at another place in the row of tabs",
+                args: &[Arg::req("DESK", "the desk, by its name or id"), Arg::req("POSITION", "which tab it becomes, 1 being the first")],
+                flags: &[],
+                example: "omacharts desks move Metals 1",
+                json: true,
+                writes: true,
+                workspace: true,
+            },
+            Verb {
+                name: "close",
+                about: "Close a desk and its chartbooks, as Close desk does. `desks reopen` brings it back. The only desk of a window is refused",
+                args: &[Arg::req("DESK", "the desk, by its name or id")],
+                flags: &[],
+                example: "omacharts desks close Metals",
+                json: true,
+                writes: true,
+                workspace: true,
+            },
+            Verb {
+                name: "reopen",
+                about: "Bring back the desk closed last, as it was, as Ctrl+Z does; again, the one closed before it. Needs the window it was closed in, still open",
+                args: &[],
+                flags: &[],
+                example: "omacharts desks reopen",
+                json: true,
+                writes: true,
+                workspace: true,
             },
         ],
     },
@@ -1145,7 +1265,7 @@ pub const SURFACE: &[Noun] = &[
             },
             Verb {
                 name: "link",
-                about: "Link every chart in a chartbook, each taking the window's symbol, or unlink \
+                about: "Link every chart in a chartbook, each taking the desk's symbol, or unlink \
                         them all, each keeping what it shows; as Link all charts and Unlink all charts \
                         on its tab do",
                 args: &[
@@ -1402,7 +1522,7 @@ pub const SURFACE: &[Noun] = &[
                     Flag::valued(
                         "link",
                         "BOOL",
-                        "linked to the window's symbol, which every linked chart in the window shows: on takes \
+                        "linked to the desk's symbol, which every linked chart in the window shows: on takes \
                          it, and --symbol on a linked chart moves the window and every linked chart in it; \
                          off keeps what the chart shows, and changes only with --symbol",
                     )

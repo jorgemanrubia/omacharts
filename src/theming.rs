@@ -856,6 +856,109 @@ button.list-row-action { min-height: 0; min-width: 0; padding: 3px; }
   border: 1px solid alpha(@card_fg_color, 0.10);
 }
 
+/* The desk row, along the top, and only once there is a second desk to
+   switch to. The chartbook strip's elder: the same quiet pills on the same
+   ground with one hairline between them and the charts, but a size up, in
+   the weight of a title, and with the only accent in either row on the desk
+   you are in — the wash a selected symbol wears in the rail, ringed, because
+   a desk is the bigger choice. Everything below the row belongs to that
+   desk, so the row runs the window's whole width, rail included. */
+.desk-bar {
+  /* 3 + 22 + 3, and the hairline: 29 pixels, five more than the strip. */
+  padding: 3px 4px 3px 3px;
+  border-bottom: 1px solid alpha(currentColor, 0.08);
+}
+/* Where the row runs on past its edge, it fades into the ground rather than
+   being cut: GTK's own undershoot, so nothing has to watch the scrolling. */
+.desk-scroller undershoot.left,
+.desk-scroller undershoot.right {
+  background-size: 24px 100%;
+  background-repeat: no-repeat;
+}
+.desk-scroller undershoot.left {
+  background-image: linear-gradient(to right, @window_bg_color, alpha(@window_bg_color, 0));
+  background-position: left;
+}
+.desk-scroller undershoot.right {
+  background-image: linear-gradient(to left, @window_bg_color, alpha(@window_bg_color, 0));
+  background-position: right;
+}
+
+/* One desk. The glyph buttons' box — 22 pixels, the same rounding — so the +
+   beside it and the corner's buttons below are the same furniture. One
+   weight whether it is the desk you are in or not, or the row would shuffle
+   sideways at every switch. */
+.desk-tab {
+  min-height: 22px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 0.9em;
+  font-weight: 600;
+  transition: background-color 120ms ease-out, box-shadow 120ms ease-out;
+}
+/* The quiet is on the name, not the tab, so the focus ring keeps its
+   strength on a desk you are not in. */
+.desk-tab > .desk-name {
+  opacity: 0.55;
+  transition: opacity 120ms ease-out;
+}
+.desk-tab:hover { background-color: alpha(currentColor, 0.07); }
+.desk-tab:hover > .desk-name { opacity: 0.85; }
+.desk-tab:active { background-color: alpha(currentColor, 0.12); }
+
+/* The desk you are in. */
+.desk-tab.active {
+  background-color: alpha(@accent_color, 0.16);
+  box-shadow: inset 0 0 0 1px alpha(@accent_color, 0.38);
+}
+.desk-tab.active > .desk-name { opacity: 1; }
+.desk-tab.active:hover { background-color: alpha(@accent_color, 0.22); }
+.desk-tab.active:active { background-color: alpha(@accent_color, 0.28); }
+
+/* Reached with Tab. Inside the pill, so the ring moves nothing and is not
+   clipped by the row's edge. */
+.desk-tab:focus-visible {
+  outline: 2px solid alpha(@accent_color, 0.75);
+  outline-offset: -2px;
+}
+
+/* The one being dragged stays where it was, faded, until it lands. Where it
+   will land is `.drop-marked`'s line, as on the chartbook strip. */
+.desk-tab.dragging { opacity: 0.4; }
+
+/* Being renamed: the chart's ground under the text and a full-strength ring,
+   in the pill's own box, so the row does not jump when it starts or ends. */
+.desk-tab.renaming {
+  background-color: @view_bg_color;
+  box-shadow: inset 0 0 0 1px @accent_color;
+}
+.desk-rename {
+  font-size: inherit;
+  font-weight: inherit;
+  min-height: 0;
+  padding: 0;
+}
+
+/* One more desk. Past the row's end rather than inside it, so it stays put
+   when the row scrolls. */
+button.desk-add {
+  min-width: 22px;
+  min-height: 22px;
+  padding: 0;
+  margin-left: 4px;
+  border-radius: 6px;
+  -gtk-icon-size: 12px;
+  opacity: 0.45;
+  transition: opacity 120ms ease-out, background-color 120ms ease-out;
+}
+button.desk-add:hover { opacity: 1; background-color: alpha(currentColor, 0.12); }
+button.desk-add:active { background-color: alpha(currentColor, 0.18); }
+button.desk-add:focus-visible {
+  opacity: 1;
+  outline: 2px solid alpha(@accent_color, 0.75);
+  outline-offset: -2px;
+}
+
 /* The chartbook strip, along the bottom, and only once there is a second
    book to switch to. A status line rather than a tab bar: the window manager
    puts its workspaces on a thin band at an edge and so does this, which is

@@ -482,6 +482,9 @@ fn put_back(store: &Store, kept: Vec<(String, String)>) {
         let mut windows = crate::windows::entries(store);
         for window in &mut windows {
             forget_widths(&mut window["workspace"]);
+            for desk in crate::desks::parked_mut(window) {
+                forget_widths(&mut desk["workspace"]);
+            }
         }
         crate::windows::save_entries(store, &windows);
     }

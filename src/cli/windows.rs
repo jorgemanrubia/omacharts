@@ -103,14 +103,8 @@ fn listed(store: &Store, live: Option<&dyn Live>) -> Vec<WindowInfo> {
                 linked: every.iter().filter(|chart| chart.linked()).count(),
                 charts: every.len(),
                 chartbook,
-                feeds: match entry["feeds"].as_array() {
-                    Some(feeds) => feeds.iter().filter_map(|feed| feed.as_str().map(String::from)).collect(),
-                    None => crate::feeds::stored_order(store),
-                },
-                account: entry["trades_with"]
-                    .as_str()
-                    .map(String::from)
-                    .or_else(|| store.setting(crate::trading::DEFAULT_ACCOUNT)),
+                feeds: windows::feeds_of(store, entry),
+                account: windows::account_of(store, entry),
                 last_used: last == Some(id),
             })
         })
@@ -175,7 +169,7 @@ fn list(store: &Store, live: Option<&dyn Live>, as_json: bool) -> Result<String,
 /// `windows symbol SYMBOL [SUFFIX]`: the window's symbol, as a click in its
 /// sidebar sets it. Every linked chart in the window shows it, in every
 /// chartbook; no other window is touched.
-fn symbol(store: &Store, m: &clap::ArgMatches, as_json: bool, live: Option<&dyn Live>) -> Result<String, Fault> {
+pub(super) fn symbol(store: &Store, m: &clap::ArgMatches, as_json: bool, live: Option<&dyn Live>) -> Result<String, Fault> {
     let given = super::exec::arg(m, "SUFFIX").map(|suffix| suffix.to_uppercase());
     let index = crate::inventory::everything();
     let (symbol, suffix) = super::exec::listing(&index, required(m, "SYMBOL")?, given);
@@ -227,7 +221,7 @@ fn rename(store: &Store, m: &clap::ArgMatches, as_json: bool, live: Option<&dyn 
 /// `windows link on|off`: every chart in every chartbook of the window
 /// linked, on the focused chart's symbol, which becomes the window's; or
 /// unlinked, keeping what it shows.
-fn link(store: &Store, m: &clap::ArgMatches, as_json: bool, live: Option<&dyn Live>) -> Result<String, Fault> {
+pub(super) fn link(store: &Store, m: &clap::ArgMatches, as_json: bool, live: Option<&dyn Live>) -> Result<String, Fault> {
     let linked = super::exec::switched(required(m, "STATE")?)?;
     let mut workspace = charts::Workspace::load(store);
     // The focused chart gives the window its symbol, as linking one chart

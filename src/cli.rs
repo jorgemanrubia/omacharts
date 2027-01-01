@@ -29,9 +29,11 @@ use omacharts_engine::{Instrument, Provider, SearchIndex, Timeframe};
 use crate::loader::{Listing, Loader, Request, BACKFILL};
 use crate::store::{Store, ROOT_SECTION};
 
+pub mod aside;
 pub mod charts;
 pub mod completions;
 pub mod context;
+pub mod desks;
 pub mod exec;
 pub mod parser;
 pub mod skill;
@@ -314,6 +316,31 @@ pub trait Live {
     fn rename_window(&self, _title: Option<&str>) -> Option<String> {
         None
     }
+    /// Change this window's desks, by `change`, which is handed the window
+    /// as it is written down and says whether it changed anything: see
+    /// [`crate::desks`]. Whether it did.
+    fn change_desks(&self, _change: &mut dyn FnMut(&mut serde_json::Value) -> bool) -> bool {
+        false
+    }
+    /// Bring back the desk closed last, as Ctrl+Z does. Its id, or `None`
+    /// with none closed since the window opened.
+    fn reopen_desk(&self) -> Option<crate::desks::Id> {
+        None
+    }
+    /// A command changed a desk this window is not showing, with `--desk`:
+    /// draw its tab again. With `on_screen`, the desk on screen changed with
+    /// it, and is read again. Nothing to do without a window.
+    fn desks_changed(&self, _on_screen: bool) {}
+    /// The feed order stored before the one a command just stored.
+    fn feed_order_before(&self) -> Vec<String> {
+        Vec::new()
+    }
+    /// The feed order now stored was chosen for a desk not on screen: every
+    /// window keeps the one it charts from.
+    fn keep_feeds(&self) {}
+    /// The default account was `was` until one was chosen for a desk not on
+    /// screen: every window that traded in it still does.
+    fn keep_account(&self, _was: &str) {}
     /// What is selected on chart `pane` of the chartbook on screen: held by
     /// the window and nowhere else, so nothing without one.
     fn selection(&self, _pane: u32) -> Option<Selection> {
@@ -632,6 +659,8 @@ pub struct Launched {
     /// The window `--window` named, as typed: resolved against the windows
     /// open, or with none open, the windows written down.
     pub window: Option<String>,
+    /// The desk `--desk` named, as typed: resolved against the window's.
+    pub desk: Option<String>,
     /// The computer `--trading-host` named, checked to be a name ssh can be
     /// given.
     pub trading_host: Option<String>,
@@ -656,6 +685,7 @@ pub fn peel_launch(args: &[String]) -> Result<Launched, Fault> {
     let mut provider = None;
     let mut watchlist = None;
     let mut window = None;
+    let mut desk = None;
     let mut trading_host = None;
     let mut rest = args.iter();
 
@@ -679,12 +709,15 @@ pub fn peel_launch(args: &[String]) -> Result<Launched, Fault> {
             "provider" => provider = Some(feed_named(&value)?),
             "watchlist" => watchlist = Some(value),
             "window" => window = Some(value),
+            "desk" => desk = Some(value),
             "trading-host" => trading_host = Some(tunnel::checked(&value).map_err(Fault::usage)?.to_string()),
             // Unreachable while every entry in LAUNCH has an arm, and the
             // compiler cannot know that. A new launch option lands here.
             other => return Err(Fault::usage(format!("--{other} is not handled"))),
         }
     }
+
+    name_the_noun(&mut kept);
 
     // A list to open things in means nothing to a command, and a command
     // that ran as if it had been scoped to one is worse than one that was
@@ -703,7 +736,7 @@ pub fn peel_launch(args: &[String]) -> Result<Launched, Fault> {
         return Err(Fault::usage("--trading-host starts the app; it does not apply to commands".into()));
     }
 
-    Ok(Launched { args: kept, provider, watchlist, window, trading_host })
+    Ok(Launched { args: kept, provider, watchlist, window, desk, trading_host })
 }
 
 /// The watchlist `--watchlist` named, a name or `id:N`, as its id and name.
@@ -727,6 +760,23 @@ fn feed_named(name: &str) -> Result<&'static omacharts_engine::providers::Listed
             spec::launch_values("provider").join(", ")
         ))
     })
+}
+
+/// `omacharts desk new` is `omacharts desks new`, and the same for a window:
+/// every other noun is singular, and read as a symbol it would put one
+/// called DESK on the chart. Only before a verb or a request for help,
+/// because on its own DESK is a symbol there is.
+fn name_the_noun(args: &mut [String]) {
+    let [_, first, second, ..] = args else { return };
+    let plural = match first.as_str() {
+        "desk" => "desks",
+        "window" => "windows",
+        _ => return,
+    };
+    let verbs = spec::SURFACE.iter().filter(|noun| noun.name == plural).flat_map(|noun| noun.verbs);
+    if matches!(second.as_str(), "--help" | "-h" | "--json") || verbs.into_iter().any(|verb| verb.name == second) {
+        *first = plural.to_string();
+    }
 }
 
 /// Is this argument list a command rather than a symbol to open?
@@ -775,24 +825,28 @@ pub fn tells_the_window(args: &[String]) -> bool {
 /// same commands work with nothing running, which is what makes this usable
 /// over ssh and out of a script.
 pub fn run(args: &[String], store: &Store, live: Option<&dyn Live>, caller: &dyn Caller) -> Outcome {
-    run_for(args, store, live, caller, None)
+    run_for(args, store, live, caller, None, None)
 }
 
 /// [`run`], on the window `window` names when no window is open to say: see
 /// [`spec::LAUNCH`]'s `--window`. With one open, the caller has already
-/// picked it among the windows open, and `live` is it.
+/// picked it among the windows open, and `live` is it. With `desk`, on that
+/// desk of the window's, on screen or not.
 pub fn run_for(
     args: &[String],
     store: &Store,
     live: Option<&dyn Live>,
     caller: &dyn Caller,
     window: Option<&str>,
+    desk: Option<&str>,
 ) -> Outcome {
     // Still on the line when the caller did not peel the launch options:
     // taken off here, so the parser never sees it.
-    let stripped = args.iter().any(|arg| arg.starts_with("--window")).then(|| strip_window(args));
-    let args = stripped.as_ref().map_or(args, |(kept, _)| kept.as_slice());
-    let window = window.or(stripped.as_ref().and_then(|(_, typed)| typed.as_deref()));
+    let (kept, typed_window) = strip(args, "--window");
+    let (kept, typed_desk) = strip(&kept, "--desk");
+    let args = kept.as_slice();
+    let window = window.or(typed_window.as_deref());
+    let desk = desk.or(typed_desk.as_deref());
     let target = match (live.and_then(Live::window_id), window) {
         (Some(id), _) => Some(id),
         (None, Some(named)) => match pick_window(&crate::windows::named(store), named) {
@@ -802,7 +856,10 @@ pub fn run_for(
         (None, None) => None,
     };
     let before = charts::aim(target);
-    let mut outcome = run_aimed(args, store, live, caller);
+    let mut outcome = match desk {
+        Some(desk) => aside::run(args, store, live, caller, desk),
+        None => run_aimed(args, store, live, caller),
+    };
     charts::aim(before);
     if outcome.code == EXIT_OK && names_its_window(args) {
         name_the_window(&mut outcome, store, live, target);
@@ -810,13 +867,13 @@ pub fn run_for(
     outcome
 }
 
-/// `args` without `--window` and its value, and the value.
-fn strip_window(args: &[String]) -> (Vec<String>, Option<String>) {
+/// `args` without `option` and its value, and the value.
+fn strip(args: &[String], option: &str) -> (Vec<String>, Option<String>) {
     let mut kept = Vec::with_capacity(args.len());
     let mut named = None;
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
-        match arg.strip_prefix("--window") {
+        match arg.strip_prefix(option) {
             Some("") => named = rest.next().cloned(),
             Some(value) if value.starts_with('=') => named = Some(value[1..].to_string()),
             _ => kept.push(arg.clone()),
@@ -845,7 +902,7 @@ pub fn pick_window(windows: &[crate::windows::Named], selector: &str) -> Result<
 fn names_its_window(args: &[String]) -> bool {
     let words: Vec<&str> = args.iter().skip(1).map(String::as_str).filter(|word| !word.starts_with('-')).collect();
     match words.as_slice() {
-        ["chart" | "chartbook" | "trading", ..] => true,
+        ["chart" | "chartbook" | "trading" | "desks", ..] => true,
         ["config", "set", key, ..] => *key == crate::feeds::SETTING || *key == crate::feeds::ONE_FEED,
         _ => false,
     }
@@ -871,9 +928,17 @@ fn name_the_window(outcome: &mut Outcome, store: &Store, live: Option<&dyn Live>
         }
     };
     let (Some(id), Some(title)) = (id, title) else { return };
+    name_in(outcome, "window", id, &title);
+}
+
+/// Say which window, or which desk, by `what`, an answer is about.
+fn name_in(outcome: &mut Outcome, what: &str, id: u64, title: &str) {
     let text = outcome.out.trim_end();
+    if text.is_empty() {
+        return;
+    }
     if let Ok(serde_json::Value::Object(mut fields)) = serde_json::from_str::<serde_json::Value>(text) {
-        fields.insert("window".into(), serde_json::json!({"id": id, "title": title}));
+        fields.insert(what.into(), serde_json::json!({"id": id, "title": title}));
         outcome.out = format!("{}\n", serde_json::Value::Object(fields));
         return;
     }
@@ -881,8 +946,8 @@ fn name_the_window(outcome: &mut Outcome, store: &Store, live: Option<&dyn Live>
         return;
     }
     outcome.out = match text.contains('\n') {
-        false => format!("{text}, window {title}\n"),
-        true => format!("window {title} (id {id})\n{text}\n"),
+        false => format!("{text}, {what} {title}\n"),
+        true => format!("{what} {title} (id {id})\n{text}\n"),
     };
 }
 
@@ -1699,6 +1764,10 @@ impl Live for Rc<crate::ui::Window> {
         Some(crate::ui::Window::title(self))
     }
 
+    fn change_desks(&self, change: &mut dyn FnMut(&mut serde_json::Value) -> bool) -> bool {
+        crate::ui::Window::change_desks(self, change)
+    }
+
     fn reload_workspace(&self) {
         crate::ui::Window::reload_workspace(self);
     }
@@ -1766,6 +1835,28 @@ impl Live for Rc<crate::ui::Window> {
 
     fn adopt_features(&self) {
         self.shared().each(crate::ui::Window::adopt_features);
+    }
+
+    fn reopen_desk(&self) -> Option<crate::desks::Id> {
+        crate::ui::Window::reopen_desk(self)
+    }
+
+    fn desks_changed(&self, on_screen: bool) {
+        crate::ui::Window::desks_changed(self, on_screen);
+    }
+
+    fn feed_order_before(&self) -> Vec<String> {
+        self.shared().stored_feeds()
+    }
+
+    fn keep_feeds(&self) {
+        self.shared().keep_feeds();
+    }
+
+    fn keep_account(&self, was: &str) {
+        for window in self.shared().windows() {
+            window.keep_account(was);
+        }
     }
 
     fn set_window_symbol(&self, instrument: &omacharts_engine::Instrument) -> Option<usize> {
@@ -2068,6 +2159,20 @@ mod tests {
         let outcome = run(&args, &store, Some(&Breaks), &Here);
         assert_eq!(outcome.code, EXIT_BUG);
         assert!(outcome.err.contains("status show"), "it has to say which: {}", outcome.err);
+    }
+
+    #[test]
+    fn a_desk_or_a_window_is_a_command_in_the_singular_too() {
+        let peeled = |typed: &str| {
+            let args: Vec<String> = typed.split_whitespace().map(String::from).collect();
+            peel_launch(&args).expect("a command line").args.join(" ")
+        };
+        assert_eq!(peeled("omacharts desk new Jorge"), "omacharts desks new Jorge");
+        assert_eq!(peeled("omacharts desk --help"), "omacharts desks --help");
+        assert_eq!(peeled("omacharts --window 2 window close NQ"), "omacharts windows close NQ");
+        // The ticker, alone or with its venue.
+        assert_eq!(peeled("omacharts desk"), "omacharts desk");
+        assert_eq!(peeled("omacharts DESK US"), "omacharts DESK US");
     }
 
     /// `main` asks this to decide where a command runs, so the answer has to

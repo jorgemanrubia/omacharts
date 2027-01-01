@@ -1317,7 +1317,7 @@ impl Watchlist {
         let keys = gtk::EventControllerKey::new();
         let this = self.clone();
         keys.connect_key_pressed(move |_, key, _, state| {
-            // Exactly Ctrl and Shift: with Alt as well it is New window.
+            // Exactly Ctrl and Shift: with Alt as well it is another key.
             use gtk::gdk::ModifierType;
             let wanted = ModifierType::CONTROL_MASK | ModifierType::SHIFT_MASK;
             let held = state

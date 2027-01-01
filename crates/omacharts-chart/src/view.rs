@@ -4714,7 +4714,9 @@ impl ChartView {
             Key::Up | Key::Down
                 if !view.state.borrow().selected.is_empty()
                     && modifiers.contains(gtk::gdk::ModifierType::CONTROL_MASK)
-                    && modifiers.contains(gtk::gdk::ModifierType::SHIFT_MASK) =>
+                    && modifiers.contains(gtk::gdk::ModifierType::SHIFT_MASK)
+                    // With Alt as well it resizes the chart.
+                    && !alt(modifiers) =>
             {
                 view.restack_selected(key == Key::Up);
                 glib::Propagation::Stop

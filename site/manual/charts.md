@@ -26,7 +26,7 @@ crop: none (resized to 2000 wide)
 
 ## Resolutions
 
-A chart's resolution is what makes one of its bars: a span of time such as `5m` or `1D`, an amount of volume such as `100V`, or a range of ticks such as `8R`. Type a digit over the chart to change it, or press <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd> to step along the resolution strip. See [Resolutions](/manual/resolutions/).
+A chart's resolution is what makes one of its bars: a span of time such as `5m` or `1D`, an amount of volume such as `100V`, or a range of ticks such as `8R`. Type a digit over the chart to change it, or press <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd> to step along the resolution strip. See [Resolutions](/manual/resolutions/).
 
 ## Sessions
 
@@ -509,7 +509,7 @@ crop: 560,262,640,986   (the whole menu, 20px layout margin)
 | **Sidebars** › **Drawing tools**, **Watchlist** | Shows or hides each sidebar, ticked while it is open, with its key | [The tools](/manual/drawings/#the-tools), [The sidebar](/manual/watchlists/#the-sidebar) |
 | **Maximize** / **Restore** | Gives the chart the window, or puts it back. Only with two charts or more | [Splitting and arranging charts](/manual/layouts/#maximising-a-chart) |
 | **Close chart** | Closes it. Only with two charts or more | [Splitting and arranging charts](/manual/layouts/#closing-a-chart) |
-| **Linked** | Ticked while the chart is linked to the window's symbol; links or unlinks it, as <kbd>Ctrl</kbd> + <kbd>L</kbd> does | [Linking](/manual/watchlists/#linking) |
+| **Linked** | Ticked while the chart is linked to the desk's symbol; links or unlinks it, as <kbd>Ctrl</kbd> + <kbd>L</kbd> does | [Linking](/manual/watchlists/#linking) |
 | **Take screenshot** | A picture of the chart, to the clipboard | [Screenshots](/manual/screenshots/) |
 | **Remove all drawings** | Deletes every drawing on the chart. Only there while it has some | [Drawings](/manual/drawings/) |
 | **Indicators…** | The Indicators page of Chart settings | [Indicators](/manual/indicators/) |

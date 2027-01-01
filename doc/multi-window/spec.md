@@ -45,14 +45,10 @@ The main menu gets a Windows submenu:
   [Titles](#titles)).
 - **Close window** — closes this window and forgets it.
 
-Then, in a section of their own, **Link all charts** and **Unlink all
-charts**, for every chartbook of the window (see [Linking](#linking-one-symbol-per-window)).
-
 Under them, every open window by its title, with the current one checked;
 picking one raises it.
 
-Keys: **Ctrl+Alt+Shift+N** is New window, next to Ctrl+N for chartbooks. It
-is in the shortcuts sheet and shown in the menu. Ctrl+Q keeps quitting the whole app.
+Keys: New window has none. Ctrl+Q keeps quitting the whole app.
 Omarchy already closes a window with its own key, which is Close window.
 The rail's Ctrl+Shift+N (new section) currently checks only that Ctrl and
 Shift are held (`src/ui/watchlist.rs`). It has to check for exactly those two,
@@ -177,8 +173,8 @@ become Unlinked on the way up without the sidebar going dead.
 - **Keys:** Ctrl+L toggles the focused chart. (Alt+Shift+digit goes.)
 - **Chartbook tab, right-click:** **Link all charts** and **Unlink all charts**
   in that chartbook.
-- **Main menu → Windows:** **Link all charts** and **Unlink all charts** in
-  the window, in their own section.
+- **Main menu → Chartbooks:** **Link all charts** and **Unlink all charts** in
+  the chartbook on screen, in their own section.
 - **The sidebar** shows no link sign and has no link setting: every sidebar of a
   window drives the window's symbol.
 

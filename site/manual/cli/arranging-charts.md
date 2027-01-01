@@ -24,7 +24,7 @@ split chart 6 horizontally; the new chart is 7
   [exit 0]
 ```
 
-The new chart is linked and shows the window's symbol. When that is not
+The new chart is linked and shows the desk's symbol. When that is not
 what the chart it was split from shows, the reply says so:
 
 ```

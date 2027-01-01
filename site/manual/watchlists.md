@@ -6,7 +6,7 @@ nav_order: 22
 ---
 
 A watchlist is a list of symbols in the sidebar, on the right of the window.
-Click a symbol, or step to it with an arrow key, and it becomes the window's
+Click a symbol, or step to it with an arrow key, and it becomes the desk's
 symbol: every [linked](#linking) chart in the window shows it. Each
 [chartbook](/manual/chartbooks/) shows one watchlist.
 
@@ -157,7 +157,7 @@ In the sidebar:
 | <kbd>Ctrl</kbd> + <kbd>N</kbd> | Adds a symbol to the highlighted row's section. |
 | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>N</kbd> | Adds a section. |
 | <kbd>Delete</kbd> | Removes the highlighted symbol from the list. |
-| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>↑</kbd> <kbd>↓</kbd> | The previous or next watchlist, round the ends. Only in the sidebar; over a chart the same keys resize it. |
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>↑</kbd> <kbd>↓</kbd> | The previous or next watchlist, round the ends. Only in the sidebar. |
 | <kbd>Esc</kbd> | Back to the chart. On the page of watchlists, back to the list's symbols. |
 
 From anywhere:
@@ -169,9 +169,9 @@ From anywhere:
 
 ## Linking
 
-Each window has one symbol, and each chart is **Linked** or **Unlinked**.
-Every linked chart shows the window's symbol, in every chartbook of the
-window, the ones not on screen too. The window is titled by it, unless you
+Each desk has one symbol, and each chart is **Linked** or **Unlinked**.
+Every linked chart shows the desk's symbol, in every chartbook of the
+desk, the ones not on screen too. The window is titled by it, unless you
 [renamed it](/manual/window/#titles). An unlinked chart changes only when you
 change that chart.
 
@@ -188,7 +188,7 @@ crop: none
 -->
 {% include figure.html src="/assets/manual/linking/follow-and-pinned.jpg" alt="The Semis chartbook after a click on AMD: the daily and 15-minute charts show AMD, the unlinked hourly chart still shows SPY, and the pointer on the 15-minute chart draws a matching line on the daily chart" caption="After a click on AMD in the sidebar. The two linked charts show AMD; the unlinked chart still shows SPY." %}
 
-A click in any sidebar of the window sets the window's symbol, and so do the
+A click in any sidebar of the desk sets the desk's symbol, and so do the
 [symbol search](/manual/symbols/) and a symbol typed on a linked chart,
 <kbd>↑</kbd> <kbd>↓</kbd> over a linked chart, and a command. Every linked
 chart in the window follows. The resolution, indicators and everything else
@@ -207,7 +207,7 @@ its own, so an ES window and an NQ window stay apart with nothing to set up.
 A chart shows an infinity sign, ∞, in its top-right corner while the
 pointer is over it, in the light colour of the icons beside it: bright when
 the chart is linked, very dim when it is not. The sidebar has none: every
-sidebar of the window sets the window's symbol.
+sidebar of the desk sets the desk's symbol.
 
 <!-- regenerate:
 theme: tokyo-night
@@ -229,12 +229,11 @@ crop: 0,0,1120,370
 | The infinity sign | Click it to link or unlink the chart. |
 | The chart menu | Right-click the chart › **Linked** ([Charts](/manual/charts/)). |
 | <kbd>Ctrl</kbd> + <kbd>L</kbd> | Links or unlinks the focused chart. |
-| The chartbook's tab | Right-click › **Link all charts** in the chartbook ([Chartbooks](/manual/chartbooks/#linking-every-chart-in-a-chartbook)). |
-| The main menu | **Windows** › **Link all charts** or **Unlink all charts**, in every chartbook of the window ([The window](/manual/window/#several-windows)). |
+| The chartbook's tab | Right-click › **Link all charts** or **Unlink all charts** in the chartbook ([Chartbooks](/manual/chartbooks/#linking-every-chart-in-a-chartbook)). |
 
 ### New charts and new chartbooks
 
-A new chart is linked and shows the window's symbol: a split, a new
+A new chart is linked and shows the desk's symbol: a split, a new
 chartbook's chart, or a chart a
 [chartbook template](/manual/chartbook-templates/) adds. A watchlist has
 nothing to do with linking, so making one, or showing another in the
@@ -244,7 +243,7 @@ sidebar, links nothing.
 
 Earlier versions gave each chart a link mode, Focus, Follow or Pinned. The
 first launch of this version links every Follow chart and unlinks Focus and
-Pinned ones. Each window's symbol starts as the focused chart's, if it is
+Pinned ones. Each desk's symbol starts as the focused chart's, if it is
 linked, else the first linked chart's, and every linked chart, in every
 chartbook, then shows it. The Log says how many charts moved.
 

@@ -1,14 +1,16 @@
 ---
 title: "Windows"
-description: "Listing, opening, renaming, closing and raising windows, setting a window's symbol, and choosing the window a command acts on."
+description: "Listing, opening, renaming, closing and raising windows, setting a desk's symbol, and choosing the window a command acts on."
 section: agents
 parent: cli
 nav_order: 11.5
 ---
 
-Omacharts can have several windows open, each with its own chartbooks,
-sidebar, feeds, trading account and symbol ([Several windows](/manual/window/#several-windows)).
-A window is named by its title, which is its symbol unless you renamed it,
+Omacharts can have several windows open ([Several windows](/manual/window/#several-windows)).
+A window is a collection of [desks](/manual/cli/desks/), each with its own
+chartbooks, sidebar, feeds, trading account and symbol, and shows one of them
+at a time. What a command says or changes of a window is that desk's.
+A window is named by its title, which is its desk's name or symbol unless you renamed it,
 or by its id, which `windows list` gives and which never changes while the
 window exists.
 
@@ -16,9 +18,9 @@ window exists.
 |---|---|
 | `windows list` | Every window: its id, its title, how many of its charts are linked, the chartbook it shows, the data feeds it charts from and the account it trades in. `*` marks the one used last. `--json` gives `custom`, true for a title of its own, `symbol`, `suffix`, `linked`, `charts`, `feeds`, `account`, `lastUsed` and `open`. `omacharts windows` alone is the same. |
 | `windows new` | Opens a copy of the window, as **New window** does. Needs a window open. |
-| `windows symbol SYMBOL [SUFFIX]` | Sets the window's symbol, as a click in its sidebar does ([Linking](/manual/cli/linking/)). |
+| `windows symbol SYMBOL [SUFFIX]` | Sets the desk's symbol, as a click in its sidebar does ([Linking](/manual/cli/linking/)). |
 | `windows rename [TITLE]` | Gives the window a title of its own, as **Rename window…** does. An empty or missing title goes back to the symbol. |
-| `windows link on\|off` | Links or unlinks every chart in every chartbook of the window. |
+| `windows link on\|off` | Links or unlinks every chart in every chartbook of the desk. |
 | `windows close WINDOW` | Closes the window and forgets it, as **Close window** does. The last window open closes as a quit, and opens again next launch. |
 | `windows focus WINDOW` | Raises the window, which makes it the one used last. Needs a window open. |
 
@@ -56,7 +58,7 @@ chart 3: resolution 1h, window GC
 
 A title two windows share is refused with exit `4`, naming both ids, and a
 window nobody has exits `3`. `omacharts --window 2 SI` selects SI in that
-window's watchlist and makes it the window's symbol.
+window's watchlist and makes it the desk's symbol.
 
 With more than one window, a chart, chartbook, data feed or trading command
 says which window it acted in: `, window GC` after a one-line reply, a
@@ -65,7 +67,7 @@ object with its `id` and `title` in `--json`.
 
 ## A copy
 
-`windows new` copies the window's chartbooks, symbols, window symbol, which
+`windows new` copies every desk of the window: its chartbooks, symbols, which
 charts are linked, sidebar, data feeds and trading account. From then on it
 goes its own way: setting its symbol never touches the window it was copied
 from.
