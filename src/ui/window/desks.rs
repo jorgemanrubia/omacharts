@@ -25,8 +25,8 @@ pub const DESKS_MENU: &str = "Desks";
 /// How much of a desk's name its tab shows.
 const NAME_CHARS: i32 = 16;
 
-/// The row of desk tabs along the top of the window, and the button for one
-/// more past its end.
+/// The row of desk tabs along the top of the window, the button for one
+/// more past its end, and the main menu at the far one.
 ///
 /// Boxes rather than an `AdwTabBar`, which is the face of a view owning a
 /// widget for every page: a desk is no page, it is the same widgets showing
@@ -97,6 +97,8 @@ impl DeskBar {
         add.set_tooltip_text(Some(&shortcuts::tooltip("New desk", "win.new-desk")));
         add.set_action_name(Some("win.new-desk"));
         root.append(&add);
+        // The room that keeps the main menu at the window's edge.
+        root.append(&gtk::Box::builder().hexpand(true).build());
         DeskBar { root, scroller, tabs, drawn: RefCell::default() }
     }
 
@@ -365,8 +367,34 @@ impl Window {
             tab.root.update_state(&[gtk::accessible::State::Selected(Some(desk.on_screen))]);
         }
         bar.root.set_visible(all.len() > 1);
+        self.place_main_menu(all.len() > 1);
         bar.reveal_active();
         self.fill_desk_list(&all);
+    }
+
+    /// Stand the main menu at the end of the row of tabs while there is one,
+    /// and in the window's corner beside the watchlist toggle while there is
+    /// not. The one button, moved, so its dot and its key go with it.
+    fn place_main_menu(&self, in_row: bool) {
+        let Some(menu) = self.messages.menu_button.borrow().clone() else { return };
+        let Some(corner) = self.corner.borrow().as_ref().and_then(|corner| corner.child()).and_downcast::<gtk::Box>() else { return };
+        let (from, to) = if in_row { (&corner, &self.desk_bar.root) } else { (&self.desk_bar.root, &corner) };
+        if menu.parent().as_ref() != Some(from.upcast_ref()) {
+            return;
+        }
+        // New desk is picked from the menu itself, which may still be up.
+        menu.popdown();
+        from.remove(&menu);
+        to.append(&menu);
+        // The toggle takes the place the menu leaves at the window's edge,
+        // and the rail's + stays against the toggle.
+        let moved = if in_row { crate::theming::GLYPH_BUTTON } else { 0 };
+        if let Some(toggle) = self.watchlist_toggle.borrow().as_ref() {
+            toggle.set_margin_start(moved);
+        }
+        if let Some(rail) = self.watchlist.borrow().as_ref() {
+            rail.move_add(moved);
+        }
     }
 
     /// The desk on screen goes by another name when its symbol moves. Asked
@@ -753,6 +781,34 @@ mod tests {
 
     fn charts(window: &Window) -> usize {
         window.layout.borrow().leaves().len()
+    }
+
+    /// The main menu is at the end of the tabs while there are any, with its
+    /// dot, and in the window's corner while there are none.
+    #[test]
+    fn the_main_menu_stands_in_the_row_of_tabs_while_there_is_one() {
+        crate::ui::on_gtk(|| {
+            let store = Rc::new(Store::memory().expect("a store"));
+            let (app, window) = open(&store);
+            let parent = |window: &Window| window.messages.menu_button.borrow().as_ref().and_then(|menu| menu.parent()).expect("a parent");
+            let corner = |window: &Window| window.corner.borrow().as_ref().and_then(|corner| corner.child()).expect("a corner");
+            let row = |window: &Window| window.desk_bar.root.clone().upcast::<gtk::Widget>();
+            assert_eq!(parent(&window), corner(&window));
+
+            window.new_desk();
+            assert_eq!(parent(&window), row(&window));
+            assert_eq!(row(&window).last_child(), window.messages.menu_button.borrow().clone().map(|menu| menu.upcast()), "at its end");
+            window.new_desk();
+            assert_eq!(parent(&window), row(&window));
+            let again = reopen(&app, &store);
+            assert_eq!(parent(&again), row(&again), "opened with desks");
+
+            window.close_desk();
+            window.close_desk();
+            assert_eq!(parent(&window), corner(&window));
+            window.reopen_desk();
+            assert_eq!(parent(&window), row(&window));
+        });
     }
 
     /// The Desks submenu: what to do with desks, then each by its name.

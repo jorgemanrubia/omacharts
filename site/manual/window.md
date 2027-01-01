@@ -33,7 +33,7 @@ crop: none (resized to 2000 wide)
 | The indicator legend | Under the header, on the focused chart only | One row per indicator. See [Indicators](/manual/indicators/). |
 | The resolution strip | Left out unless the header puts it in. Shown on the focused chart only | The preset resolutions as buttons. Hidden when the chart is too narrow for it. The resolution in the header offers the same list. |
 | The chart's corner | Top-right of each chart, beside the price axis | The gear (**Chart settings**), the **Maximize** button and the infinity sign that links it to the desk's symbol. See [The corners](#the-corners). |
-| The window's corner | Top-right of the window | The watchlist toggle and the main menu. |
+| The window's corner | Top-right of the window | The watchlist toggle and the main menu. With two desks or more, the main menu is at the end of the desk tabs instead. |
 | The desk tabs | Top edge, over the sidebar too | One tab per desk. Shown when there are two desks or more. See [Desks](/manual/desks/). |
 | The sidebar | Right edge | The open chartbook's watchlist. See [Watchlists](/manual/watchlists/). |
 | The drawing tools | Left edge | One column of tools. See [Drawings](/manual/drawings/). |
@@ -62,7 +62,7 @@ crop: 1060,0,1500,170
 | **Maximize** (two diagonal arrows) | While the pointer is on the chart and the chartbook has two charts or more | Gives the chart the whole window, or puts it back. The arrows point inward while it is maximised. See [Maximising a chart](/manual/layouts/#maximising-a-chart). |
 | Infinity sign | While the pointer is on the chart: bright when the chart is linked to the desk's symbol, very dim when it is not | Links or unlinks the chart. See [Linking](/manual/watchlists/#linking). |
 | Watchlist toggle | Always, in the window's corner | Shows or hides the sidebar, like <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>B</kbd>. The key also puts the keyboard in the sidebar, and gives it back to the chart when hiding it. Lit while the sidebar is out. |
-| Main menu | Always, in the window's corner | Opens the [main menu](#the-main-menu). <kbd>F10</kbd> opens it too. |
+| Main menu | Always, in the window's corner, or at the right end of the desk tabs when there are two desks or more | Opens the [main menu](#the-main-menu). <kbd>F10</kbd> opens it too. |
 | Drawing tools' toggle | Always, in the window's bottom-left corner, level with the dates, and in the same place whether the tools are out or not: over the bottom-left chart, left of its first date, while they are hidden, and at their foot while they are out | Shows or hides the tools, like <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>D</kbd>. Faint while the tools are hidden. |
 
 Clicking another chart's gear or corner focuses that chart first. A chart's buttons hide when the keyboard moves the focus to another chart, and come back when the pointer moves. With the sidebar closed, the window's corner sits over the top-right chart, whose buttons move left.
@@ -81,20 +81,12 @@ One chart at a time is the focused one. It has a thin ring in the accent colour 
 theme: tokyo-night
 window: 2560x1440 @2, bin/headless-window (HOME sandboxed, theme seeded)
 state:
-  omacharts windows symbol QQQ
-  omacharts desks rename 1 Index
-  omacharts chart split horizontal
-  omacharts chart set --chart pos:1 --resolution 1h
   omacharts chartbook rename "Chartbook 1" Intraday
   omacharts chartbook create Overview
-  omacharts desks new Metals; omacharts windows symbol GLD
-  omacharts desks new Energy; omacharts windows symbol XLE
-  omacharts desks new; omacharts windows symbol NVDA
-  omacharts desks show Index
   move 1100 710
-  click 1261 52      # the main menu
+  click 1261 24      # the main menu
 capture: bin/headless-window shot /tmp/menu.png
-crop: 1052,56,1508,496   (the menu sits against the window's right edge, so it ends there)
+crop: 1052,0,1508,496   (the menu sits against the window's right edge, so it ends there)
 -->
 ![The main menu open under the window's corner, with Windows, Desks, Chartbooks, Preferences, Log and Keyboard Shortcuts, and About Omacharts below a line](/assets/manual/window/main-menu.png)
 
