@@ -483,6 +483,9 @@ pub struct Watchlist {
     title: gtk::Label,
     /// Adds to the page on screen: a symbol or a section, or a list.
     add: gtk::Button,
+    /// How much nearer the window's edge than `RAIL_ADD_END` it stands.
+    add_moved: Rc<Cell<i32>>,
+    band: gtk::Overlay,
     /// The rail's two pages: one list's symbols, and every list.
     pages: gtk::Stack,
     /// Every watchlist, one row each, when the rail has stepped out.
@@ -525,7 +528,7 @@ const BAND_GAP: i32 = 6;
 
 /// Where the band across the top of the rail places what is laid over its
 /// empty header: the + stands `RAIL_ADD_END` from the band's right-hand
-/// end, against the window's corner controls, and the name's row has what
+/// end, or `moved` nearer it, against the window's corner controls, and the name's row has what
 /// is left before it.
 ///
 /// The rail can be narrower than everything wants, at its floor or in a
@@ -533,9 +536,9 @@ const BAND_GAP: i32 = 6;
 /// gives way first, to its ellipsis; past that the + steps aside, as a
 /// symbol is added from a section's menu too, so that the name's row, and
 /// the group's dot in it, never reach under the corner controls.
-fn place_in_band(band: &gtk::Overlay, kid: &gtk::Widget, named: &gtk::Widget, add: &gtk::Widget) -> Option<gtk::Allocation> {
+fn place_in_band(band: &gtk::Overlay, kid: &gtk::Widget, named: &gtk::Widget, add: &gtk::Widget, moved: i32) -> Option<gtk::Allocation> {
     let (width, height) = (band.width(), band.height());
-    let end = width - crate::ui::window::RAIL_ADD_END;
+    let end = width - crate::ui::window::RAIL_ADD_END + moved;
     let (named_min, _, _, _) = named.measure(gtk::Orientation::Horizontal, -1);
     let (add_width, _, _, _) = add.measure(gtk::Orientation::Horizontal, -1);
     let add_x = end - add_width;
@@ -556,6 +559,13 @@ const NEW_LIST_TIP: &str = "New watchlist";
 const NUDGE: std::time::Duration = std::time::Duration::from_millis(400);
 
 impl Watchlist {
+    /// Stand the + `moved` pixels nearer the window's edge than beside both
+    /// of the corner's buttons.
+    pub(crate) fn move_add(&self, moved: i32) {
+        self.add_moved.set(moved);
+        self.band.queue_allocate();
+    }
+
     pub fn new(
         store: Rc<Store>,
         index: crate::inventory::Inventory,
@@ -663,12 +673,14 @@ impl Watchlist {
 
         let band = gtk::Overlay::new();
         band.add_css_class("rail-band");
+        let add_moved = Rc::new(Cell::new(0));
         band.set_child(Some(&header));
         band.add_overlay(&named);
         band.add_overlay(&add);
         {
             let (named, add) = (named.clone().upcast::<gtk::Widget>(), add.clone().upcast::<gtk::Widget>());
-            band.connect_get_child_position(move |band, kid| place_in_band(band, kid, &named, &add));
+            let moved = add_moved.clone();
+            band.connect_get_child_position(move |band, kid| place_in_band(band, kid, &named, &add, moved.get()));
         }
 
         // A column of dashes with no explanation is the same failure as an
@@ -779,6 +791,8 @@ impl Watchlist {
             active: Cell::new(active),
             switcher: switcher.clone(),
             add: add.clone(),
+            add_moved,
+            band: band.clone(),
             title,
             pages,
             lists,

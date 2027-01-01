@@ -53,7 +53,9 @@ another desk, in this window or any other.
 ## The tabs
 
 The tabs are along the top of the window, in a row that ends with **+**. They
-appear with the second desk and go away when only one is left.
+appear with the second desk and go away when only one is left. While they are
+there, the [main menu](/manual/window/#the-main-menu) is at the right end of
+the row.
 
 | Gesture | Does |
 |---|---|
@@ -92,10 +94,10 @@ state:
   omacharts desks new; omacharts windows symbol NVDA
   omacharts desks show Index
   move 1100 710
-  click 1261 52      # the main menu
-  click 1080 109     # Desks
+  click 1261 14      # the main menu
+  click 1080 69      # Desks
 capture: bin/headless-window shot /tmp/desks-menu.png
-crop: 1924,100,636,556
+crop: 1924,0,636,570
 -->
 {% include figure.html src="/assets/manual/desks/desks-menu.png" alt="The main menu's Desks submenu: New desk, Rename desk, Duplicate desk and Close desk, then the four desks, with Index checked" caption="The **Desks** menu." %}
 

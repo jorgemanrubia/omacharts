@@ -297,6 +297,10 @@ pub(crate) const CORNER_PAD_START: i32 = 8;
 /// at the same height, beside the toggle. The two change together.
 pub(crate) const CORNER_BUTTON_TOP: i32 = 10;
 
+/// How wide a glyph button along the top of the window is: 22 and 2 of
+/// padding each side, in the one box they all share below.
+pub(crate) const GLYPH_BUTTON: i32 = 26;
+
 /// The trading look's colours as named colours, and the classes written
 /// in them; the chart crate's, so a program embedding the chart has them too.
 pub use omacharts_chart::theming::trading_css;
@@ -652,7 +656,7 @@ button.trading-sync {
 /* The main menu's dot: an error dismissed from the corner notice and not
    yet read in the Log. Drawn on the button rather than a widget beside it,
    so a window with nothing unread has nothing more in it. */
-.window-corner menubutton.unread > button {
+menubutton.main-menu.unread > button {
   opacity: 1;
   background-image: radial-gradient(circle 3px at 74% 28%, @error_color 99%, transparent 100%);
 }
@@ -958,6 +962,21 @@ button.desk-add:focus-visible {
   outline: 2px solid alpha(@accent_color, 0.75);
   outline-offset: -2px;
 }
+
+/* The main menu, at the row's far end while there is a row. In the row's own
+   box rather than the corner's, which is four pixels taller, and centred over
+   the watchlist toggle, which has the menu's place in the corner below. */
+.desk-bar > .main-menu { margin: 0 4px 0 8px; }
+.desk-bar > .main-menu > button {
+  min-width: 22px;
+  min-height: 22px;
+  padding: 0;
+  border-radius: 6px;
+  opacity: 0.75;
+  transition: opacity 120ms ease-out;
+}
+.desk-bar > .main-menu > button:hover { opacity: 1; background: alpha(currentColor, 0.12); }
+.desk-bar > .main-menu > button:checked { opacity: 1; background: alpha(currentColor, 0.15); }
 
 /* The chartbook strip, along the bottom, and only once there is a second
    book to switch to. A status line rather than a tab bar: the window manager

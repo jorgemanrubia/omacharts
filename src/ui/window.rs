@@ -9728,7 +9728,8 @@ impl Window {
     }
 
     /// The window's own controls, over its top-right corner: the watchlist
-    /// toggle and the main menu.
+    /// toggle and the main menu. With a row of desk tabs over it, the menu
+    /// stands at the end of that instead: see `place_main_menu`.
     ///
     /// There is no header bar. It was a band across the whole window holding
     /// an app name, two buttons and the desktop's close button — which on a
@@ -9764,6 +9765,7 @@ impl Window {
         // thing saying this menu was the primary one.
         menu_button.set_primary(true);
         menu_button.add_css_class("flat");
+        menu_button.add_css_class("main-menu");
         *self.messages.menu_button.borrow_mut() = Some(menu_button.clone());
 
         let toggle = gtk::ToggleButton::new();
