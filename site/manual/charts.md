@@ -8,7 +8,7 @@ moved:
   the-preset-resolutions: /manual/resolutions/#the-preset-resolutions
 ---
 
-A chart shows one symbol at one resolution. A chart's settings, and the defaults new charts open with, are in [Chart settings](/manual/chart-settings/).
+A chart shows one symbol at one resolution. A chart's settings, and the defaults new charts open with, are in [Chart settings](/manual/chart-settings/). How charts fit with windows, desks and chartbooks is in [Organising your charts](/manual/organising-your-charts/).
 
 <!-- regenerate:
 theme: tokyo-night
