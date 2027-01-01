@@ -10,38 +10,53 @@ use serde_json::{json, Value};
 use super::exec::{arg, required, said, wrap_list};
 use super::{charts, Fault, Live, EXIT_REFUSED};
 use crate::desks::{self, Desk, Id};
+use crate::links::Chart;
 use crate::store::Store;
 use crate::windows::{self, NotFound};
 
 pub fn run(store: &Store, verb: &str, m: &clap::ArgMatches, as_json: bool, live: Option<&dyn Live>) -> Result<String, Fault> {
     let window = charts::target(store);
     let entry = || windows::entry(store, window).ok_or_else(|| Fault::not_found(format!("no window {window}; open the app once")));
-    if verb == "list" {
-        return list(&entry()?, as_json);
+    match verb {
+        "list" => return list(store, &entry()?, as_json),
+        "symbol" => return super::windows::symbol(store, m, as_json, live),
+        "link" => return super::windows::link(store, m, as_json, live),
+        _ => {}
     }
     let named = |of: Id| -> Result<Desk, Fault> {
         desks::list(&entry()?).into_iter().find(|desk| desk.id == of).ok_or_else(|| Fault::not_found(format!("no desk {of}")))
     };
     let picked = || -> Result<Id, Fault> { pick(&entry()?, required(m, "DESK")?) };
     match verb {
-        "new" => {
-            let was = desks::on_screen(&entry()?);
-            let from = named(was)?;
+        "new" | "duplicate" => {
+            // The one on screen, unless `duplicate` names another.
+            let from = match arg(m, "DESK").filter(|_| verb == "duplicate") {
+                Some(desk) => pick(&entry()?, desk)?,
+                None => desks::on_screen(&entry()?),
+            };
+            let source = named(from)?;
             let name = arg(m, "NAME").map(String::from);
-            let mut id = was;
+            let mut made = None;
             change(store, live, window, &mut |entry| {
-                id = desks::add_copy(entry);
+                made = match verb {
+                    "new" => Some(desks::add_new(entry)),
+                    _ => desks::duplicate(entry, from),
+                };
+                let Some(id) = made else { return false };
                 if let Some(name) = &name {
                     desks::rename(entry, id, Some(name));
                 }
                 desks::switch(entry, id)
             });
-            let made = named(id)?;
-            said(
-                as_json,
-                json!({"id": made.id, "title": made.title, "copied": from.id}),
-                format!("opened desk {} {:?}, a copy of {:?}", made.id, made.title, from.title),
-            )
+            let desk = named(made.unwrap_or(from))?;
+            match verb {
+                "new" => said(as_json, json!({"id": desk.id, "title": desk.title}), format!("opened desk {} {:?}", desk.id, desk.title)),
+                _ => said(
+                    as_json,
+                    json!({"id": desk.id, "title": desk.title, "copied": source.id}),
+                    format!("opened desk {} {:?}, a copy of {:?}", desk.id, desk.title, source.title),
+                ),
+            }
         }
         "show" => {
             let id = picked()?;
@@ -80,6 +95,13 @@ pub fn run(store: &Store, verb: &str, m: &clap::ArgMatches, as_json: bool, live:
             }
             said(as_json, json!({"id": id, "closed": true}), format!("closed desk {id} {:?} and its chartbooks", desk.title))
         }
+        "reopen" => {
+            let Some(id) = live.and_then(|live| live.reopen_desk()) else {
+                return Err(Fault::new(EXIT_REFUSED, "no desk has been closed since the window opened".to_string()));
+            };
+            let desk = named(id)?;
+            said(as_json, json!({"id": id, "title": desk.title}), format!("reopened desk {id} {:?}", desk.title))
+        }
         _ => Err(Fault::usage(format!("no such command: desks {verb}"))),
     }
 }
@@ -97,7 +119,8 @@ fn change(store: &Store, live: Option<&dyn Live>, window: windows::Id, change: &
     }
 }
 
-fn pick(window: &Value, selector: &str) -> Result<Id, Fault> {
+/// The desk `selector` names in `window`, or why none does.
+pub fn pick(window: &Value, selector: &str) -> Result<Id, Fault> {
     desks::pick(window, selector).map_err(|why| match why {
         NotFound::None => Fault::not_found(format!("no desk is called {selector:?}; `omacharts desks` lists them")),
         NotFound::Several(several) => Fault::ambiguous(
@@ -110,12 +133,16 @@ fn pick(window: &Value, selector: &str) -> Result<Id, Fault> {
     })
 }
 
-fn list(window: &Value, as_json: bool) -> Result<String, Fault> {
+fn list(store: &Store, window: &Value, as_json: bool) -> Result<String, Fault> {
     let all = desks::list(window);
     if as_json {
         let rows = all
             .iter()
             .map(|desk| {
+                let held = desks::held(window, desk.id).cloned().unwrap_or_default();
+                let books = charts::Workspace::of(held["workspace"].clone(), 0);
+                let every: Vec<&Value> = crate::links::charts(books.books()).collect();
+                let shown = books.books().len().checked_sub(1).map(|last| books.name_of(books.active().min(last)));
                 json!({
                     "id": desk.id,
                     "title": desk.title,
@@ -123,6 +150,11 @@ fn list(window: &Value, as_json: bool) -> Result<String, Fault> {
                     "symbol": desk.symbol.as_ref().map(|(symbol, _)| symbol),
                     "suffix": desk.symbol.as_ref().and_then(|(_, suffix)| suffix.as_ref()),
                     "chartbooks": desk.chartbooks,
+                    "chartbook": shown,
+                    "linked": every.iter().filter(|chart| Chart::linked(**chart)).count(),
+                    "charts": every.len(),
+                    "feeds": windows::feeds_of(store, &held),
+                    "account": windows::account_of(store, &held),
                     "shown": desk.on_screen,
                 })
                 .to_string()

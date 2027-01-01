@@ -56,7 +56,7 @@ Type a number over the chart and **Change resolution** opens with it. A bare
 number is minutes, so `15` <kbd>Enter</kbd> is fifteen minutes. A letter
 after it names the unit, as in `4h`, `1D` and `1W`. The strip along the top
 of the chart has the common resolutions as buttons, and
-<kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>←</kbd> and <kbd>→</kbd> step
+<kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>←</kbd> and <kbd>→</kbd> step
 through them. Type `1D` <kbd>Enter</kbd> to go back to the daily.
 
 ## 5. Split it

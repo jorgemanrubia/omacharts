@@ -53,6 +53,7 @@ mod log;
 mod marks;
 mod order_templates;
 mod trade;
+mod chartbooks;
 mod desks;
 pub use trade::SHOW_TRADING_PANEL;
 mod trade_cli;
@@ -204,15 +205,12 @@ const SHORTCUT_SECTIONS: &[(&str, &[(&str, &str)])] = &[
     (
         "Desks",
         &[
-            ("Ctrl+Alt+Shift+← →", "Previous or next desk"),
+            ("Ctrl+T", "New desk"),
+            ("Ctrl+W", "Close this desk"),
+            ("Ctrl+Z", "Bring back the desk just closed"),
+            ("Ctrl+Shift+← →", "Previous or next desk"),
             ("Double-click a desk's tab", "Rename it"),
             ("Right-click a desk's tab", "Rename, duplicate or close it"),
-        ],
-    ),
-    (
-        "Windows",
-        &[
-            ("Ctrl+Alt+Shift+N", "New window, a copy of this one"),
         ],
     ),
     (
@@ -244,13 +242,13 @@ const SHORTCUT_SECTIONS: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl+Shift+C", "Copy a time range for an agent"),
             ("Alt+← →", "Focus the previous or next chart, row by row"),
             ("Alt+↑ ↓", "Focus the chart above or below"),
-            ("Alt+Shift+← → ↑ ↓", "Resize this chart, with no drawing selected"),
+            ("Ctrl+Alt+Shift+← → ↑ ↓", "Resize this chart"),
         ],
     ),
     (
         "Chart",
         &[
-            ("Ctrl+Shift+← →", "Previous or next resolution"),
+            ("Alt+Shift+← →", "Previous or next resolution, with no drawing selected"),
             ("↑ ↓ · Ctrl+Alt+↑ ↓", "Previous or next symbol"),
             ("← →", "Pan"),
             ("+ −", "Zoom"),
@@ -5715,10 +5713,15 @@ pub struct Window {
     /// The name somebody gave the desk on screen, which it is called whatever
     /// it charts; `None` while its symbol names it. See [`crate::desks`].
     desk_name: RefCell<Option<String>>,
+    /// The desks closed since the window opened, the last one last: what
+    /// Ctrl+Z brings back.
+    closed_desks: RefCell<Vec<crate::desks::Closed>>,
     /// The row of desk tabs along the top, hidden until there is a second
     /// desk to switch to, and the Desks submenu's list of them.
     desk_bar: desks::DeskBar,
     desk_list: gio::Menu,
+    /// The Chartbooks submenu's list of them.
+    book_list: gio::Menu,
     /// The feeds this window charts from, by id, top first, once it has an
     /// order of its own; `None` while it follows the stored one, which is
     /// what Preferences sets for every window that has not chosen.
@@ -6025,8 +6028,10 @@ impl Window {
             symbol: RefCell::new(entry.as_ref().and_then(crate::windows::symbol)),
             custom_title: RefCell::new(entry.as_ref().and_then(crate::windows::custom_title)),
             desk_name: RefCell::new(entry.as_ref().and_then(crate::desks::name)),
+            closed_desks: RefCell::new(Vec::new()),
             desk_bar: desks::DeskBar::new(),
             desk_list: gio::Menu::new(),
+            book_list: gio::Menu::new(),
             feed_order: RefCell::new(entry.as_ref().and_then(written_order)),
             forgotten: Cell::new(false),
             window_list: gio::Menu::new(),
@@ -7781,18 +7786,6 @@ impl Window {
         found
     }
 
-    /// Link every chart in every chartbook of the window, or unlink them:
-    /// the Windows menu's *Link all charts* and *Unlink all charts*.
-    pub fn link_window(self: &Rc<Self>, linked: bool) {
-        // The chartbook on screen first, so the window takes the focused
-        // chart's symbol before the others are given it.
-        self.link_book(linked);
-        let count = self.books.borrow().len();
-        for at in (0..count).filter(|at| *at != self.active.get()) {
-            self.link_book_at(at, linked);
-        }
-    }
-
     /// How many charts in every chartbook of the window are linked, of how
     /// many: for `omacharts windows`.
     pub fn linked_count(&self) -> (usize, usize) {
@@ -9455,6 +9448,7 @@ impl Window {
         if let Some(mark) = mark {
             self.book_strip.append(&mark);
         }
+        self.fill_book_list();
     }
 
     /// The strip anew, and the trading toggle in the home it now calls for:
@@ -9557,11 +9551,13 @@ impl Window {
             shortcuts::append(&book, "Rename", "win.rename-chartbook");
             shortcuts::append(&book, "Duplicate", "win.duplicate-chartbook");
             shortcuts::append(&book, "Take screenshot", "win.screenshot");
-            // Every chart in the book linked to the window's symbol, which
-            // is how a chartbook becomes one market's in a step. Unlinking
-            // them all is left to the Windows menu and the command.
-            shortcuts::append(&book, "Link all charts", "win.link-book");
             model.append_section(None, &book);
+            // Every chart in the book linked to the desk's symbol, which is
+            // how a chartbook becomes one market's in a step.
+            let link = gio::Menu::new();
+            shortcuts::append(&link, "Link all charts", "win.link-book");
+            shortcuts::append(&link, "Unlink all charts", "win.unlink-book");
+            model.append_section(None, &link);
             let template = gio::Menu::new();
             template.append_submenu(Some("Template"), &this.book_template_menu());
             model.append_section(None, &template);
@@ -9746,11 +9742,12 @@ impl Window {
     /// everything a header bar's blank space did.
     fn build_corner(self: &Rc<Self>, split: &gtk::Paned) -> gtk::WindowHandle {
         let menu = gio::Menu::new();
-        let books = gio::Menu::new();
-        shortcuts::append(&books, "New chartbook", "win.new-chartbook");
-        menu.append_section(None, &books);
-        menu.append_submenu(Some(desks::DESKS_MENU), &self.desks_menu());
-        menu.append_submenu(Some(several::WINDOWS_MENU), &self.windows_menu());
+        // Each a collection of the one under it.
+        let levels = gio::Menu::new();
+        levels.append_submenu(Some(several::WINDOWS_MENU), &self.windows_menu());
+        levels.append_submenu(Some(desks::DESKS_MENU), &self.desks_menu());
+        levels.append_submenu(Some(chartbooks::CHARTBOOKS_MENU), &self.chartbooks_menu());
+        menu.append_section(None, &levels);
         shortcuts::append(&menu, "Preferences", "win.preferences");
         shortcuts::append(&menu, "Log", "win.log");
         shortcuts::append(&menu, "Keyboard Shortcuts", "win.shortcuts");
@@ -10099,6 +10096,7 @@ impl Window {
         rename_book.connect_activate(move |_, _| this.rename_active_book());
         self.window.add_action(&rename_book);
 
+        self.wire_chartbook_list();
         let duplicate_book = gio::SimpleAction::new("duplicate-chartbook", None);
         let this = self.clone();
         duplicate_book.connect_activate(move |_, _| this.duplicate_chartbook());
@@ -10250,6 +10248,17 @@ impl Window {
                     this.focus_towards(0, 1);
                     return glib::Propagation::Stop;
                 }
+                // Ctrl+Z: bring back the desk closed last. The chart has the
+                // key first, for its drawings. A desk comes up with none of
+                // its changes to undo, so what it takes back was done since.
+                Key::z | Key::Z
+                    if ctrl && !alt && !shift && !this.is_typing() && this.window.visible_dialog().is_none() =>
+                {
+                    return match this.reopen_desk() {
+                        Some(_) => glib::Propagation::Stop,
+                        None => glib::Propagation::Proceed,
+                    };
+                }
                 // Ctrl+L: link the focused chart, or unlink it. A letter, so
                 // it is the same key on every layout, and L for link; Alt+L
                 // is the line tool, a different register.
@@ -10308,32 +10317,35 @@ impl Window {
                     this.press_f2();
                     return glib::Propagation::Stop;
                 }
-                // Ctrl+W closes the chartbook, and closes the window when
-                // that was the only one — which is what it has always done,
-                // and what every tabbed application does with the last tab.
-                // Ctrl+Q skips the question and quits.
+                // Ctrl+Q quits, from any window. Ctrl+W is a desk's, in the
+                // accelerator table.
                 Key::q if ctrl => {
                     this.shared.quit();
                     return glib::Propagation::Stop;
                 }
-                // Ctrl+Alt+Shift: sideways to the next desk, a level above the
-                // chartbooks the same arrows walk without Shift, and up and
-                // down through the watchlists while the rail has the keyboard.
-                Key::Left | Key::Right if ctrl && alt && shift => {
-                    this.step_desk(if key == Key::Left { -1 } else { 1 });
+                // Alt+Shift: sideways through the resolutions. A selected
+                // drawing's label has had them first, to go to that edge, and
+                // only takes them while there is one.
+                Key::Left | Key::Right if alt && shift && !ctrl && !this.is_typing() => {
+                    this.step_timeframe(if key == Key::Left { -1 } else { 1 });
                     return glib::Propagation::Stop;
                 }
-                Key::Up | Key::Down if ctrl && alt && shift => {
-                    return match this.rotate_watchlist(if key == Key::Up { -1 } else { 1 }) {
-                        true => glib::Propagation::Stop,
-                        false => glib::Propagation::Proceed,
+                // Ctrl+Alt+Shift: up and down through the watchlists while the
+                // rail has the keyboard. Otherwise it resizes the focused
+                // chart, growing it the way the arrow points by moving the
+                // divider it sits against.
+                Key::Left | Key::Right | Key::Up | Key::Down if ctrl && alt && shift => {
+                    let step = match key {
+                        Key::Up => Some(-1),
+                        Key::Down => Some(1),
+                        _ => None,
                     };
-                }
-                // Alt+Shift and an arrow resizes the focused chart, growing it
-                // the way the arrow points by moving the divider it sits
-                // against. A selected drawing's label has had them first, to
-                // go to that edge, and only takes them while there is one.
-                Key::Left | Key::Right | Key::Up | Key::Down if alt && shift && !ctrl && !this.is_typing() => {
+                    if step.is_some_and(|step| this.rotate_watchlist(step)) {
+                        return glib::Propagation::Stop;
+                    }
+                    if this.is_typing() {
+                        return glib::Propagation::Proceed;
+                    }
                     let how = match key {
                         Key::Left => pane::Resize::Left,
                         Key::Right => pane::Resize::Right,
@@ -10365,17 +10377,12 @@ impl Window {
                     this.step_symbol(1);
                     return glib::Propagation::Stop;
                 }
-                // Resolutions sideways with Ctrl+Shift, which nothing else
-                // claims. Alt is not in it because Ctrl+Alt+Shift and an arrow
-                // is the next desk. It stays out of the accelerator table
-                // for the same reason Ctrl+V does: in an entry these two keys
-                // select a word, and the entry has to have them first.
-                Key::Left if ctrl && shift => {
-                    this.step_timeframe(-1);
-                    return glib::Propagation::Stop;
-                }
-                Key::Right if ctrl && shift => {
-                    this.step_timeframe(1);
+                // Desks sideways with Ctrl+Shift. It stays out of the
+                // accelerator table for the same reason Ctrl+V does: in an
+                // entry these two keys select a word, and the entry has to
+                // have them first.
+                Key::Left | Key::Right if ctrl && shift => {
+                    this.step_desk(if key == Key::Left { -1 } else { 1 });
                     return glib::Propagation::Stop;
                 }
                 _ => {}

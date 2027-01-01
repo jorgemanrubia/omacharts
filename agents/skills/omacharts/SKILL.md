@@ -73,10 +73,15 @@ where it was.
 
 **Desks are tabs along the top of one window**, each with its own chartbooks,
 symbol, sidebar, feeds and account. `omacharts desks` lists them, `*` on the
-one on screen. Every other command acts on that one, so `desks show Metals`
-first to reach another, and show the one the user was on again when you are
-done. `desks new NAME` copies the desk on screen and shows the copy; `desks
-close` forgets a desk's chartbooks without asking, so only when asked to.
+one on screen. A command acts on that one; `--desk Metals`, anywhere on the
+line, picks another without putting it on screen: `--desk Metals chart set
+--resolution 1h`, `--desk Metals desks symbol GC`. What needs the charts drawn
+(`chart bars`, `values`, `screenshot`, `zoom`) exits 5 there: `desks show` it,
+then show the one the user was on again. Orders never take `--desk`. `desks
+new NAME` opens a fresh desk of one chart and `desks duplicate DESK NAME`
+copies one whole, each shown at once. `desks close` takes a desk's chartbooks
+with it, without asking; `desks reopen` brings back the last one closed while
+its window stays open.
 
 **On exit 6, start the app or name a chart.** Never retry, and never fall back
 to the stored arrangement — you cannot tell last week's from what is on screen.
@@ -334,7 +339,7 @@ on starts unlinked rather than moving the window, and says so.
 
 **Every chart at once:** `chartbook link on|off [BOOK]` links or unlinks
 every chart in a chartbook, as its tab's menu does; `windows link on|off`
-every chart in every chartbook of the desk, as the Windows menu does.
+every chart in every chartbook of the desk.
 To make the open chartbook follow the list beside it:
 
 ```

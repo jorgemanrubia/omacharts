@@ -62,13 +62,13 @@ back.
 theme: tokyo-night
 window: 2560x1440 @2, bin/headless-window (HOME sandboxed)
 state:
-  (the state of the first picture on this page)
+  (the state of the main menu's picture in window.md)
   move 600 300
-  bin/virtual-pointer --button right click 104 708   # the Semis tab
+  bin/virtual-pointer --button right click 105 708   # the Overview tab
 capture: bin/headless-window shot tab.png
-crop: 0,1080,720,360   (the menu with 20px layout margin, the strip under it)
+crop: 0,960,720,480   (the menu with 20px layout margin, the strip under it)
 -->
-{% include figure.html src="/assets/manual/chartbooks/tab-menu.png" alt="A chartbook tab's menu: Rename, Duplicate, Take screenshot and Link all charts, then Template, then Remove on its own" caption="A tab's menu." %}
+{% include figure.html src="/assets/manual/chartbooks/tab-menu.png" alt="A chartbook tab's menu: Rename, Duplicate and Take screenshot, then Link all charts and Unlink all charts, then Template, then Remove on its own" caption="A tab's menu." %}
 
 | Menu item | Does |
 |---|---|
@@ -76,8 +76,28 @@ crop: 0,1080,720,360   (the menu with 20px layout margin, the strip under it)
 | **Duplicate** | A copy beside it, opened, with its name ready to type over. See [Duplicating a chartbook](#duplicating-a-chartbook). |
 | **Take screenshot** | A picture of the whole chartbook. See [Screenshots](/manual/screenshots/). |
 | **Link all charts** | Links every chart in the chartbook to the desk's symbol. See [Linking every chart in a chartbook](#linking-every-chart-in-a-chartbook). |
+| **Unlink all charts** | Unlinks every chart in the chartbook. Nothing moves. |
 | **Template** | **None**, the chartbook templates, **Save as New Template…** and **Manage Templates…**. See [Chartbook templates](/manual/chartbook-templates/). |
 | **Remove** | Removes the chartbook and its charts, after asking. It sits last, on its own. |
+
+## The Chartbooks menu
+
+<!-- regenerate:
+theme: tokyo-night
+window: 2560x1440 @2, bin/headless-window (HOME sandboxed)
+state:
+  (the state of the main menu's picture in window.md)
+  click 1261 52      # the main menu
+  click 1080 135     # Chartbooks
+capture: bin/headless-window shot books.png
+crop: 1924,100,636,456
+-->
+{% include figure.html src="/assets/manual/chartbooks/chartbooks-menu.png" alt="The main menu's Chartbooks submenu: New, Rename, Duplicate and Remove chartbook, then the two chartbooks, with Intraday checked" caption="The **Chartbooks** menu." %}
+
+The main menu's **Chartbooks** submenu has **New chartbook**, and **Rename**,
+**Duplicate** and **Remove** for the chartbook on screen. Under them is every chartbook of the
+[desk](/manual/window/#desks), the one on screen checked: pick one to open it.
+The only chartbook of a desk has no tab to rename it in and cannot be removed.
 
 ## Keys
 
@@ -88,7 +108,7 @@ crop: 0,1080,720,360   (the menu with 20px layout margin, the strip under it)
 | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Alt</kbd> + <kbd>X</kbd> | Removes the open chartbook, after asking. |
 | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>←</kbd> <kbd>→</kbd> | The previous or next chartbook, round the ends. |
 
-**New chartbook** in the main menu opens the same dialog as
+Main menu › **Chartbooks** › **New chartbook** opens the same dialog as
 <kbd>Ctrl</kbd> + <kbd>N</kbd> ([The window](/manual/window/)).
 
 ## A new chartbook
@@ -136,15 +156,13 @@ watchlist, which any number of chartbooks may show.
 
 **Link all charts** in a tab's menu links every chart in that chartbook to
 the desk's symbol, and they all move to it
-([Linking](/manual/watchlists/#linking)). Unlinking moves nothing: `omacharts
-chartbook link off` unlinks one chartbook, and **Windows** › **Unlink all
-charts** every chartbook of the desk.
+([Linking](/manual/watchlists/#linking)). **Unlink all
+charts** moves nothing. Both are in the main menu's **Chartbooks** too.
 
 The desk's symbol reaches every chartbook of the desk, so this is how
 several chartbooks become one market's set: link all of their charts, pick
-NQ once in the sidebar, and every chart in them shows NQ. **Windows** › **Link
-all charts** in the main menu does it for every chartbook of the desk at
-once.
+NQ once in the sidebar, and every chart in them shows NQ. `omacharts desks
+link on` does it for every chartbook of the desk at once.
 
 ## Duplicating a chartbook
 

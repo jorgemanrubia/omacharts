@@ -26,7 +26,7 @@ crop: none (resized to 2000 wide)
 
 ## Resolutions
 
-A chart's resolution is what makes one of its bars: a span of time such as `5m` or `1D`, an amount of volume such as `100V`, or a range of ticks such as `8R`. Type a digit over the chart to change it, or press <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd> to step along the resolution strip. See [Resolutions](/manual/resolutions/).
+A chart's resolution is what makes one of its bars: a span of time such as `5m` or `1D`, an amount of volume such as `100V`, or a range of ticks such as `8R`. Type a digit over the chart to change it, or press <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd> to step along the resolution strip. See [Resolutions](/manual/resolutions/).
 
 ## Sessions
 

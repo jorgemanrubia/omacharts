@@ -49,7 +49,7 @@ While a chart is maximised, the chart the focus reaches takes the window. See [T
 
 ## Resizing
 
-Drag the divider between two charts, or hold <kbd>Alt</kbd> + <kbd>Shift</kbd> + an arrow to grow the focused chart in that direction a little at a time. A divider stops short of either end. The key does nothing with a single chart, when no divider runs in that direction, or while a chart is maximised. With a drawing that has a label selected, the keys move the label instead ([Drawings](/manual/drawings/)).
+Drag the divider between two charts, or hold <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + an arrow to grow the focused chart in that direction a little at a time. A divider stops short of either end. The key does nothing with a single chart, when no divider runs in that direction, or while a chart is maximised.
 
 Divider positions are saved with the chartbook, as are the heights of indicator strips dragged within a chart ([Indicators](/manual/indicators/)).
 

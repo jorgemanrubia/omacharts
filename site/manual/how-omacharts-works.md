@@ -86,7 +86,7 @@ Around the chart:
 - **The chartbook strip**, along the bottom, with a tab per chartbook. It
   appears when you make a second chartbook (<kbd>Ctrl</kbd> + <kbd>N</kbd>).
 - **The window's corner**, top right, holds the watchlist toggle and the
-  main menu (**New chartbook**, **Desks**, **Windows**, **Preferences** and **Keyboard
+  main menu (**Windows**, **Desks**, **Chartbooks**, **Preferences** and **Keyboard
   Shortcuts**). Drag the blank space beside them to move the window.
 
 You can open more windows from the main menu's **Windows**. A new window is a
@@ -148,9 +148,9 @@ A desk is a collection of chartbooks with a symbol, a sidebar, data feeds and
 a trading account of its own: one for the index futures, one for metals. A
 window shows one desk at a time.
 
-Main menu › **Desks** › **New desk** makes a second one, a copy of the first,
+Main menu › **Desks** › **New desk** makes a second one,
 and tabs for them appear along the top of the window.
-<kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>←</kbd> and
+<kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>←</kbd> and
 <kbd>→</kbd> move between them, as does clicking a tab.
 
 See [Desks](/manual/window/#desks).

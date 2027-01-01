@@ -139,6 +139,14 @@ pub fn list(window: &Value) -> Vec<Desk> {
         .collect()
 }
 
+/// What is written down of desk `id`, laid out as a window's entry is.
+pub fn held(window: &Value, id: Id) -> Option<&Value> {
+    match id == on_screen(window) {
+        true => Some(window),
+        false => parked(window).find(|desk| desk["id"].as_u64() == Some(id)),
+    }
+}
+
 /// The name given to a desk, `held` as an entry on screen or parked.
 pub fn name(held: &Value) -> Option<String> {
     held[NAME].as_str().map(str::trim).filter(|name| !name.is_empty()).map(String::from)
@@ -203,24 +211,50 @@ fn move_fields(from: &mut Value, to: &mut Value) {
     }
 }
 
-/// Copy the desk on screen into a new one beside it, parked, with no name of
-/// its own: what New desk opens. The charts are the copy's from then on,
-/// each with a name of its own among the drawings. Its id.
-pub fn add_copy(window: &mut Value) -> Id {
+/// Open a fresh desk beside the one on screen, parked: on its symbol, feeds
+/// and account, with none of its chartbooks and no name. Its window gives it
+/// one chart as it shows it. Its id.
+pub fn add_new(window: &mut Value) -> Id {
     let current = on_screen(window);
-    let mut places = places(window);
-    let id = places.iter().filter_map(|desk| desk["id"].as_u64()).max().unwrap_or(1) + 1;
-    let mut copy = json!({ "id": id });
-    for field in FIELDS.iter().filter(|field| **field != NAME) {
-        if let Some(value) = window.get(*field) {
-            copy[*field] = value.clone();
+    let fresh = carried(window, &[NAME, "workspace"]);
+    add_beside(window, current, fresh)
+}
+
+/// Copy desk `id`, on screen or not, into one beside it, parked: everything
+/// it has, under its name and "copy". The charts are the copy's from then
+/// on, each with a name of its own among the drawings. The copy's id, or
+/// `None` when the window has no such desk.
+pub fn duplicate(window: &mut Value, id: Id) -> Option<Id> {
+    let held = held(window, id)?;
+    let name = format!("{} copy", title(held));
+    let mut copy = carried(held, &[NAME]);
+    copy[NAME] = json!(name);
+    if let Some(workspace) = copy.get_mut("workspace") {
+        fresh_names(workspace);
+    }
+    Some(add_beside(window, id, copy))
+}
+
+/// What is a desk's own in `held`, but for `without`.
+fn carried(held: &Value, without: &[&str]) -> Value {
+    let mut desk = json!({});
+    for field in FIELDS.iter().filter(|field| !without.contains(field)) {
+        if let Some(value) = held.get(*field) {
+            desk[*field] = value.clone();
         }
     }
-    fresh_names(&mut copy["workspace"]);
-    let at = position(&places, current).map_or(places.len(), |at| at + 1);
-    places.insert(at, copy);
+    desk
+}
+
+/// Put `desk` in the row after desk `id`, under an id of its own.
+fn add_beside(window: &mut Value, id: Id, mut desk: Value) -> Id {
+    let mut places = places(window);
+    let new = places.iter().filter_map(|desk| desk["id"].as_u64()).max().unwrap_or(1) + 1;
+    desk["id"] = json!(new);
+    let at = position(&places, id).map_or(places.len(), |at| at + 1);
+    places.insert(at, desk);
     write_places(window, places);
-    id
+    new
 }
 
 /// Forget desk `id`. The one on screen gives way to the desk after it, or
@@ -240,6 +274,51 @@ pub fn remove(window: &mut Value, id: Id) -> bool {
     places.retain(|desk| desk["id"].as_u64() != Some(id));
     write_places(window, places);
     true
+}
+
+/// A desk that was closed: all it had, and where it was, for
+/// [`reopen`] to leave things as they were.
+#[derive(Clone, Debug)]
+pub struct Closed {
+    desk: Value,
+    at: usize,
+    on_screen: bool,
+}
+
+/// The desks `before` had and `after` has not, in the order of their tabs.
+pub fn closed_between(before: &Value, after: &Value) -> Vec<Closed> {
+    let left = places(after);
+    places(before)
+        .iter()
+        .enumerate()
+        .filter_map(|(at, place)| {
+            let id = place["id"].as_u64()?;
+            if position(&left, id).is_some() {
+                return None;
+            }
+            let mut desk = carried(held(before, id)?, &[]);
+            desk["id"] = json!(id);
+            Some(Closed { desk, at, on_screen: id == on_screen(before) })
+        })
+        .collect()
+}
+
+/// Put a closed desk back where it was in the row, and on screen when that
+/// is where it was closed. Its id, which is another when a desk opened since
+/// has taken its own.
+pub fn reopen(window: &mut Value, closed: &Closed) -> Id {
+    let mut places = places(window);
+    let ids = || places.iter().filter_map(|desk| desk["id"].as_u64());
+    let own = closed.desk["id"].as_u64().filter(|own| ids().all(|id| id != *own));
+    let id = own.unwrap_or_else(|| ids().max().unwrap_or(1) + 1);
+    let mut desk = closed.desk.clone();
+    desk["id"] = json!(id);
+    places.insert(closed.at.min(places.len()), desk);
+    write_places(window, places);
+    if closed.on_screen {
+        switch(window, id);
+    }
+    id
 }
 
 /// Put desk `id` at `to` in the order of the tabs, counted from 0. `false`
@@ -327,6 +406,13 @@ pub fn fresh_names(workspace: &mut Value) {
 mod tests {
     use super::*;
 
+    /// A copy of the desk on screen, with no name of its own.
+    fn copy(window: &mut Value) -> Id {
+        let id = duplicate(window, on_screen(window)).expect("a copy");
+        rename(window, id, None);
+        id
+    }
+
     fn window(symbol: &str) -> Value {
         json!({
             "id": 7, "title": "Mine", "symbol": symbol, "suffix": null, "feeds": ["yahoo"], "trades_with": "a/1",
@@ -360,7 +446,7 @@ mod tests {
     fn a_new_desk_is_a_copy_that_goes_its_own_way() {
         let mut window = window("ES");
         rename(&mut window, 1, Some("Index"));
-        let id = add_copy(&mut window);
+        let id = copy(&mut window);
         assert_eq!(titles(&window), ["[Index]", "ES"], "beside it, with no name of its own");
         assert!(switch(&mut window, id));
         assert_eq!(titles(&window), ["Index", "[ES]"]);
@@ -386,7 +472,7 @@ mod tests {
     fn closing_the_desk_on_screen_shows_the_one_after_it_and_the_last_stays() {
         let mut window = window("ES");
         for symbol in ["NQ", "GC"] {
-            let id = add_copy(&mut window);
+            let id = copy(&mut window);
             switch(&mut window, id);
             symbolise(&mut window, symbol);
         }
@@ -400,10 +486,10 @@ mod tests {
         assert!(window.get(DESKS).is_none() && window.get(ON_SCREEN).is_none(), "as a window with no desks: {window}");
 
         // The first may go as well, and what is left keeps its id.
-        let id = add_copy(&mut window);
+        let id = copy(&mut window);
         remove(&mut window, 1);
         assert_eq!((count(&window), on_screen(&window)), (1, id));
-        assert!(add_copy(&mut window) > id);
+        assert!(copy(&mut window) > id);
         assert_eq!(count(&window), 2);
     }
 
@@ -411,7 +497,7 @@ mod tests {
     fn the_tabs_keep_the_order_they_are_put_in() {
         let mut window = window("ES");
         for name in ["B", "C"] {
-            let id = add_copy(&mut window);
+            let id = copy(&mut window);
             switch(&mut window, id);
             rename(&mut window, id, Some(name));
         }

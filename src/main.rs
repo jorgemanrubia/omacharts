@@ -42,12 +42,12 @@ fn run() -> glib::ExitCode {
     // process charts from, and nothing after this point has to know it
     // exists. `launch` keeps them, because a second invocation's arguments
     // are handed to the window and the flag has an answer to earn there too.
-    let (mut args, window_named) = match cli::peel_launch(&launch) {
+    let (mut args, window_named, desk_named) = match cli::peel_launch(&launch) {
         Ok(peeled) => {
             if let Some(feed) = peeled.provider {
                 omacharts::feeds::use_for_this_launch(feed);
             }
-            (peeled.args, peeled.window)
+            (peeled.args, peeled.window, peeled.desk)
         }
         Err(fault) => {
             omacharts::update::not_a_window();
@@ -104,7 +104,7 @@ fn run() -> glib::ExitCode {
         // What the flags switch, as a window would read them: a feed behind
         // one is there for the command only while it is on.
         omacharts::features::adopt(&store);
-        return report(cli::run_for(&args, &store, None, &cli::Here, window_named.as_deref()));
+        return report(cli::run_for(&args, &store, None, &cli::Here, window_named.as_deref(), desk_named.as_deref()));
     }
     if let Some(code) = peel_off(&args).filter(|_| !cli::is_command(&args)) {
         return code;
@@ -154,8 +154,8 @@ fn run() -> glib::ExitCode {
         // process: `omacharts --provider tos NVDA` typed at a terminal with a
         // window already open arrives here, and `tos` must not be read as a
         // second symbol.
-        let (args, asked_for, in_list, named, trading_host) = match cli::peel_launch(&given) {
-            Ok(peeled) => (peeled.args, peeled.provider, peeled.watchlist, peeled.window, peeled.trading_host),
+        let (args, asked_for, in_list, named, desk, trading_host) = match cli::peel_launch(&given) {
+            Ok(peeled) => (peeled.args, peeled.provider, peeled.watchlist, peeled.window, peeled.desk, peeled.trading_host),
             Err(fault) => {
                 command_line.printerr_literal(&format!("omacharts: {}\n", fault.message));
                 return glib::ExitCode::from(fault.code);
@@ -324,7 +324,7 @@ fn run() -> glib::ExitCode {
             let Ok(store) = Store::open() else {
                 return glib::ExitCode::FAILURE;
             };
-            let outcome = cli::run(&args, &store, live.as_deref(), &Typed(command_line));
+            let outcome = cli::run_for(&args, &store, live.as_deref(), &Typed(command_line), None, desk.as_deref());
             if !outcome.out.is_empty() {
                 command_line.print_literal(&outcome.out);
             }
@@ -332,6 +332,14 @@ fn run() -> glib::ExitCode {
                 command_line.printerr_literal(&outcome.err);
             }
             return glib::ExitCode::from(outcome.code);
+        }
+
+        // A symbol opens in the desk named, so that is the one to look at.
+        if let Some(desk) = &desk
+            && let Err(fault) = window.show_desk_named(desk)
+        {
+            command_line.printerr_literal(&format!("omacharts: {}\n", fault.message));
+            return glib::ExitCode::from(fault.code);
         }
 
         let symbols: Vec<String> =
@@ -634,7 +642,8 @@ fn report(outcome: cli::Outcome) -> glib::ExitCode {
 /// The arguments answered without a database, a bus or a window.
 fn peel_off(args: &[String]) -> Option<glib::ExitCode> {
     match args.get(1).map(String::as_str) {
-        Some("--help" | "-h") => {
+        // After a symbol too: help is being asked for, not a chart.
+        Some(_) if args.iter().skip(1).any(|arg| arg == "--help" || arg == "-h") => {
             print!("{}", cli::usage());
             Some(glib::ExitCode::SUCCESS)
         }

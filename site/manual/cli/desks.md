@@ -15,20 +15,24 @@ never changes while the desk exists.
 
 | Command | Does |
 |---|---|
-| `desks list` | Every desk of the window, in the order of the tabs: its id, its name, its symbol and how many chartbooks it has. `*` marks the one on screen. `--json` gives `id`, `title`, `custom`, true for a name of its own, `symbol`, `suffix`, `chartbooks` and `shown`. `omacharts desks` alone is the same. |
-| `desks new [NAME]` | Copies the desk on screen into a new one beside it and shows it, as **New desk** does. |
+| `desks list` | Every desk of the window, in the order of the tabs: its id, its name, its symbol and how many chartbooks it has. `*` marks the one on screen. `--json` gives `id`, `title`, `custom`, true for a name of its own, `symbol`, `suffix`, `chartbooks`, how many it has, `chartbook`, the one it shows, `linked` of its `charts`, `feeds`, `account` and `shown`. `omacharts desks` alone is the same. |
+| `desks new [NAME]` | Opens a fresh desk beside the one on screen and shows it, as **New desk** does: one chartbook of one chart, on the same symbol, feeds and account. |
+| `desks duplicate [DESK] [NAME]` | Copies a desk, the one on screen unless you name another, into one beside it and shows the copy, as **Duplicate desk** does. It is called *Index copy* unless you name it. |
 | `desks show DESK` | Puts a desk on screen, as a click on its tab does. |
 | `desks rename DESK [NAME]` | Gives a desk a name. An empty or missing name goes back to its symbol. |
+| `desks symbol SYMBOL [SUFFIX]` | Sets the desk's symbol, as a click in its sidebar does: every linked chart in every chartbook of it shows it. |
+| `desks link on\|off` | Links every chart in every chartbook of the desk, or unlinks them. |
 | `desks move DESK POSITION` | Puts a desk at another place in the row, `1` being the first tab. |
-| `desks close DESK` | Closes a desk and forgets its chartbooks, without asking. The only desk of a window is refused with exit `5`. |
+| `desks close DESK` | Closes a desk and its chartbooks. The only desk of a window is refused with exit `5`. |
+| `desks reopen` | Brings back the desk closed last, as it was. Again, the one closed before it. Refused with exit `5` when none has been closed since the window opened. |
 
 ```
 $ omacharts desks new Metals
-opened desk 2 "Metals", a copy of "ES"
+opened desk 2 "Metals"
   [exit 0]
 $ omacharts desks
     1  ES      ES       2 chartbooks
-*   2  Metals  ES       2 chartbooks
+*   2  Metals  ES       1 chartbook
   [exit 0]
 ```
 
@@ -41,12 +45,25 @@ nobody has exits `3`.
 
 ## Reaching another desk
 
-Every other command acts on the desk on screen. To change another one, show
-it first:
+A command acts on the desk on screen. `--desk DESK`, anywhere on the line,
+picks another, which stays where it is:
 
 ```
-$ omacharts desks show Metals
-showing desk 2 "Metals"
+$ omacharts --desk Metals chart set --resolution 1h
+chart 3: resolution 1h, desk Metals
   [exit 0]
-$ omacharts windows symbol GC
+$ omacharts --desk Metals desks symbol GC
 ```
+
+`--desk` works on everything a desk has of its own: every `chart` and
+`chartbook` command, `desks symbol`, `desks link`, `template create`, and the
+feeds and account it charts and trades with, by `config set provider`,
+`trading data` and `trading default`. The desk on screen stays there, and
+keeps its own.
+
+What needs the charts drawn, such as `chart bars`, `chart screenshot` or `chart
+zoom`, is refused with exit `5` for a desk that is not on screen: `desks show`
+it first. `--desk` on any other command is refused with exit `2`, orders
+included: an order goes to the account of the desk on screen.
+
+`omacharts --desk Metals SI` shows that desk and selects SI in it.

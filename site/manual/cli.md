@@ -71,6 +71,7 @@ The commands are documented by topic, each on a page of its own:
 | `omacharts --watchlist LIST [SYMBOL]` | Shows that watchlist, by switching to the chartbook that shows it or pointing the open one at it, and selects the symbol in it. `LIST` is a name or `id:N` |
 | `omacharts --provider NAME [SYMBOL]` | Charts from that feed for this launch only, without changing the stored setting ([Market data](/manual/cli/market-data/)). Typed at an open window, switches it for as long as it stays open |
 | `omacharts --window WINDOW [SYMBOL]` | The same in another window than the one used last, by its title or its id. On a command, picks the window it acts on ([Windows](/manual/cli/windows/)) |
+| `omacharts --desk DESK [SYMBOL]` | The same in that desk of the window, by its name or its id, which is put on screen. On a command, picks the desk it acts on, on screen or not ([Desks](/manual/cli/desks/#reaching-another-desk)) |
 | `omacharts --trading-host HOST [SYMBOL]` | Trades through that computer, over ssh, until the app is quit ([Trading through another computer](/manual/brokers/#trading-through-another-computer)). Refused when the app is already open and trades anywhere else |
 | `omacharts --help`, `-h` | The groups, the launch options and a few examples |
 | `omacharts --version`, `-V` | `omacharts 0.1.22` |
@@ -112,7 +113,8 @@ what you piped in. `-` with nothing piped is refused with exit `2`.
 
 Every `chart` and `chartbook` command acts on the focused chart in the open
 chartbook of the window you used last, unless told otherwise. `--window`
-names another window ([Windows](/manual/cli/windows/)).
+names another window ([Windows](/manual/cli/windows/)), and `--desk` another
+desk of it ([Desks](/manual/cli/desks/#reaching-another-desk)).
 
 
 | Flag | Takes | Default |

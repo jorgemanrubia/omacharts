@@ -62,13 +62,15 @@ Omarchy plugin's panel has keys of its own, in
 
 | Key | Does | See |
 |---|---|---|
-| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd> | The previous or next desk, round the ends | [Desks](/manual/window/#desks) |
+| <kbd>Ctrl</kbd> + <kbd>T</kbd> | **New desk** | [Desks](/manual/window/#desks) |
+| <kbd>Ctrl</kbd> + <kbd>W</kbd> | **Close desk**. Does nothing with one desk | [Desks](/manual/window/#desks) |
+| <kbd>Ctrl</kbd> + <kbd>Z</kbd> | Brings back the desk just closed, as it was. After a change to a drawing, undoes that first | [Desks](/manual/window/#desks) |
+| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd> | The previous or next desk, round the ends | [Desks](/manual/window/#desks) |
 
 ## Windows
 
 | Key | Does | See |
 |---|---|---|
-| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>N</kbd> | **New window**, a copy of this one | [Several windows](/manual/window/#several-windows) |
 | <kbd>Ctrl</kbd> + <kbd>Q</kbd> | Quits, from any window. Every window opens again next launch | [Several windows](/manual/window/#closing-and-quitting) |
 
 Omarchy's own key for closing a window is **Close window**.
@@ -106,7 +108,7 @@ From anywhere:
 | <kbd>Ctrl</kbd> + <kbd>M</kbd> | Gives the focused chart the whole window, or puts it back | [Layouts](/manual/layouts/) |
 | <kbd>Alt</kbd> + <kbd>←</kbd> <kbd>→</kbd> | Focuses the previous or next chart, row by row, wrapping at either end | [Layouts](/manual/layouts/) |
 | <kbd>Alt</kbd> + <kbd>↑</kbd> <kbd>↓</kbd> | Focuses the chart above or below | [Layouts](/manual/layouts/) |
-| <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> | Grows the focused chart in that direction, by moving the divider it sits against. With a drawing that has a label selected, moves the label instead | [Layouts](/manual/layouts/) |
+| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> | Grows the focused chart in that direction, by moving the divider it sits against | [Layouts](/manual/layouts/) |
 | <kbd>Ctrl</kbd> + <kbd>L</kbd> | Links the focused chart to the desk's symbol, or unlinks it | [Linking a chart](/manual/watchlists/#linking-a-chart) |
 | <kbd>Ctrl</kbd> + <kbd>O</kbd> | A screenshot of the focused chart, to the clipboard | [Screenshots](/manual/screenshots/) |
 | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>C</kbd> | Drag across a stretch of time to copy it for an agent | [The agent skill](/manual/agent-skill/#asking-about-a-stretch-of-a-chart) |
@@ -115,7 +117,7 @@ From anywhere:
 
 | Key | Does | See |
 |---|---|---|
-| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd> | The previous or next resolution on the strip, of the kind the chart is at | [Resolutions](/manual/resolutions/#choosing-a-resolution) |
+| <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd> | The previous or next resolution on the strip, of the kind the chart is at. With a drawing that has a label selected, moves the label instead | [Resolutions](/manual/resolutions/#choosing-a-resolution) |
 | <kbd>←</kbd> <kbd>→</kbd> | Pans five bars. With a drawing selected, nudges it instead | [Charts](/manual/charts/) |
 | <kbd>+</kbd> <kbd>−</kbd> | Zooms in or out | [Charts](/manual/charts/) |
 | <kbd>End</kbd> | Jumps to the latest bar | [Charts](/manual/charts/) |
@@ -318,7 +320,7 @@ Around the window:
 | Click a tab | Opens that chartbook | [Chartbooks](/manual/chartbooks/) |
 | Double-click a tab | Renames it | [Chartbooks](/manual/chartbooks/) |
 | Drag a tab | Moves it along the strip | [Chartbooks](/manual/chartbooks/) |
-| Right-click a tab | **Rename**, **Duplicate**, **Take screenshot**, **Link all charts**, **Template**, **Remove** | [Chartbooks](/manual/chartbooks/) |
+| Right-click a tab | **Rename**, **Duplicate**, **Take screenshot**, **Link all charts**, **Unlink all charts**, **Template**, **Remove** | [Chartbooks](/manual/chartbooks/) |
 | Click a symbol in the sidebar | Makes it the desk's symbol, on every linked chart in the window | [Linking](/manual/watchlists/#linking) |
 | Drag a symbol or a section's name | Moves it, within a section or into another | [Watchlists](/manual/watchlists/) |
 | Click a column's title | Sorts by it, low to high, then high to low, then the list's own order | [Watchlists](/manual/watchlists/) |

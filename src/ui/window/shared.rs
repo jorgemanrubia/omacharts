@@ -380,6 +380,23 @@ impl Shared {
         }
     }
 
+    /// The stored feed order as the windows last knew it.
+    pub fn stored_feeds(&self) -> Vec<String> {
+        self.stored_feeds.borrow().clone()
+    }
+
+    /// Every window keeps the feeds it charts from: the order now stored was
+    /// chosen for a desk none of them shows, which is written down already.
+    pub fn keep_feeds(&self) {
+        *self.stored_feeds.borrow_mut() = crate::feeds::stored_order(&self.store);
+        for window in self.windows() {
+            window.keep_own_order();
+        }
+        for window in self.windows() {
+            window.adopt_feed();
+        }
+    }
+
     /// Read the theme and the bar scheme again, and repaint every window.
     pub fn adopt_theming(&self) {
         self.theming.borrow_mut().reload_selection(&self.store);

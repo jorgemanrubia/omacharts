@@ -203,6 +203,16 @@ impl Window {
         self.adopt_trading();
     }
 
+    /// Go on trading in `was`, the default until another was chosen for a
+    /// desk not on screen, if this window traded in the default.
+    pub fn keep_account(self: &Rc<Self>, was: &str) {
+        if self.trades_with.borrow().is_none() {
+            self.trades_with.replace(Some(was.to_string()));
+            self.save_workspace_quietly();
+        }
+        self.adopt_trading();
+    }
+
     // -- New window --------------------------------------------------------
 
     /// New window: a copy of this one, opened beside it. The same
@@ -238,8 +248,7 @@ impl Window {
     // -- the menu ----------------------------------------------------------
 
     /// The Windows submenu: New window, Rename window… and Close window;
-    /// Link all charts and Unlink all charts, for every chartbook of this
-    /// window; then every window open by its title, this one checked.
+    /// then every window open by its title, this one checked.
     pub(super) fn windows_menu(&self) -> gio::Menu {
         let menu = gio::Menu::new();
         let acts = gio::Menu::new();
@@ -247,10 +256,6 @@ impl Window {
         shortcuts::append(&acts, "Rename window…", "win.rename-window");
         shortcuts::append(&acts, "Close window", "win.close-window");
         menu.append_section(None, &acts);
-        let link = gio::Menu::new();
-        shortcuts::append(&link, "Link all charts", "win.link-window");
-        shortcuts::append(&link, "Unlink all charts", "win.unlink-window");
-        menu.append_section(None, &link);
         menu.append_section(None, &self.window_list);
         menu
     }
@@ -288,18 +293,14 @@ impl Window {
         });
         self.window.add_action(&rename);
 
-        // Linking: every chart in the chartbook on screen, from its tab, or
-        // in every chartbook of the window, from this submenu.
-        for (name, linked, whole) in
-            [("link-book", true, false), ("unlink-book", false, false), ("link-window", true, true), ("unlink-window", false, true)]
-        {
+        // Linking: every chart in the chartbook on screen, from its tab or
+        // the Chartbooks submenu.
+        for (name, linked) in [("link-book", true), ("unlink-book", false)] {
             let action = gio::SimpleAction::new(name, None);
             let this = Rc::downgrade(self);
             action.connect_activate(move |_, _| {
-                let Some(this) = this.upgrade() else { return };
-                match whole {
-                    true => this.link_window(linked),
-                    false => this.link_book(linked),
+                if let Some(this) = this.upgrade() {
+                    this.link_book(linked);
                 }
             });
             self.window.add_action(&action);
@@ -552,15 +553,17 @@ mod tests {
             WidgetExt::activate_action(&es.window, "win.link-book", None).expect("the action");
             assert_eq!((shown(&es, 0), shown(&es, 1)), ("ES".into(), "ES".into()));
             assert_eq!(kept(&es, 1), ["ES"]);
-            // Unlink all and Link all for the whole window, from its menu.
-            WidgetExt::activate_action(&es.window, "win.unlink-window", None).expect("the action");
+            // Unlink all and Link all in every chartbook.
+            WidgetExt::activate_action(&es.window, "win.unlink-book", None).expect("the action");
+            es.link_book_at(1, false);
             assert!(es.books.borrow()[1].panes.iter().all(|pane| !pane.linked));
             assert!(es.panes.borrow().iter().all(|pane| !pane.linked()));
             // Nothing linked: a click charts the focused chart, and only it.
             assert!(es.show_from_rail(find("ZB")));
             assert_eq!((shown(&es, 0), shown(&es, 1), kept(&es, 1)[0].as_str()), ("ES".into(), "ZB".into(), "ES"));
             assert_eq!(es.title(), "ZB", "nothing linked: the focused chart's symbol");
-            WidgetExt::activate_action(&es.window, "win.link-window", None).expect("the action");
+            es.link_book(true);
+            es.link_book_at(1, true);
             assert_eq!((shown(&es, 0), shown(&es, 1), kept(&es, 1)[0].as_str()), ("ZB".into(), "ZB".into(), "ZB"));
             assert_eq!(es.title(), "ZB");
             assert_eq!(nq.title(), "GC");
@@ -654,9 +657,9 @@ mod tests {
         });
     }
 
-    /// The Windows submenu: New window and Close window, then Link all and
-    /// Unlink all, then every window open by its title, this one checked;
-    /// another picked is raised, and this one stays checked.
+    /// The Windows submenu: New window and Close window, then every window
+    /// open by its title, this one checked; another picked is raised, and
+    /// this one stays checked.
     #[test]
     fn the_windows_submenu_lists_every_window_with_this_one_checked() {
         crate::ui::on_gtk(|| {
@@ -670,7 +673,7 @@ mod tests {
             second.show(find("NQ"));
 
             let menu = first.windows_menu();
-            assert_eq!(menu.n_items(), 3, "three sections");
+            assert_eq!(menu.n_items(), 2, "two sections");
             let label = |model: &gio::MenuModel, at: i32| {
                 model.item_attribute_value(at, "label", None).and_then(|v| v.get::<String>()).unwrap_or_default()
             };
@@ -679,11 +682,11 @@ mod tests {
                 (0..section.n_items()).map(|n| label(&section, n)).collect::<Vec<_>>()
             };
             assert_eq!(rows(0), ["New window", "Rename window…", "Close window"]);
-            assert_eq!(rows(1), ["Link all charts", "Unlink all charts"]);
-            assert_eq!(shortcuts::accel("win.new-window"), Some("<Ctrl><Alt><Shift>n"));
-            assert_eq!(shortcuts::accel("win.rename-window"), None, "a menu item, with no key");
+            assert_eq!(shortcuts::accel("win.new-window"), None, "a menu item, with no key");
+            assert_eq!(shortcuts::accel("win.new-desk"), Some("<Ctrl>t"));
+            assert_eq!(shortcuts::accel("win.close-desk"), Some("<Ctrl>w"));
 
-            let listed = menu.item_link(2, gio::MENU_LINK_SECTION).expect("the windows");
+            let listed = menu.item_link(1, gio::MENU_LINK_SECTION).expect("the windows");
             let names: Vec<String> = (0..listed.n_items()).map(|at| label(&listed, at)).collect();
             assert_eq!(names, ["ES", "NQ"]);
             let target = |at: i32| {
@@ -700,12 +703,12 @@ mod tests {
 
             // Retitled, every window's list says so.
             first.show(find("GC"));
-            let listed = second.windows_menu().item_link(2, gio::MENU_LINK_SECTION).expect("the windows");
+            let listed = second.windows_menu().item_link(1, gio::MENU_LINK_SECTION).expect("the windows");
             assert_eq!(label(&listed, 0), "GC");
 
             // Renamed too.
             first.rename(Some("Big_Metals"));
-            let listed = second.windows_menu().item_link(2, gio::MENU_LINK_SECTION).expect("the windows");
+            let listed = second.windows_menu().item_link(1, gio::MENU_LINK_SECTION).expect("the windows");
             assert_eq!(label(&listed, 0), "Big__Metals", "an underscore is not a mnemonic");
         });
     }
@@ -815,15 +818,15 @@ mod tests {
             first.save_workspace();
             second.save_workspace();
             let args: Vec<String> = ["omacharts", "chartbook", "list"].iter().map(|word| word.to_string()).collect();
-            let picked = crate::cli::run_for(&args, &store, None, &crate::cli::Here, Some(&second.window_id().to_string()));
+            let picked = crate::cli::run_for(&args, &store, None, &crate::cli::Here, Some(&second.window_id().to_string()), None);
             assert_eq!(picked.code, 0, "{}", picked.err);
-            let nobody = crate::cli::run_for(&args, &store, None, &crate::cli::Here, Some("Metals"));
+            let nobody = crate::cli::run_for(&args, &store, None, &crate::cli::Here, Some("Metals"), None);
             assert_eq!(nobody.code, crate::cli::EXIT_NOT_FOUND);
 
             // And renamed there as data, by its title; left out, cleared.
             let rename = |words: &[&str], window: Option<&str>| {
                 let args: Vec<String> = std::iter::once("omacharts").chain(words.iter().copied()).map(String::from).collect();
-                crate::cli::run_for(&args, &store, None, &crate::cli::Here, window)
+                crate::cli::run_for(&args, &store, None, &crate::cli::Here, window, None)
             };
             let metals = rename(&["windows", "rename", "Metals"], Some("Tech"));
             assert_eq!(metals.code, 0, "{}", metals.err);

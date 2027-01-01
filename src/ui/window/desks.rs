@@ -94,7 +94,7 @@ impl DeskBar {
         add.add_css_class("desk-add");
         add.set_valign(gtk::Align::Center);
         add.set_focus_on_click(false);
-        add.set_tooltip_text(Some("New desk"));
+        add.set_tooltip_text(Some(&shortcuts::tooltip("New desk", "win.new-desk")));
         add.set_action_name(Some("win.new-desk"));
         root.append(&add);
         DeskBar { root, scroller, tabs, drawn: RefCell::default() }
@@ -163,8 +163,10 @@ impl Window {
         let (mut changed, mut moved) = (false, false);
         windows::update(&self.store, self.window_id(), |entry| {
             let was = desks::on_screen(entry);
+            let before = entry.clone();
             changed = change(entry);
             moved = desks::on_screen(entry) != was;
+            self.closed_desks.borrow_mut().extend(desks::closed_between(&before, entry));
         });
         if moved {
             self.adopt_desk();
@@ -174,6 +176,15 @@ impl Window {
             self.retitle();
         }
         changed
+    }
+
+    /// A command changed a desk not on screen, and with `on_screen`, this
+    /// one with it: what is drawn of them, drawn again.
+    pub fn desks_changed(self: &Rc<Self>, on_screen: bool) {
+        if on_screen {
+            self.reload_workspace();
+        }
+        self.sync_desk_bar();
     }
 
     /// The name of the desk on screen, read again.
@@ -238,6 +249,15 @@ impl Window {
         self.change_desks(&mut |window| desks::switch(window, id))
     }
 
+    /// Put the desk `selector` names on screen, for `--desk`.
+    pub fn show_desk_named(self: &Rc<Self>, selector: &str) -> Result<(), crate::cli::Fault> {
+        self.save_workspace();
+        let entry = windows::entry(&self.store, self.window_id()).unwrap_or_default();
+        let id = crate::cli::desks::pick(&entry, selector)?;
+        self.show_desk(id);
+        Ok(())
+    }
+
     /// Walk to the desk before or after this one, round the ends.
     pub fn step_desk(self: &Rc<Self>, delta: i32) {
         self.change_desks(&mut |window| match desks::beside(window, delta) {
@@ -246,13 +266,30 @@ impl Window {
         });
     }
 
-    /// New desk: a copy of the one on screen, opened beside it. The same
-    /// chartbooks, symbols, sidebars, feeds and account, and from then on
-    /// its own: what New window is to a window.
+    /// New desk: a fresh one beside the one on screen, with one chartbook of
+    /// one chart, on the same symbol, feeds and account.
     pub fn new_desk(self: &Rc<Self>) {
         self.change_desks(&mut |window| {
-            let id = desks::add_copy(window);
+            let id = desks::add_new(window);
             desks::switch(window, id)
+        });
+    }
+
+    /// Duplicate the desk on screen: every chartbook of it and everything
+    /// else it has, opened beside it, its name ready to type over.
+    pub fn duplicate_desk(self: &Rc<Self>) {
+        let mut made = None;
+        self.change_desks(&mut |window| {
+            made = desks::duplicate(window, desks::on_screen(window));
+            made.is_some_and(|id| desks::switch(window, id))
+        });
+        // After the chart has taken the keyboard, which showing a desk gives
+        // it, or the box would lose it at once.
+        let this = Rc::downgrade(self);
+        glib::idle_add_local_once(move || {
+            if let (Some(this), Some(id)) = (this.upgrade(), made) {
+                this.type_desk_name(id);
+            }
         });
     }
 
@@ -279,29 +316,25 @@ impl Window {
         });
     }
 
-    /// Ask before closing the desk on screen, which takes its chartbooks
-    /// with it. The only one does not go.
-    fn ask_close_desk(self: &Rc<Self>) {
-        let all = self.desks();
-        let Some(desk) = all.iter().find(|desk| desk.on_screen).filter(|_| all.len() > 1) else { return };
-        let books = match desk.chartbooks {
-            1 => "chartbook".to_string(),
-            n => format!("{n} chartbooks"),
-        };
-        let body = format!("{} and its {books} will be removed. This cannot be undone.", desk.title);
-        let dialog = adw::AlertDialog::new(Some("Close desk"), Some(&body));
-        dialog.add_response("cancel", "Cancel");
-        dialog.add_response("close", "Close");
-        dialog.set_response_appearance("close", adw::ResponseAppearance::Destructive);
-        dialog.set_default_response(Some("cancel"));
-        dialog.set_close_response("cancel");
-        let (this, id) = (Rc::downgrade(self), desk.id);
-        dialog.connect_response(None, move |_, response| {
-            if let Some(this) = this.upgrade().filter(|_| response == "close") {
-                this.change_desks(&mut |window| desks::remove(window, id));
-            }
+    /// Close the desk on screen. The only one does not go.
+    pub fn close_desk(self: &Rc<Self>) {
+        // Its key reaches the window under a dialog too.
+        if self.window.visible_dialog().is_none() {
+            self.change_desks(&mut |window| desks::remove(window, desks::on_screen(window)));
+        }
+    }
+
+    /// Bring back the desk closed last, as it was. Each time, the one closed
+    /// before that, as far back as the window opened. Its id, or `None` when
+    /// there is none to bring back.
+    pub fn reopen_desk(self: &Rc<Self>) -> Option<Id> {
+        let closed = self.closed_desks.borrow_mut().pop()?;
+        let mut id = None;
+        self.change_desks(&mut |window| {
+            id = Some(desks::reopen(window, &closed));
+            true
         });
-        dialog.present(Some(&self.window));
+        id
     }
 
     // -- the tabs ----------------------------------------------------------
@@ -481,7 +514,7 @@ impl Window {
         let model = gio::Menu::new();
         let desk = gio::Menu::new();
         shortcuts::append(&desk, "Rename", "win.type-desk-name");
-        shortcuts::append(&desk, "Duplicate", "win.new-desk");
+        shortcuts::append(&desk, "Duplicate", "win.duplicate-desk");
         model.append_section(None, &desk);
         let close = gio::Menu::new();
         shortcuts::append(&close, "Close", "win.close-desk");
@@ -566,6 +599,7 @@ impl Window {
         let acts = gio::Menu::new();
         shortcuts::append(&acts, "New desk", "win.new-desk");
         shortcuts::append(&acts, "Rename desk…", "win.rename-desk");
+        shortcuts::append(&acts, "Duplicate desk", "win.duplicate-desk");
         shortcuts::append(&acts, "Close desk", "win.close-desk");
         menu.append_section(None, &acts);
         menu.append_section(None, &self.desk_list);
@@ -574,15 +608,16 @@ impl Window {
 
     /// The actions behind the submenu and the tabs' own menu.
     pub(super) fn wire_desk_actions(self: &Rc<Self>) {
-        let acts: [(&str, fn(&Rc<Window>)); 4] = [
+        let acts: [(&str, fn(&Rc<Window>)); 5] = [
             ("new-desk", Window::new_desk),
+            ("duplicate-desk", Window::duplicate_desk),
             ("rename-desk", Window::ask_desk_name),
             ("type-desk-name", |this| {
                 if let Some(desk) = this.desks().iter().find(|desk| desk.on_screen) {
                     this.type_desk_name(desk.id);
                 }
             }),
-            ("close-desk", Window::ask_close_desk),
+            ("close-desk", Window::close_desk),
         ];
         for (name, act) in acts {
             let action = gio::SimpleAction::new(name, None);
@@ -687,6 +722,15 @@ mod tests {
         crate::cli::run(&args, &window.store, Some(live), &crate::cli::Here)
     }
 
+    /// A copy of the desk on screen, opened, named after its symbol.
+    fn copy(window: &Rc<Window>) {
+        window.change_desks(&mut |entry| {
+            let id = desks::duplicate(entry, desks::on_screen(entry)).expect("a copy");
+            desks::rename(entry, id, None);
+            desks::switch(entry, id)
+        });
+    }
+
     fn show(window: &Rc<Window>, symbol: &str) {
         window.show(window.index.find(symbol, None).expect(symbol));
     }
@@ -711,6 +755,28 @@ mod tests {
         window.layout.borrow().leaves().len()
     }
 
+    /// The Desks submenu: what to do with desks, then each by its name.
+    #[test]
+    fn the_desks_submenu_lists_every_desk() {
+        crate::ui::on_gtk(|| {
+            let (_app, window) = open(&Rc::new(Store::memory().expect("a store")));
+            show(&window, "ES");
+            copy(&window);
+            let menu = window.desks_menu();
+            let rows: Vec<Vec<String>> = (0..menu.n_items())
+                .map(|at| {
+                    let section = menu.item_link(at, gio::MENU_LINK_SECTION).expect("a section");
+                    let label = |n| section.item_attribute_value(n, "label", None).and_then(|label| label.get::<String>()).expect("a label");
+                    (0..section.n_items()).map(label).collect()
+                })
+                .collect();
+            assert_eq!(
+                rows,
+                [vec!["New desk", "Rename desk…", "Duplicate desk", "Close desk"], vec!["ES", "ES"]]
+            );
+        });
+    }
+
     /// Every desk has its own chartbooks, symbol, sidebars and account, comes
     /// back as it was left, and the row is there from the second.
     #[test]
@@ -722,7 +788,7 @@ mod tests {
             assert!(tabs(&window).is_empty(), "nothing to choose between");
             assert_eq!(listed(&window), ["ES"]);
 
-            window.new_desk();
+            copy(&window);
             assert_eq!(tabs(&window), ["ES", "[ES]"], "a copy, beside it");
             assert!(window.show_from_rail(window.index.find("NQ", None).expect("NQ")));
             assert_eq!(tabs(&window), ["ES", "[NQ]"], "named after its symbol as it moves");
@@ -770,7 +836,7 @@ mod tests {
             let store = Rc::new(Store::memory().expect("a store"));
             let (_app, window) = open(&store);
             show(&window, "ES");
-            window.new_desk();
+            copy(&window);
             let first = window.desk_bar.tab(1).expect("a tab").root;
             window.show_desk(1);
             assert_eq!(window.desk_bar.tab(1).expect("a tab").root, first);
@@ -809,7 +875,7 @@ mod tests {
             show(&window, "ES");
             window.save_as_new_book_template("Pair");
             let template = window.active_book_template().expect("on it").id;
-            window.new_desk();
+            copy(&window);
             show(&window, "NQ");
             assert_eq!(window.books_on_book_template(template), 2);
             window.split_focused(true);
@@ -826,7 +892,7 @@ mod tests {
             let store = Rc::new(Store::memory().expect("a store"));
             let (_app, window) = open(&store);
             show(&window, "ES");
-            window.new_desk();
+            copy(&window);
             let mut defaults = crate::chart_defaults::ChartDefaults::load(&store);
             let grid = !window.focused_pane().show_grid.get();
             defaults.show_grid = grid;
@@ -846,7 +912,7 @@ mod tests {
             show(&window, "ES");
             assert_eq!(command(&window, "desks close 1").code, crate::cli::EXIT_REFUSED, "there is always one");
             let made = command(&window, "desks new Metals");
-            assert_eq!((made.code, made.out.as_str()), (0, "opened desk 2 \"Metals\", a copy of \"ES\"\n"));
+            assert_eq!((made.code, made.out.as_str()), (0, "opened desk 2 \"Metals\"\n"));
             show(&window, "GC");
             assert_eq!(tabs(&window), ["ES", "[Metals]"]);
             assert_eq!(command(&window, "desks move metals 1").out, "desk 2 is tab 1 of 2\n");
@@ -869,6 +935,199 @@ mod tests {
             assert_eq!(windows::title(&windows::entry(&store, window.window_id()).unwrap()), "GC");
             assert_eq!(offline("desks close 2").code, 0);
             assert_eq!(offline("desks list --json").out.matches("\"id\"").count(), 1);
+        });
+    }
+
+    /// `--desk` acts on a desk not on screen and leaves the one that is as
+    /// it was; what needs a chart drawn, and any order, is refused.
+    #[test]
+    fn a_command_acts_on_a_desk_not_on_screen() {
+        crate::ui::on_gtk(|| {
+            let store = Rc::new(Store::memory().expect("a store"));
+            let (_app, window) = open(&store);
+            show(&window, "ES");
+            copy(&window);
+            show(&window, "NQ");
+            let ok = |words: &str| {
+                let said = command(&window, words);
+                assert_eq!(said.code, 0, "{words}: {}", said.err);
+                said.out
+            };
+            let held = |id| {
+                window.save_workspace();
+                let entry = windows::entry(&store, window.window_id()).expect("the window");
+                desks::held(&entry, id).cloned().expect("the desk")
+            };
+            let (panes, here) = (window.panes.borrow().clone(), held(2)["workspace"].clone());
+
+            assert!(ok("--desk ES chart set --resolution 5m").ends_with(", desk ES\n"));
+            ok("--desk 1 chart split horizontal");
+            assert!(ok("--desk=1 desks symbol GC").contains("GC"));
+            assert_eq!(tabs(&window), ["GC", "[NQ]"], "its tab follows its symbol");
+            assert_eq!(held(1)["workspace"]["books"][0]["panes"].as_array().map(Vec::len), Some(2));
+            assert_eq!(held(1)["symbol"], "GC");
+            ok("--desk GC chart drawing-tools on");
+            ok("--desk GC chartbook sidebar off");
+            assert_eq!(held(1)["workspace"]["books"][0]["sidebar_shown"], false);
+            assert_eq!(held(1)[crate::ui::window::SHOW_DRAWING_TOOLS], true);
+            ok("--desk GC chartbook create Overview");
+
+            assert_eq!(held(2)["workspace"], here, "the one on screen is as it was");
+            let same = window.panes.borrow().iter().zip(&panes).all(|(now, was)| Rc::ptr_eq(now, was));
+            assert!(same && window.panes.borrow().len() == panes.len(), "and nothing on it was rebuilt");
+
+            let listed: Value = serde_json::from_str(&ok("desks list --json")).expect("json");
+            assert_eq!((&listed["desks"][0]["charts"], &listed["desks"][0]["chartbooks"]), (&json!(3), &json!(2)));
+            assert!(ok("--desk GC chart list --json").contains(r#""desk":{"id":1,"title":"GC"}"#));
+
+            // The one on screen, by name.
+            ok("--desk NQ chart set --resolution 1h");
+            assert_ne!(held(2)["workspace"], here);
+
+            for words in ["--desk GC chart bars", "--desk GC chart screenshot", "--desk GC chart zoom back"] {
+                let said = command(&window, words);
+                assert_ne!(said.code, 0, "{words}");
+            }
+            let said = command(&window, "--desk GC chart bars");
+            assert!(said.err.contains("desks show 1"), "{}", said.err);
+            for words in ["--desk GC trading buy 1", "--desk GC trading flatten", "--desk GC windows close 1", "--desk GC desks close 1"] {
+                assert_eq!(command(&window, words).code, crate::cli::EXIT_USAGE, "{words}");
+            }
+            assert_eq!(command(&window, "--desk Energy chart list").code, crate::cli::EXIT_NOT_FOUND);
+            assert_eq!(tabs(&window), ["GC", "[NQ]"]);
+        });
+    }
+
+    /// The feeds and the account chosen with `--desk` are that desk's, and
+    /// the one on screen keeps its own.
+    #[test]
+    fn feeds_chosen_for_a_desk_not_on_screen_are_its_own() {
+        crate::ui::on_gtk(|| {
+            let store = Rc::new(Store::memory().expect("a store"));
+            let (_app, window) = open(&store);
+            show(&window, "ES");
+            copy(&window);
+            let was = windows::feeds_of(&store, &windows::entry(&store, window.window_id()).expect("the window"));
+            let other = omacharts_engine::providers::offered().map(|feed| feed.id).find(|id| was.first().is_none_or(|first| first != id)).expect("another feed");
+            let said = command(&window, &format!("--desk 1 config set provider {other}"));
+            assert_eq!(said.code, 0, "{}", said.err);
+            window.save_workspace();
+            let entry = windows::entry(&store, window.window_id()).expect("the window");
+            let feeds = |id| windows::feeds_of(&store, desks::held(&entry, id).expect("the desk"));
+            assert_eq!(feeds(1).first().map(String::as_str), Some(other));
+            assert_ne!(feeds(2).first().map(String::as_str), Some(other), "the one on screen keeps its own");
+        });
+    }
+
+    /// With no window open, `--desk` changes what is written down.
+    #[test]
+    fn a_desk_is_named_with_nothing_open() {
+        let store = Store::memory().expect("a store");
+        windows::update(&store, 1, |entry| {
+            entry["symbol"] = json!("ES");
+            entry["workspace"] = json!({"books": [{"name": "One", "tree": 1, "focused": 1, "panes": [{"id": 1, "symbol": "ES", "linked": true}]}], "active": 0});
+            desks::add_new(entry);
+            desks::rename(entry, 2, Some("Metals"));
+        });
+        let run = |words: &str| {
+            let args: Vec<String> = std::iter::once("omacharts").chain(words.split(' ')).map(String::from).collect();
+            crate::cli::run(&args, &store, None, &crate::cli::Here)
+        };
+        let said = run("--desk Metals desks symbol GC");
+        assert_eq!(said.code, 0, "{}", said.err);
+        let entry = windows::entry(&store, 1).expect("the window");
+        assert_eq!((desks::on_screen(&entry), &entry["symbol"]), (1, &json!("ES")));
+        assert_eq!(desks::held(&entry, 2).expect("the desk")["symbol"], "GC");
+    }
+
+    /// New desk starts afresh on the desk's symbol; Duplicate takes every
+    /// chartbook along, and says it is a copy.
+    #[test]
+    fn a_new_desk_is_fresh_and_a_duplicate_has_everything() {
+        crate::ui::on_gtk(|| {
+            let (_app, window) = open(&Rc::new(Store::memory().expect("a store")));
+            show(&window, "NQ");
+            window.split_focused(true);
+            window.duplicate_chartbook();
+            window.rename_desk(1, "Index");
+            let books = || (window.books.borrow().len(), charts(&window));
+            assert_eq!(books(), (2, 2));
+
+            WidgetExt::activate_action(&window.window, "win.new-desk", None).expect("the action");
+            assert_eq!((tabs(&window), books()), (vec!["Index".into(), "[NQ]".into()], (1, 1)));
+
+            window.show_desk(1);
+            WidgetExt::activate_action(&window.window, "win.duplicate-desk", None).expect("the action");
+            assert_eq!((tabs(&window), books()), (vec!["Index".into(), "[Index copy]".into(), "NQ".into()], (2, 2)));
+            // Its own from then on.
+            window.split_focused(true);
+            window.show_desk(1);
+            assert_eq!(books(), (2, 2));
+
+            let said = command(&window, "desks duplicate NQ Tech");
+            assert_eq!(said.code, 0, "{}", said.err);
+            assert_eq!(tabs(&window), ["Index", "Index copy", "NQ", "[Tech]"]);
+        });
+    }
+
+    /// Take out the numbers charts go by in memory, which are handed out
+    /// again each time a desk comes up.
+    fn unnumbered(value: &mut Value) {
+        match value {
+            Value::Object(fields) => {
+                fields.remove("leaf");
+                fields.remove("focused");
+                if fields.contains_key("drawing_uid") {
+                    fields.remove("id");
+                }
+                fields.values_mut().for_each(unnumbered);
+            }
+            Value::Array(all) => all.iter_mut().for_each(unnumbered),
+            _ => {}
+        }
+    }
+
+    /// Closing asks nothing, and undoing it leaves the window as it was: the
+    /// desk in its place, on screen, with its name, charts and feeds.
+    #[test]
+    fn closing_a_desk_is_undone() {
+        crate::ui::on_gtk(|| {
+            let (_app, window) = open(&Rc::new(Store::memory().expect("a store")));
+            show(&window, "ES");
+            copy(&window);
+            show(&window, "NQ");
+            window.split_focused(true);
+            window.rename_desk(2, "Tech");
+            copy(&window);
+            window.show_desk(2);
+            let entry = || {
+                window.save_workspace();
+                let mut entry = windows::entry(&window.store, window.window_id()).expect("an entry");
+                unnumbered(&mut entry);
+                entry
+            };
+            let was = entry();
+            let close = || WidgetExt::activate_action(&window.window, "win.close-desk", None).expect("the action");
+
+            close();
+            assert!(window.window.visible_dialog().is_none());
+            assert_eq!(tabs(&window), ["ES", "[NQ]"]);
+            assert_eq!(window.reopen_desk(), Some(2));
+            assert_eq!(tabs(&window), ["ES", "[Tech]", "NQ"]);
+            assert_eq!(entry(), was);
+
+            // Two closed come back last first, by command as well, and one
+            // closed off screen leaves the one on it alone.
+            close();
+            assert_eq!(command(&window, "desks close ES").code, 0);
+            assert!(tabs(&window).is_empty(), "one desk, no tabs");
+            assert_eq!(command(&window, "desks reopen").out, "reopened desk 1 \"ES\"\n");
+            assert_eq!(tabs(&window), ["ES", "[NQ]"]);
+            // A desk opened since may have its id.
+            window.new_desk();
+            assert!(window.reopen_desk().is_some());
+            assert_eq!(tabs(&window), ["ES", "[Tech]", "NQ", "NQ"]);
+            assert_eq!(command(&window, "desks reopen").code, 5);
         });
     }
 }

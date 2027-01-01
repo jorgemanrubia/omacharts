@@ -96,13 +96,13 @@ state:
 capture: bin/headless-window shot /tmp/menu.png
 crop: 1052,56,1508,496   (the menu sits against the window's right edge, so it ends there)
 -->
-![The main menu open under the window's corner, with New chartbook, Desks, Windows, Preferences, Log and Keyboard Shortcuts, and About Omacharts below a line](/assets/manual/window/main-menu.png)
+![The main menu open under the window's corner, with Windows, Desks, Chartbooks, Preferences, Log and Keyboard Shortcuts, and About Omacharts below a line](/assets/manual/window/main-menu.png)
 
 | Item | Key | Does |
 |---|---|---|
-| **New chartbook** | <kbd>Ctrl</kbd> + <kbd>N</kbd> | Opens the **New chartbook** dialog. See [Chartbooks](/manual/chartbooks/). |
-| **Desks** | | New desk, Rename desk and Close desk, and every desk of the window. See [Desks](#desks). |
-| **Windows** | | New window, Rename window, Close window, Link all charts and Unlink all charts, and every window open. See [Several windows](#several-windows). |
+| **Windows** | | New window, Rename window and Close window, and every window open. See [Several windows](#several-windows). |
+| **Desks** | | New desk, Rename desk, Duplicate desk and Close desk, and every desk of the window. See [Desks](#desks). |
+| **Chartbooks** | | New, Rename, Duplicate and Remove chartbook, and every chartbook of the desk. See [Chartbooks](/manual/chartbooks/#the-chartbooks-menu). |
 | **Preferences** | <kbd>Ctrl</kbd> + <kbd>,</kbd> | Opens Preferences. See [Preferences](/manual/preferences/). |
 | **Log** | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>M</kbd> | Opens the [Log](#the-log). |
 | **Keyboard Shortcuts** | <kbd>?</kbd> | Opens the Keyboard shortcuts sheet. |
@@ -140,14 +140,14 @@ After a dismissed notice, a red dot on the main menu's button says there are err
 Type a word or a key, in any order. `split` and `ctrl alt v` both find the split, `watchlist` finds the sidebar's keys, and arrows are `left`, `right`, `up` and `down`. When nothing matches, the sheet says **No shortcut matches that**.
 
 <!-- regenerate:
-theme: midnight
+theme: tokyo-night
 window: 2560x1440 @2, bin/headless-window (HOME sandboxed, theme seeded)
 state:
-  (any chart, sidebar hidden, so no sidebar letters show beside the dialog)
+  (the main menu's state above)
   key question
   type "ctrl alt"
 capture: bin/headless-window shot /tmp/sheet.png
-crop: 490,68,1580,1304   (the whole dialog, 16px layout margin above and below, chart either side)
+crop: 560,68,1440,1304   (the whole dialog, 16px layout margin above and below, chart either side)
 -->
 {% include figure.html src="/assets/manual/window/shortcuts-sheet.png" alt="The Keyboard shortcuts sheet with ctrl alt typed, listing the chartbook, watchlist and split keys that use it" caption="The sheet filtered to the rows that use Ctrl+Alt." %}
 
@@ -189,15 +189,16 @@ state:
   click 1261 52      # the main menu
   click 1080 109     # Desks
 capture: bin/headless-window shot /tmp/desks-menu.png
-crop: 2024,110,536,500
+crop: 1924,100,636,556
 -->
-![The main menu's Desks submenu: New desk, Rename desk and Close desk, then the four desks, with Index checked](/assets/manual/window/desks-menu.png)
+![The main menu's Desks submenu: New desk, Rename desk, Duplicate desk and Close desk, then the four desks, with Index checked](/assets/manual/window/desks-menu.png)
 
 | Item | Does |
 |---|---|
-| **New desk** | Copies the desk on screen into a new one beside it, and opens it. From then on it goes its own way. |
+| **New desk** | Opens a fresh desk beside the one on screen: one chartbook with one chart, on the same symbol, data feeds and account. <kbd>Ctrl</kbd> + <kbd>T</kbd> does the same. |
 | **Rename desk…** | Gives the desk a name of its own. Empty, it goes back to its symbol. |
-| **Close desk** | Closes the desk and removes its chartbooks, after asking. The last one cannot be closed. |
+| **Duplicate desk** | Copies the desk with everything in it, its chartbooks, charts and indicators, and opens the copy with its name ready to type over. From then on it goes its own way. |
+| **Close desk** | Closes the desk and its chartbooks. <kbd>Ctrl</kbd> + <kbd>Z</kbd> brings it back as it was. The last one cannot be closed. |
 | Each desk, by its name | Puts it on screen. The one on screen is checked. |
 
 The tabs show once there are two desks:
@@ -205,11 +206,13 @@ The tabs show once there are two desks:
 | Do | To |
 |---|---|
 | Click a tab | Put that desk on screen |
-| <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd> | Go to the previous or next desk |
+| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd> | Go to the previous or next desk |
+| <kbd>Ctrl</kbd> + <kbd>W</kbd> | Close the desk on screen |
+| <kbd>Ctrl</kbd> + <kbd>Z</kbd> | Bring back the desk just closed, in its place and as it was. Again, the one closed before it, as far back as the window opened |
 | Double-click a tab | Rename it |
 | Drag a tab | Put it at another place in the row |
 | Right-click a tab | **Rename**, **Duplicate** or **Close** it |
-| **+** | Open a new desk |
+| **+** or <kbd>Ctrl</kbd> + <kbd>T</kbd> | Open a new desk |
 
 A desk is named after its symbol until you name it, and the window after the desk it shows, unless the [window has a title of its own](#titles). The desks, their order and the one on screen come back next launch. Commands are in [Managing desks with the CLI](/manual/cli/desks/).
 
@@ -222,29 +225,28 @@ A desk's symbol is its own: a click in its sidebar, or a symbol typed on one of 
 ### The Windows menu
 
 <!-- regenerate:
-theme: midnight
+theme: tokyo-night
 window: 2560x1440 @2, bin/headless-window (HOME and XDG_* sandboxed)
 state:
   (the main menu's state above, then)
   key Escape
+  omacharts desks show NVDA
   omacharts windows new
   omacharts windows symbol AMD
-  click 1261 24      # the new window's main menu, at the output's right edge
-  click 1025 80      # Windows
+  click 1261 52      # the new window's main menu, at the output's right edge
+  click 1080 83      # Windows
 capture: bin/headless-window shot /tmp/windows-menu.png
-crop: 2024,56,536,496   (the menu sits against the window's right edge, so it ends there)
+crop: 1924,100,636,430   (the menu sits against the window's right edge, so it ends there)
 -->
-![The main menu's Windows submenu: New window, Rename window and Close window, then Link all charts and Unlink all charts, then the two windows, NVDA and AMD, with AMD checked](/assets/manual/window/windows-menu.png)
+![The main menu's Windows submenu: New window, Rename window and Close window, then the two windows, NVDA and AMD, with AMD checked](/assets/manual/window/windows-menu.png)
 
 The main menu's **Windows** submenu:
 
 | Item | Key | Does |
 |---|---|---|
-| **New window** | <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>N</kbd> | Opens a copy of this window, every desk of it: the same chartbooks on the same templates, the same symbols and linked charts, the same sidebar, data feeds and account. |
+| **New window** | | Opens a copy of this window, every desk of it: the same chartbooks on the same templates, the same symbols and linked charts, the same sidebar, data feeds and account. |
 | **Rename window…** | | Gives the window a title of its own. See [Titles](#titles). |
 | **Close window** | Omarchy's own key for closing a window | Closes the window and forgets it. |
-| **Link all charts** | | Links every chart in every chartbook of the desk on screen, each taking the desk's symbol. |
-| **Unlink all charts** | | Unlinks every chart in every chartbook of the desk on screen. Nothing moves. |
 | Each window, by its title | | Brings that window to the front. The window you are in is checked. |
 
 A copy starts on the same symbol, and from then on goes its own way: a click in its sidebar moves its linked charts and never those of the window it was copied from.

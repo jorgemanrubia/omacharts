@@ -305,6 +305,19 @@ pub fn flag(store: &Store, entry: Option<&Value>, key: &str, default: bool) -> b
     entry.and_then(|entry| entry[key].as_bool()).unwrap_or_else(|| store.setting_bool(key, default))
 }
 
+/// The data feeds a window or a desk, `held` as written down, charts from.
+pub fn feeds_of(store: &Store, held: &Value) -> Vec<String> {
+    match held["feeds"].as_array() {
+        Some(feeds) => feeds.iter().filter_map(|feed| feed.as_str().map(String::from)).collect(),
+        None => crate::feeds::stored_order(store),
+    }
+}
+
+/// The account a window or a desk trades in, by its key, if any.
+pub fn account_of(store: &Store, held: &Value) -> Option<String> {
+    held["trades_with"].as_str().map(String::from).or_else(|| store.setting(crate::trading::DEFAULT_ACCOUNT))
+}
+
 /// Window `id` charts from the feed order now stored, which was chosen for
 /// the desk it shows, and every other window and desk that followed the
 /// order keeps `was`, the one it charted from: a window's feeds change only
@@ -474,7 +487,7 @@ mod tests {
         crate::trading::set_default_account(&store, "a/1");
         for id in [1, 2] {
             update(&store, id, |entry| {
-                crate::desks::add_copy(entry);
+                crate::desks::add_new(entry);
             });
         }
         let was = crate::feeds::stored_order(&store);
