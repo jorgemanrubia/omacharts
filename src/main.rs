@@ -106,7 +106,7 @@ fn run() -> glib::ExitCode {
         omacharts::features::adopt(&store);
         return report(cli::run_for(&args, &store, None, &cli::Here, window_named.as_deref(), desk_named.as_deref()));
     }
-    if let Some(code) = peel_off(&args).filter(|_| !cli::is_command(&args)) {
+    if let Some(code) = peel_off(&args) {
         return code;
     }
 
@@ -641,6 +641,9 @@ fn report(outcome: cli::Outcome) -> glib::ExitCode {
 
 /// The arguments answered without a database, a bus or a window.
 fn peel_off(args: &[String]) -> Option<glib::ExitCode> {
+    if cli::is_command(args) {
+        return None;
+    }
     match args.get(1).map(String::as_str) {
         // After a symbol too: help is being asked for, not a chart.
         Some(_) if args.iter().skip(1).any(|arg| arg == "--help" || arg == "-h") => {
@@ -663,7 +666,7 @@ fn peel_off(args: &[String]) -> Option<glib::ExitCode> {
 
 #[cfg(test)]
 mod tests {
-    use super::reachable_with;
+    use super::{peel_off, reachable_with};
     use std::collections::HashMap;
     use std::ffi::OsString;
     use std::fs;
@@ -701,5 +704,13 @@ mod tests {
         assert!(reachable(&dir, &[("WAYLAND_DISPLAY", "wayland-1"), ("XDG_RUNTIME_DIR", "{run}")]));
         assert!(!reachable(&dir, &[("XDG_RUNTIME_DIR", "{run}")]), "no wayland-0 there");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn help_is_answered_here_for_a_symbol_and_by_the_command_for_a_command() {
+        let answered = |typed: &str| peel_off(&typed.split_whitespace().map(String::from).collect::<Vec<_>>()).is_some();
+        assert!(answered("omacharts --help") && answered("omacharts NVDA --help"));
+        assert!(!answered("omacharts desks --help") && !answered("omacharts chart set --help"));
+        assert!(!answered("omacharts NVDA"));
     }
 }
