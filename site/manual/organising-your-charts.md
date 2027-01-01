@@ -2,7 +2,8 @@
 title: "Organising your charts"
 description: "How windows, desks, chartbooks and charts fit together, and which to use for what."
 section: charting
-nav_order: 17.5
+parent: charts
+nav_order: 1
 ---
 
 Charts are kept in four levels, one inside the other. A window holds desks, a

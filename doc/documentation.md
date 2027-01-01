@@ -34,9 +34,9 @@ chapter joins one with `section:` in its front matter.
 3. **The reference parts**, one chapter per topic, written for lookup:
    every key, command, option, setting and dialog that belongs to the
    topic, each with its behaviour, dense and scannable.
-   - **Charting**: the window, symbols, charts, resolutions, indicators, templates,
-     drawings, organising your charts (the overview of windows, desks,
-     chartbooks and charts), desks, chartbooks, chartbook templates, layouts,
+   - **Charting**: the window, symbols, charts (with organising your charts
+     under it, the overview of windows, desks, chartbooks and charts),
+     resolutions, indicators, templates, drawings, desks, chartbooks, chartbook templates, layouts,
      watchlists (linking included), screenshots.
    - **Configuration**: themes, market data feeds, preferences, your data.
    - **Agents**: the CLI and the agent skill.
@@ -493,3 +493,7 @@ next writer needs the case. One dated line each, newest last.
   the four levels, what each is for, which to use, with a link to each
   level's chapter and none of their key tables. *How Omacharts works* keeps a
   short account and sends the reader there.
+- 2027-01-01 — "make organising-your-charts a child of charts in the main
+  sidebar list of articles." *Organising your charts* is listed under
+  *Charts*, at the address it had. Desks stays a chapter, directly before
+  Chartbooks.
