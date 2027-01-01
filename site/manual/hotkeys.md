@@ -62,10 +62,10 @@ Omarchy plugin's panel has keys of its own, in
 
 | Key | Does | See |
 |---|---|---|
-| <kbd>Ctrl</kbd> + <kbd>T</kbd> | **New desk** | [Desks](/manual/window/#desks) |
-| <kbd>Ctrl</kbd> + <kbd>W</kbd> | **Close desk**. Does nothing with one desk | [Desks](/manual/window/#desks) |
-| <kbd>Ctrl</kbd> + <kbd>Z</kbd> | Brings back the desk just closed, as it was. After a change to a drawing, undoes that first | [Desks](/manual/window/#desks) |
-| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd> | The previous or next desk, round the ends | [Desks](/manual/window/#desks) |
+| <kbd>Ctrl</kbd> + <kbd>T</kbd> | **New desk** | [Desks](/manual/desks/#a-new-desk) |
+| <kbd>Ctrl</kbd> + <kbd>W</kbd> | **Close desk**. Does nothing with one desk | [Desks](/manual/desks/#closing-a-desk-and-bringing-it-back) |
+| <kbd>Ctrl</kbd> + <kbd>Z</kbd> | Brings back the desk just closed, as it was. After a change to a drawing, undoes that first | [Desks](/manual/desks/#closing-a-desk-and-bringing-it-back) |
+| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd> | The previous or next desk, round the ends | [Desks](/manual/desks/#keys) |
 
 ## Windows
 
@@ -321,7 +321,7 @@ Around the window:
 | Double-click a tab | Renames it | [Chartbooks](/manual/chartbooks/) |
 | Drag a tab | Moves it along the strip | [Chartbooks](/manual/chartbooks/) |
 | Right-click a tab | **Rename**, **Duplicate**, **Take screenshot**, **Link all charts**, **Unlink all charts**, **Template**, **Remove** | [Chartbooks](/manual/chartbooks/) |
-| Click a symbol in the sidebar | Makes it the desk's symbol, on every linked chart in the window | [Linking](/manual/watchlists/#linking) |
+| Click a symbol in the sidebar | Makes it the desk's symbol, on every linked chart of the desk | [Linking](/manual/watchlists/#linking) |
 | Drag a symbol or a section's name | Moves it, within a section or into another | [Watchlists](/manual/watchlists/) |
 | Click a column's title | Sorts by it, low to high, then high to low, then the list's own order | [Watchlists](/manual/watchlists/) |
 | Drag a column's title | Moves the column | [Watchlists](/manual/watchlists/) |

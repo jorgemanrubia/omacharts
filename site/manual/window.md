@@ -34,7 +34,7 @@ crop: none (resized to 2000 wide)
 | The resolution strip | Left out unless the header puts it in. Shown on the focused chart only | The preset resolutions as buttons. Hidden when the chart is too narrow for it. The resolution in the header offers the same list. |
 | The chart's corner | Top-right of each chart, beside the price axis | The gear (**Chart settings**), the **Maximize** button and the infinity sign that links it to the desk's symbol. See [The corners](#the-corners). |
 | The window's corner | Top-right of the window | The watchlist toggle and the main menu. |
-| The desk tabs | Top edge, over the sidebar too | One tab per desk. Shown when there are two desks or more. See [Desks](#desks). |
+| The desk tabs | Top edge, over the sidebar too | One tab per desk. Shown when there are two desks or more. See [Desks](/manual/desks/). |
 | The sidebar | Right edge | The open chartbook's watchlist. See [Watchlists](/manual/watchlists/). |
 | The drawing tools | Left edge | One column of tools. See [Drawings](/manual/drawings/). |
 | The Trading panel | Under the charts, once there is a trading login | Accounts, positions and orders. Its toggle is in the window's bottom-right corner. See [The Trading panel](/manual/trading-panel/). |
@@ -101,7 +101,7 @@ crop: 1052,56,1508,496   (the menu sits against the window's right edge, so it e
 | Item | Key | Does |
 |---|---|---|
 | **Windows** | | New window, Rename window and Close window, and every window open. See [Several windows](#several-windows). |
-| **Desks** | | New desk, Rename desk, Duplicate desk and Close desk, and every desk of the window. See [Desks](#desks). |
+| **Desks** | | New desk, Rename desk, Duplicate desk and Close desk, and every desk of the window. See [Desks](/manual/desks/#the-desks-menu). |
 | **Chartbooks** | | New, Rename, Duplicate and Remove chartbook, and every chartbook of the desk. See [Chartbooks](/manual/chartbooks/#the-chartbooks-menu). |
 | **Preferences** | <kbd>Ctrl</kbd> + <kbd>,</kbd> | Opens Preferences. See [Preferences](/manual/preferences/). |
 | **Log** | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>M</kbd> | Opens the [Log](#the-log). |
@@ -135,7 +135,7 @@ After a dismissed notice, a red dot on the main menu's button says there are err
 
 ## The Keyboard shortcuts sheet
 
-<kbd>?</kbd> or <kbd>Ctrl</kbd> + <kbd>?</kbd> opens a sheet of the window's keys, grouped as Finding things, Chartbooks, Desks, Windows, Watchlist, Charts, Chart and Drawing. The search box at the top has the keyboard when the sheet opens.
+<kbd>?</kbd> or <kbd>Ctrl</kbd> + <kbd>?</kbd> opens a sheet of the window's keys, grouped as Finding things, Chartbooks, Desks, Watchlist, Charts, Chart and Drawing, and Trading once there is a trading login. The search box at the top has the keyboard when the sheet opens.
 
 Type a word or a key, in any order. `split` and `ctrl alt v` both find the split, `watchlist` finds the sidebar's keys, and arrows are `left`, `right`, `up` and `down`. When nothing matches, the sheet says **No shortcut matches that**.
 
@@ -165,60 +165,11 @@ crop: 560,68,1440,1304   (the whole dialog, 16px layout margin above and below, 
 
 ## Desks
 
-A window is a collection of desks, and a desk is a collection of [chartbooks](/manual/chartbooks/): one desk for the index futures, one for metals, one for the long term. A window starts with one desk and shows one at a time. [Windows, desks, chartbooks and charts](/manual/how-omacharts-works/#windows-desks-chartbooks-and-charts) has the whole picture.
-
-Each desk has its own chartbooks and strip, its own symbol, which its linked charts show, its own sidebar, drawing tools and Trading panel, its own data feeds and the account it trades in. Watchlists, drawings, chart templates, chartbook templates, preferences, the theme and the logins are shared by every desk of every window.
-
-The main menu's **Desks** submenu:
-
-<!-- regenerate:
-theme: tokyo-night
-window: 2560x1440 @2, bin/headless-window (HOME sandboxed, theme seeded)
-state:
-  omacharts windows symbol QQQ
-  omacharts desks rename 1 Index
-  omacharts chart split horizontal
-  omacharts chart set --chart pos:1 --resolution 1h
-  omacharts chartbook rename "Chartbook 1" Intraday
-  omacharts chartbook create Overview
-  omacharts desks new Metals; omacharts windows symbol GLD
-  omacharts desks new Energy; omacharts windows symbol XLE
-  omacharts desks new; omacharts windows symbol NVDA
-  omacharts desks show Index
-  move 1100 710
-  click 1261 52      # the main menu
-  click 1080 109     # Desks
-capture: bin/headless-window shot /tmp/desks-menu.png
-crop: 1924,100,636,556
--->
-![The main menu's Desks submenu: New desk, Rename desk, Duplicate desk and Close desk, then the four desks, with Index checked](/assets/manual/window/desks-menu.png)
-
-| Item | Does |
-|---|---|
-| **New desk** | Opens a fresh desk beside the one on screen: one chartbook with one chart, on the same symbol, data feeds and account. <kbd>Ctrl</kbd> + <kbd>T</kbd> does the same. |
-| **Rename desk…** | Gives the desk a name of its own. Empty, it goes back to its symbol. |
-| **Duplicate desk** | Copies the desk with everything in it, its chartbooks, charts and indicators, and opens the copy with its name ready to type over. From then on it goes its own way. |
-| **Close desk** | Closes the desk and its chartbooks. <kbd>Ctrl</kbd> + <kbd>Z</kbd> brings it back as it was. The last one cannot be closed. |
-| Each desk, by its name | Puts it on screen. The one on screen is checked. |
-
-The tabs show once there are two desks:
-
-| Do | To |
-|---|---|
-| Click a tab | Put that desk on screen |
-| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd> | Go to the previous or next desk |
-| <kbd>Ctrl</kbd> + <kbd>W</kbd> | Close the desk on screen |
-| <kbd>Ctrl</kbd> + <kbd>Z</kbd> | Bring back the desk just closed, in its place and as it was. Again, the one closed before it, as far back as the window opened |
-| Double-click a tab | Rename it |
-| Drag a tab | Put it at another place in the row |
-| Right-click a tab | **Rename**, **Duplicate** or **Close** it |
-| **+** or <kbd>Ctrl</kbd> + <kbd>T</kbd> | Open a new desk |
-
-A desk is named after its symbol until you name it, and the window after the desk it shows, unless the [window has a title of its own](#titles). The desks, their order and the one on screen come back next launch. Commands are in [Managing desks with the CLI](/manual/cli/desks/).
+A window holds desks and shows one at a time, with a tab for each along its top once there are two. See [Desks](/manual/desks/). [Organising your charts](/manual/organising-your-charts/) says how windows, desks, chartbooks and charts fit together.
 
 ## Several windows
 
-Omacharts can have several windows open at once, each with its own collection of [desks](#desks). Where desks take turns in one window, windows are on screen together, side by side or on different monitors. Watchlists, drawings, chart templates, chartbook templates, preferences and the theme are shared by every window, and so are the logins: two windows on one login use one session.
+Omacharts can have several windows open at once, each with its own [desks](/manual/desks/). Where desks take turns in one window, windows are on screen together, side by side or on different monitors. Watchlists, drawings, chart templates, chartbook templates, preferences and the theme are shared by every window, and so are the logins: two windows on one login use one session.
 
 A desk's symbol is its own: a click in its sidebar, or a symbol typed on one of its linked charts, moves its linked charts and never another desk's, in this window or any other ([Linking](/manual/watchlists/#linking)). Templates reach every window: a change to a chart template or a chartbook template reaches every chartbook on it, in every desk of every window.
 
@@ -287,6 +238,8 @@ Omacharts cannot choose where its windows go, so they open where Omarchy puts th
 
 ## See also
 
+- [Organising your charts](/manual/organising-your-charts/)
+- [Desks](/manual/desks/)
 - [Which chart a command acts on](/manual/cli/#which-chart-a-command-acts-on)
 - [Managing desks with the CLI](/manual/cli/desks/)
 - [Managing windows with the CLI](/manual/cli/windows/)

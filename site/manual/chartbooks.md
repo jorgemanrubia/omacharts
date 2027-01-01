@@ -7,9 +7,9 @@ nav_order: 19
 
 A chartbook is a saved screen: the charts, how they are split, and the
 watchlist beside them. Switch to another chartbook and back, and it is as you
-left it. Every change is kept as you make it. A collection of chartbooks is a
-[desk](/manual/window/#desks), and a window a collection of desks
-([Windows, desks, chartbooks and charts](/manual/how-omacharts-works/#windows-desks-chartbooks-and-charts)).
+left it. Every change is kept as you make it. A chartbook belongs to a
+[desk](/manual/desks/), which is a set of chartbooks
+([Organising your charts](/manual/organising-your-charts/)).
 
 <!-- regenerate:
 theme: tokyo-night
@@ -96,7 +96,7 @@ crop: 1924,100,636,456
 
 The main menu's **Chartbooks** submenu has **New chartbook**, and **Rename**,
 **Duplicate** and **Remove** for the chartbook on screen. Under them is every chartbook of the
-[desk](/manual/window/#desks), the one on screen checked: pick one to open it.
+[desk](/manual/desks/), the one on screen checked: pick one to open it.
 The only chartbook of a desk has no tab to rename it in and cannot be removed.
 
 ## Keys
@@ -157,7 +157,8 @@ watchlist, which any number of chartbooks may show.
 **Link all charts** in a tab's menu links every chart in that chartbook to
 the desk's symbol, and they all move to it
 ([Linking](/manual/watchlists/#linking)). **Unlink all
-charts** moves nothing. Both are in the main menu's **Chartbooks** too.
+charts** moves nothing. Both are in a tab's menu only, so a desk with one
+chartbook, which has no tab, has neither.
 
 The desk's symbol reaches every chartbook of the desk, so this is how
 several chartbooks become one market's set: link all of their charts, pick
@@ -180,4 +181,6 @@ its place. The last chartbook can't be removed.
 
 ## See also
 
+- [Organising your charts](/manual/organising-your-charts/)
+- [Desks](/manual/desks/)
 - [Managing chartbooks with the CLI](/manual/cli/chartbooks/)

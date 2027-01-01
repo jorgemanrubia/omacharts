@@ -51,7 +51,7 @@ omacharts: "12x" is not a resolution; try 5m, 1h, 1D, 1W, 100v or 8r
 | Flag | Takes | Explained in |
 |---|---|---|
 | `--title TITLE` | The chart title, shown in its header; `""` for none | [Chart titles](/manual/charts/#chart-titles) |
-| `--symbol SYMBOL` | The instrument, such as `AAPL` or `2330.TW`, or [arithmetic on symbols](/manual/symbols/#arithmetic-on-symbols), such as `GC/SI`. On a linked chart it becomes the desk's symbol, and every linked chart in the window moves to it | [Symbols and search](/manual/symbols/) |
+| `--symbol SYMBOL` | The instrument, such as `AAPL` or `2330.TW`, or [arithmetic on symbols](/manual/symbols/#arithmetic-on-symbols), such as `GC/SI`. On a linked chart it becomes the desk's symbol, and every linked chart of the desk moves to it | [Symbols and search](/manual/symbols/) |
 | `--suffix S` | Its venue suffix, for a listing abroad | [Symbols and search](/manual/symbols/#listings-abroad) |
 | `--resolution TF` | A resolution as typed on the chart: one of time such as `5m`, `240` or `1D`, a volume one such as `100v`, or a range one such as `8r`. The reply names the last two as `100V` and `8R` | [Resolutions](/manual/resolutions/) |
 | `--style STYLE` | `candles`, `heikin-ashi`, `ohlc`, `line`, or `none` to hide the bars | [Bars](/manual/charts/#bars) |

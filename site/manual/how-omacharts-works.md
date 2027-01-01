@@ -16,33 +16,6 @@ Window                      on screen, beside your other windows
         └── Chart           a pane of the chartbook    all shown together
 ```
 
-<!-- regenerate:
-theme: tokyo-night
-window: 2560x1440 @2, bin/headless-window (HOME sandboxed, theme seeded)
-state:
-  omacharts windows symbol QQQ
-  omacharts desks rename 1 Index
-  omacharts chart split horizontal
-  omacharts chart set --chart pos:1 --resolution 1h
-  omacharts chartbook rename "Chartbook 1" Intraday
-  omacharts chartbook create Overview
-  omacharts desks new Metals; omacharts windows symbol GLD
-  omacharts desks new Energy; omacharts windows symbol XLE
-  omacharts desks new; omacharts windows symbol NVDA
-  omacharts desks show Index
-  move 1100 710
-capture: bin/headless-window shot /tmp/desks.png
-crop: none, resized to 2000 wide, -quality 88
--->
-{% include figure.html src="/assets/manual/window/desks.jpg" alt="A window with four desk tabs along the top, Index, Metals, Energy and NVDA, two QQQ charts side by side, and two chartbook tabs along the bottom, Intraday and Overview" caption="One window. Its desks are along the top, the chartbooks of the *Index* desk along the bottom, and the charts of the *Intraday* chartbook in between." %}
-
-| Level | Is a collection of | Has of its own |
-|---|---|---|
-| **[Window](/manual/window/#several-windows)** | Desks | A title and a place on your screen |
-| **[Desk](/manual/window/#desks)** | Chartbooks | A symbol, which its linked charts show, data feeds, a trading account, and whether the drawing tools and the Trading panel are out |
-| **[Chartbook](/manual/chartbooks/)** | Charts | How the charts are split, the watchlist beside them and the sidebar |
-| **[Chart](/manual/charts/)**, or pane | | A symbol, a resolution, indicators and settings |
-
 You start with one of each, and need no more than that. The tabs for desks and
 for chartbooks appear with the second one.
 
@@ -54,6 +27,9 @@ minutes, in three charts.
 
 Watchlists, drawings, chart templates, chartbook templates, preferences, the
 theme and the logins belong to none of them: every window shares them.
+
+[Organising your charts](/manual/organising-your-charts/) says what each
+level is for and when to use which.
 
 ## The window
 
@@ -148,12 +124,12 @@ A desk is a collection of chartbooks with a symbol, a sidebar, data feeds and
 a trading account of its own: one for the index futures, one for metals. A
 window shows one desk at a time.
 
-Main menu › **Desks** › **New desk** makes a second one,
-and tabs for them appear along the top of the window.
+<kbd>Ctrl</kbd> + <kbd>T</kbd>, or main menu › **Desks** › **New desk**,
+makes a second one, and tabs for them appear along the top of the window.
 <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>←</kbd> and
 <kbd>→</kbd> move between them, as does clicking a tab.
 
-See [Desks](/manual/window/#desks).
+See [Desks](/manual/desks/).
 
 ## Watchlists
 

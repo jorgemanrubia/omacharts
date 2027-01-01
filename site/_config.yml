@@ -29,7 +29,7 @@ manual:
       description: What Omacharts is made of, then a desk of your own in a few minutes.
     - key: charting
       label: Charting
-      description: The window, the charts in it, what goes on them, and the arrangements and watchlists that hold them.
+      description: The window, the charts in it, what goes on them, and the desks, chartbooks and watchlists that hold them.
     - key: trading
       label: Trading
       badge: Beta
