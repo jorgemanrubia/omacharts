@@ -35,8 +35,9 @@ chapter joins one with `section:` in its front matter.
    every key, command, option, setting and dialog that belongs to the
    topic, each with its behaviour, dense and scannable.
    - **Charting**: the window, symbols, charts, resolutions, indicators, templates,
-     drawings, layouts, chartbooks, watchlists (linking included),
-     screenshots.
+     drawings, organising your charts (the overview of windows, desks,
+     chartbooks and charts), desks, chartbooks, chartbook templates, layouts,
+     watchlists (linking included), screenshots.
    - **Configuration**: themes, market data feeds, preferences, your data.
    - **Agents**: the CLI and the agent skill.
    - **Appendices**: the Omarchy plugin, then hotkeys.
@@ -76,7 +77,7 @@ out loud to a colleague, rewrite it.
   example is run before it is written down.
 - **Says what happens at the edge**, plainly: what is refused, what changes
   nothing.
-- **Uses plain words, and the app's own.** Chartbook, watchlist, sidebar,
+- **Uses plain words, and the app's own.** Desk, chartbook, watchlist, sidebar,
   strip, chart template, linked chart, Omarchy plugin: the words the UI uses, the same word
   every time. No synonyms for variety.
 - **British spelling** in prose: colour, licence, maximise, centre. Code is
@@ -481,3 +482,14 @@ next writer needs the case. One dated line each, newest last.
   flags, reading its profiles, merging and splitting, then what is its own.
   Each regular page links to its CLI article. A `moved:` map sends an old
   `/manual/cli/#topic` link on to its article.
+- 2027-01-01 — "I would like to add a explicit section for Desks as a first
+  level index option like https://omacharts.org/manual/chartbooks/, before
+  chartbooks, and also a top level section Organizing your charts that talks
+  about how to use desks, chartbooks and chart panels (linking to each
+  section from there), and also windows. Rework the docs to bring clarity
+  here." Desks is a chapter of its own, shaped like Chartbooks and directly
+  before it, and holds all the reference that was under The window › Desks.
+  *Organising your charts* comes directly before Desks and is the overview:
+  the four levels, what each is for, which to use, with a link to each
+  level's chapter and none of their key tables. *How Omacharts works* keeps a
+  short account and sends the reader there.

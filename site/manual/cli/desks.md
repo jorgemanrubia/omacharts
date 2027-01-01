@@ -8,7 +8,7 @@ nav_order: 11.6
 
 A window is a collection of desks, and a desk a collection of chartbooks with
 a symbol, sidebar, data feeds and trading account of its own
-([Desks](/manual/window/#desks)). With two or more they are tabs along the top
+([Desks](/manual/desks/)). With two or more they are tabs along the top
 of the window, one on screen at a time. A desk is named by its name, which is its
 symbol unless you renamed it, or by its id, which `desks list` gives and which
 never changes while the desk exists.

@@ -122,7 +122,7 @@ one of its own with **Rename window…** or `windows rename`.
 |---|---|
 | `windows list` | Every window: its id, its title, which is its symbol unless it was given one, how many of its charts are linked, the chartbook it shows, the data feeds it charts from and the account it trades in. `--json` gives `custom`, true for a title it was given, `symbol`, `suffix`, `linked`, `charts`, `chartbook`, `feeds`, `account`, `lastUsed` and `open`. `omacharts windows` alone is the same. |
 | `windows new` | Opens a copy of the window used last, or of the one `--window` names, as **New window** does. Needs a window open. |
-| `windows symbol SYMBOL [SUFFIX]` | Sets the desk's symbol, as a click in its sidebar does: every linked chart in the window shows it. |
+| `windows symbol SYMBOL [SUFFIX]` | Sets the desk's symbol, as a click in its sidebar does: every linked chart of the desk shows it. |
 | `windows rename [TITLE]` | Gives the window used last, or the one `--window` names, a title of its own, as **Rename window…** does. An empty or missing title takes it away, and the symbol names the window again. Works with no window open too. |
 | `windows link on\|off` | Links every chart in every chartbook of the desk, or unlinks them. |
 | `windows close WINDOW` | Closes the window and forgets it, as **Close window** does. The last window open is closed as a quit, and opens again next launch. With none open, forgets it from the next launch, unless it is the only one. |
@@ -509,8 +509,8 @@ omacharts chart indicator set session_times --add-range custom --name London --f
 ## Linking
 
 Each desk has one symbol, and every chart is **linked** or **unlinked**.
-Every linked chart in a window shows the desk's symbol, in every chartbook
-of that window, the ones not on screen too. The window's title is its
+Every linked chart of a desk shows the desk's symbol, in every chartbook
+of that desk, the ones not on screen too. The window's title is its
 symbol. An unlinked chart changes only when somebody changes that chart. No
 desk's symbol ever reaches another desk.
 

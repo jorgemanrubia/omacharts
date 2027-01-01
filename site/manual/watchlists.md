@@ -7,7 +7,7 @@ nav_order: 22
 
 A watchlist is a list of symbols in the sidebar, on the right of the window.
 Click a symbol, or step to it with an arrow key, and it becomes the desk's
-symbol: every [linked](#linking) chart in the window shows it. Each
+symbol: every [linked](#linking) chart of the desk shows it. Each
 [chartbook](/manual/chartbooks/) shows one watchlist.
 
 <!-- regenerate:
@@ -171,8 +171,9 @@ From anywhere:
 
 Each desk has one symbol, and each chart is **Linked** or **Unlinked**.
 Every linked chart shows the desk's symbol, in every chartbook of the
-desk, the ones not on screen too. The window is titled by it, unless you
-[renamed it](/manual/window/#titles). An unlinked chart changes only when you
+desk, the ones not on screen too. The [desk](/manual/desks/#renaming-a-desk) is named after
+it unless you named the desk, and the window after the desk on screen unless
+it has a [title of its own](/manual/window/#titles). An unlinked chart changes only when you
 change that chart.
 
 <!-- regenerate:
@@ -191,15 +192,16 @@ crop: none
 A click in any sidebar of the desk sets the desk's symbol, and so do the
 [symbol search](/manual/symbols/) and a symbol typed on a linked chart,
 <kbd>↑</kbd> <kbd>↓</kbd> over a linked chart, and a command. Every linked
-chart in the window follows. The resolution, indicators and everything else
-stay each chart's own. Other windows are never touched: each has a symbol of
-its own, so an ES window and an NQ window stay apart with nothing to set up.
+chart of the desk follows. The resolution, indicators and everything else
+stay each chart's own. Other desks and other windows are never touched: each
+desk has a symbol of its own, so an ES desk and an NQ desk stay apart with
+nothing to set up.
 
-- Linking a chart gives the window that chart's symbol, and the other
+- Linking a chart gives the desk that chart's symbol, and the other
   linked charts follow it. **Link all charts** does the same with the
   focused chart.
 - Unlinking a chart moves nothing.
-- In a window with no linked chart, a click in a sidebar changes the
+- In a desk with no linked chart, a click in a sidebar changes the
   focused chart, and only it.
 
 ### Linking a chart
@@ -251,3 +253,4 @@ chartbook, then shows it. The Log says how many charts moved.
 
 - [Managing watchlists with the CLI](/manual/cli/watchlists-and-sections/), including export and import
 - [Linking from the CLI](/manual/cli/linking/)
+- [Organising your charts](/manual/organising-your-charts/)

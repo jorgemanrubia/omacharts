@@ -2,7 +2,7 @@
 title: "Splitting and arranging charts"
 description: "Dividing the window between several charts, and moving, resizing or maximising one of them."
 section: charting
-nav_order: 18
+nav_order: 21
 ---
 
 The charts in a chartbook are arranged by splitting. A split divides one chart into two halves, each a chart of its own. Closing a chart gives its space to the chart beside it. A half can be split again, and any chart can be dragged to another place.
@@ -104,4 +104,5 @@ Restoring puts the arrangement back as it was. <kbd>Alt</kbd> + an arrow still m
 
 ## See also
 
+- [Organising your charts](/manual/organising-your-charts/)
 - [Arranging charts from the CLI](/manual/cli/arranging-charts/)
